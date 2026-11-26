@@ -61,6 +61,13 @@ if (( ! queue_ok )); then
   exit 1
 fi
 
+# Build BEFORE `down` (friction X21): a failed build leaves the running staging stack up.
+echo ">> build"
+if ! "${COMPOSE[@]}" build; then
+  echo "!! STAGING DEPLOY ABORTED: the build failed. Nothing was stopped." >&2
+  exit 1
+fi
+
 echo ">> down"
 # --profile '*': mismo motivo que en deploy.sh (bajar todos los servicios con profile).
 "${COMPOSE[@]}" --profile '*' down --remove-orphans
@@ -72,8 +79,8 @@ echo ">> down"
 # --wait, like deploy.sh: OK only when `migrate` exited 0 (it migrates the staging database,
 # .env.staging loads last) and every service is healthy. The explicit migrate that used to
 # follow is gone: the one-shot `migrate` service does it before anything else starts.
-echo ">> up -d --build --wait (target backend/scheduler/migrate: staging)"
-if ! "${COMPOSE[@]}" up -d --build --wait --wait-timeout "${OLIVA_DEPLOY_WAIT_TIMEOUT:-300}"; then
+echo ">> up -d --no-build --wait (target backend/scheduler/migrate: staging)"
+if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout "${OLIVA_DEPLOY_WAIT_TIMEOUT:-300}"; then
   echo "!! up failed. Last lines of migrate, backend and gateway:" >&2
   "${COMPOSE[@]}" logs --no-color --tail 25 migrate backend gateway >&2 || true
   exit 1

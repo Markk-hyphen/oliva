@@ -27,6 +27,23 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
+## 1.12.1 — unreleased
+
+**Action required in the app**
+
+None. Nothing here asks anything of an app.
+
+**What changed**
+
+- `deploy.sh` and `deploy-staging.sh` build first, then `down`, then `up --no-build --wait`
+  (friction X21). A build that fails (network, registry, a broken Dockerfile) now aborts with
+  the running stack still serving; before, it failed after `down` and left the app down.
+- The `realtime` transport sets `redeliver_timeout: 300` (X18): an update left behind by a
+  relay that was killed mid-publish is taken again after five minutes, not an hour.
+- Dev only (X19): `backend/frankenphp/dev-cache-heal.php`, loaded by `20-app.dev.ini`, drops a
+  compiled Symfony cache saved in the same second as a file it tracks, once per worker start.
+  The dev stack mounts it; a dev image needs a rebuild to carry it.
+
 ## 1.12.0 — 2026-11-20
 
 > **The backend contract, written and tested.** Phase B of the backend-slot epic

@@ -211,6 +211,7 @@ RUN --mount=type=bind,from=ghcr.io/php/pie:1.5.3-bin,source=/pie,target=/usr/loc
 	rm -rf /var/lib/apt/lists/*
 
 COPY --link frankenphp/conf.d/20-app.dev.ini $PHP_INI_DIR/app.conf.d/
+COPY --link frankenphp/dev-cache-heal.php $PHP_INI_DIR/app.conf.d/
 COPY --link frankenphp/worker.dev.Caddyfile /etc/caddy/worker.dev.Caddyfile
 # The Seed hook, in dev and staging ONLY (never in base or prod: see backend/frankenphp/seed.sh).
 COPY --link --chmod=755 frankenphp/seed.sh /usr/local/bin/oliva-seed

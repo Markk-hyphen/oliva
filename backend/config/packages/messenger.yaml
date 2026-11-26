@@ -62,6 +62,10 @@ framework:
                 failure_transport: realtime_failed
                 options:
                     get_notify_timeout: 5000
+                    # X18: a row taken by a relay that was killed mid-publish is taken again after
+                    # this many seconds (Messenger's default is 3600). Above the relay's longest
+                    # handle (its HTTP client gives up at 60 s), so a slow POST is never taken twice.
+                    redeliver_timeout: 300
                 retry_strategy:
                     max_retries: 10
                     delay: 1000

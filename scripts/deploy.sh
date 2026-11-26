@@ -100,6 +100,18 @@ echo ">> limpieza de docs internos"
 find . -maxdepth 1 -name "*.md" -delete
 rm -rf docs/
 
+# Build BEFORE `down` (friction X21). A build can fail for reasons no static guard sees (the
+# network, a registry, a base image pulled away, a broken Dockerfile). Until 1.12.x the build
+# ran inside `up --build`, after `down`: a failed build left the app down. Built first, a
+# failure aborts here with the old stack still serving; the images it replaces are retagged
+# only on success, and `up --no-build` below runs exactly what was built.
+echo ">> build"
+if ! "${COMPOSE[@]}" build; then
+  echo "!! DEPLOY ABORTED: the build failed. Nothing was stopped: the current stack is still running." >&2
+  echo "!! After the fix: SKIP_PULL=1 ./scripts/deploy.sh" >&2
+  exit 1
+fi
+
 # down borra los containers viejos antes de recrearlos.
 # --profile '*' mete en scope del down a TODOS los servicios con profile (cron,
 # queues, y los que agregue el fork). Sin esto, un servicio detrás de un profile
@@ -117,8 +129,8 @@ echo ">> down"
 # healthy (the backend's healthcheck is its own GET /health). Until 1.11.0 a plain `up -d`
 # returned 0 with the backend in a restart loop on a failed migration (E-backend-slot, M1).
 # The timeout bounds a service that never becomes healthy (the backend's start period is 60 s).
-echo ">> up -d --build --wait"
-if ! "${COMPOSE[@]}" up -d --build --wait --wait-timeout "${OLIVA_DEPLOY_WAIT_TIMEOUT:-300}"; then
+echo ">> up -d --no-build --wait"
+if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout "${OLIVA_DEPLOY_WAIT_TIMEOUT:-300}"; then
   # The reason is in the containers' logs, not in the output of `up` (a failed migration,
   # the backend refusing to start on a public secret, a bad Caddyfile in the gateway, which
   # makes the whole stack look down even when the backend is fine): bring them here.
