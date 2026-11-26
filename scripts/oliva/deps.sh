@@ -106,8 +106,29 @@ eol_line() {  # eol_line <producto endoflife.date> <ciclo>
 # Imágenes base EXTERNAS (no las stages internas del Dockerfile), con los tags
 # resueltos a algo concreto (pg${POSTGRES_VERSION:-15} → pg15). Lista compartida por
 # el reporte de novedades (report_images) y el scan de CVEs (scan_images).
+# The images a Dockerfile pulls from a registry: every FROM source that is not one of its
+# own stages. A stage is whatever an earlier `AS <name>` declared (names are case-insensitive),
+# so renaming stages cannot break this: until 1.12.0 a prefix list (`frankenphp_`, `base`,
+# `builder`) stood in for it, the stages became dev/prod/staging, and `FROM prod AS staging`
+# was sent to Trivy as an image called `prod` (friction X22). `--platform=` flags and
+# `scratch` are skipped; a source that names a stage defined only LATER is an image.
+dockerfile_external_refs() {
+  local f
+  for f in "$@"; do
+    awk '
+      toupper($1) == "FROM" {
+        i = 2
+        while (i <= NF && $i ~ /^--/) i++
+        src = $i
+        if (src != "scratch" && !(tolower(src) in stages)) print src
+        for (j = i + 1; j < NF; j++) if (toupper($j) == "AS") stages[tolower($(j + 1))] = 1
+      }
+    ' "$f"
+  done
+}
+
 base_images() {
-  { awk '/^FROM / && $2 !~ /^(frankenphp_|base|builder)/ {print $2}' backend/Dockerfile frontend/Dockerfile gateway/Dockerfile realtime/Dockerfile
+  { dockerfile_external_refs backend/Dockerfile frontend/Dockerfile gateway/Dockerfile realtime/Dockerfile
     grep -hoE 'image: *[a-z0-9./-]+:[A-Za-z0-9.${}_:-]+' docker-compose*.yml \
       | sed -E 's/image: *//' | grep -v 'COMPOSE_PROJECT_NAME'; } \
     | sed -E 's/\$\{POSTGRES_VERSION:-([0-9]+)\}/\1/' | sort -u
