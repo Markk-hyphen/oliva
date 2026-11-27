@@ -27,6 +27,55 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
+## 1.13.0 — unreleased
+
+> **A replaced backend, declared.** Phase C of the backend-slot epic. An app can be born with its
+> own backend (`./oliva init --backend=custom`); every tool reads that state, a sync never writes
+> into its `backend/`, and its image is tested from outside on every deploy. For apps that keep
+> the default backend: the deploys test the image before stopping anything, bind mounts no
+> longer create their source, and the realtime relay has a profile of its own.
+
+**Action required in the app**
+
+- [merge] `docker-compose.override.yml` (shared) now writes every bind mount in the long syntax
+  with `bind: { create_host_path: false }`. Where the app edited its backend blocks, the merge
+  conflicts: take Oliva's version and put back what is yours. A mount the app added in the short
+  syntax (`- ./plan/fixtures:/app/plan/fixtures:ro`, say) keeps working as it is; it is checked
+  by the same guard, and the long syntax is recommended for it too.
+- [local, guard: mounts] Every bind-mount source of the stack must exist: a missing one used to
+  become a root-owned directory hiding the image's files, and now makes `up` fail. `./oliva verify`
+  (step `mounts`), `doctor` and the deploys name it and say the fix, including directories Docker
+  already made in an earlier `up`.
+- [local, guard: queue] An app that publishes realtime updates (the default backend, through the
+  bus) adds `realtime-relay` to `COMPOSE_PROFILES` in its `.env`: `COMPOSE_PROFILES=realtime,realtime-relay`.
+  The relay used to start with `realtime`; without the new profile it does not start, and updates
+  would pile up. `verify` and the deploys stop on it ("REALTIME WITH NO RELAY") until it is there.
+- [host, guard: queue] The same in the `.env` of every host that deploys the app.
+
+**What changed**
+
+- **The image gate**, in `deploy.sh` and `deploy-staging.sh` after `build` and before `down`,
+  and in `verify` (step `gate`): the backend image about to run must have every command its
+  services run, no `oliva-seed` or `oliva-probe` in prod, a `/health` answering with no database,
+  a `HEALTHCHECK` declared and passing inside it, and honour `SIGTERM`. It replaces the grep for a
+  Symfony `/health` route. The default backend passes it (2–3 s per deploy).
+- `verify`: step `tests` runs `oliva-test` in the dev backend (the default's prepares the test
+  database and runs PHPUnit); `scripts/lib/test-db.sh` is gone, it lives inside `oliva-test`.
+  `OLIVA_VERIFY_SKIP=phpunit` and `OLIVA_CI_SKIP` containing `phpunit` still skip it. `health` and
+  `mercure` are checked from the gateway container; `gateway` and `mercure` use the port this
+  stack's gateway publishes (friction X23: a second app's `verify` tested the first app's gateway).
+- `./oliva conformance` builds prod through Compose (the image tested is the image deployed),
+  keeps its verdict in `.oliva/conformance-state`, and tests trusted proxies (D1) and draining
+  (D2) through probes the default's staging and dev images carry (`oliva-probe`, `/_oliva/slow`).
+- `doctor` reads the backend's UID from `/proc` (no `id` needed in the image).
+- `./oliva init --backend=custom`, the contract card, the slot rule of `sync.sh`
+  (`scripts/oliva/slot-paths.txt`), the card's declarations in the queue, realtime and cron
+  guards, slot-aware `verify`, `doctor` and CI, and a control backend in Oliva's own CI. For an
+  app that keeps the default backend none of this asks anything. The contract,
+  `docs/oliva/backend-contract.md`, has the whole picture ("Your own backend").
+- An upgrade action can carry `slot: backend=default|custom`: it is pending only for apps in that
+  state, and shown to the others marked "not this one".
+
 ## 1.12.1 — 2026-11-27
 
 **Action required in the app**

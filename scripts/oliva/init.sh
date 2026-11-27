@@ -254,6 +254,11 @@ if [[ "$backend" == custom ]]; then
   render "$TPL/backend-custom/CONTRACT.md.tpl" backend/CONTRACT.md
   render "$TPL/backend-custom/env.backend.tpl" .env.backend
   write_custom_override
+  # The README's "Work on it" shows the default backend's commands (bin/console): not this app's.
+  awk '
+    /^docker compose exec backend bin\/console make:entity$/ { print "docker compose up -d --build backend   # your backend: build and start it (backend/Dockerfile)"; next }
+    /^docker compose exec backend bin\/console make:migration$/ { print "./oliva conformance           # your backend against the contract (backend/CONTRACT.md)"; next }
+    { print }' README.md > README.md.tmp && mv README.md.tmp README.md
   echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend  docker-compose.override.yml"
 fi
 

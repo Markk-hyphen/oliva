@@ -210,7 +210,7 @@ never replace anything: each piece becomes individually optional too.
 In progress: [`epics/E-backend-slot.md`](roadmap/epics/E-backend-slot.md). Phase A (the
 default honouring its own contract) shipped in 1.11.0; phase B (the contract written,
 [`docs/oliva/backend-contract.md`](oliva/backend-contract.md), and the conformance suite that
-tests any backend image against it) in 1.12.0. Phase C makes a replaced backend declared. Beyond the unbundling, these coupling points are implicit today and the
+tests any backend image against it) in 1.12.0. Phase C (1.13.0, on its branch until released) makes a replaced backend declared: `./oliva init --backend=custom`, the contract card, the slot rule of `sync.sh`, the image gate on every deploy, slot-aware checks, probes for the declared clauses and a control backend in CI. Beyond the unbundling, these coupling points are implicit today and the
 contract has to make them explicit:
 
 - **Network:** HTTP on `:80` (no TLS), and a real health check (until 1.11.0 the

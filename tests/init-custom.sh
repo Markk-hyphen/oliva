@@ -44,6 +44,7 @@ check "the birth output states the price" 'grep -q "backend/ is yours" "$d.out" 
 check "the birth output says it is a birth choice" 'grep -q "This is a birth choice" "$d.out"'
 check "the card says it too" 'grep -q "A birth choice" "$d/backend/CONTRACT.md"'
 check "the birth output names the next steps" 'grep -q "Fill the .app. stage" "$d.out" && grep -q "./oliva conformance" "$d.out"'
+check "the README shows this backend's commands, not bin/console" '! grep -q "bin/console" "$d/README.md" && grep -q "./oliva conformance" "$d/README.md"'
 check "everything committed" '[[ -z "$(git -C "$d" status --porcelain)" ]]'
 check "the card parses: 14 clauses pending, 3 declarations pending" '( cd "$d" && source scripts/lib/backend-slot.sh && oliva_card_read ) > "$d.card" && [[ $(grep -c "^clause.*pending$" "$d.card") == 14 && $(grep -c "^decl.*pending$" "$d.card") == 3 ]]'
 ( cd "$d" && docker build -q --target prod backend > "$d.build" 2>&1 ); brc=$?

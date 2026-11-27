@@ -632,6 +632,40 @@ Regressions: `image-gate` 23 (the fixture now drains on SIGTERM), `verify-slot` 
 `D1=PASS`, `D2=PASS` in the default's verdict), `shell-pipes`: all PASS. CI's conformance job gives the
 staging image, so D1 and D2 run there for the default on every push.
 
+**Step 8 — the control backend and its CI job (2026-11-27).** `tests/custom-backend/backend/`: Python and
+`psql`, no framework, the whole contract (a real `oliva-migrate` under an advisory lock that fails at
+once on bad credentials, `oliva-seed` that replaces, `oliva-test`, `oliva-probe`, `/_oliva/slow` only
+where a file the staging and dev images carry exists, draining, `HEALTHCHECK`, request logs, the error
+envelope, a trusted-hosts check), its card filled (14 done, 3 `no`). `tests/custom-backend/ci.sh`: the
+path as CI runs it and as a person runs it (an app born from the checkout cut like `release`,
+`init --backend=custom`, the fixture copied **from the original checkout** with a guard for PF3's
+trap, `conformance`, then `verify` whose conformance step must PASS). CI job `custom-backend` runs that
+script, and says "not Oliva's own repository" in an app. `tests/custom-backend/negatives.sh`: the
+control broken one clause at a time.
+
+| # | Case | Result |
+|---|---|---|
+| C8-1 | the path, locally, as CI runs it | rc 0, 114 s: CONFORMANT, every K and D1, D2 PASS (K5: unreachable 61 s, wrong password 0 s); `verify`: 13 PASS, 7 SKIP with their reason, `conformance` PASS for the image it built. **First run stopped at the PF3 guard**, rightly so: it demanded an executable `oliva-migrate`, and the fixture's was not (`COPY --chmod` makes it so in the image): the guard now demands the file, the scripts got their bit |
+| C8-2 | 💥 nine breaks: `/health` renamed, migrate not idempotent, seed that adds, seed in prod, SIGTERM ignored, a server that drops requests on SIGTERM, a probe that believes every header, no `HEALTHCHECK`, a failing test; and the fixture missing (PF3) | each caught where expected (conformance for the contract's clauses, verify for the gate and the tests; the missing fixture before either). **First run: "migrate not idempotent" was NOT caught** — the control's own `oliva-migrate` ran `psql` under `set -u` without `-e`, so a failing second run printed "schema current" and exited 0: a silent failure in the control itself, which its negative control exposed. Fixed (`psql … || exit 1`); caught by K3 ("exited 0, then 1 on the second run"). **The full battery repeated on the final control: all ten caught where expected** |
+| C8-3 | a shallow clone (what `actions/checkout` makes) cloned again | works: no `fetch-depth: 0` needed |
+
+**A limit the suite keeps, now with an example:** a migrate that swallows its own errors and leaves the
+database unchanged passes K3 and K4 (it looks idempotent). The suite cannot put a failing migration into
+an image it did not build; the contract asks for "non-zero on any failure", and only the backend can
+honour it.
+
+**Step 9 — the contract and the docs (2026-11-27).** `docs/oliva/backend-contract.md`: the clauses
+table (the `HEALTHCHECK` in Server, the image gate as a check, the seed with nothing to seed, Tests and
+Probes as recommended clauses, D1 and D2 as the checks of the two declared clauses), what the overlays
+give every backend-image service, D1's and D2's limits, the queue/scheduler/realtime declarations, the
+relay's own profile, the combinations table, the suite's verdict and Compose-built prod image, and two
+new sections: "Your own backend" (the price, the path, `--adopt` as a declaration) and "What Oliva does
+not see". `docs/oliva/agent-guide.md` (custom backend and what 1.13.0 changed for every backend; realtime's
+two profiles; CI), `docs/oliva/qa-y-staging.md` (verify's steps), `docs/oliva/UPGRADING.md` `## 1.13.0 —
+unreleased` with four labelled actions (lint passes), `docs/roadmap.md`, `README.md`, friction X24 (every
+backend-image service receives the whole `.env`). A custom birth's README shows its own commands instead
+of `bin/console` (`init-custom` 38).
+
 **Step 3 — bind mounts (2026-11-27).** Every bind mount of Oliva's compose files (37 in the dev
 override, 4 in prod) in the long syntax with `bind: { create_host_path: false }`. `bind_guard`
 (`scripts/lib/bind-guard.sh`, self-contained) in `verify` (step `mounts`, static, before `up`),

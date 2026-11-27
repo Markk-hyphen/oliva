@@ -113,7 +113,7 @@ docker compose exec backend php vendor/bin/phpunit
 ./oliva verify                                             # everything CI will check, before you push
 ```
 
-A first integration test to copy is `backend/tests/Controller/HealthControllerTest.php`. Tests that boot the kernel use their own database (`<name>_test`); `./oliva verify` and CI create and migrate it for you (`scripts/lib/test-db.sh`, which you can also run by hand).
+A first integration test to copy is `backend/tests/Controller/HealthControllerTest.php`. Tests that boot the kernel use their own database (`<name>_test`); `./oliva verify` and CI create and migrate it for you (`oliva-test` in the dev backend, which you can also run by hand: `docker compose exec backend oliva-test`).
 
 Two things worth knowing before they cost you an afternoon:
 

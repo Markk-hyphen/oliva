@@ -69,7 +69,7 @@ Además de `database`, `backend`, `frontend` y `gateway` (el edge Caddy que ruta
 | `scheduler` | Ejecuta `supercronic` con `backend/scheduler/crontab` para tareas periódicas. **Opt-in:** vive tras el profile `cron`, no arranca por defecto (mismo criterio que `rabbitmq`/`queues`). El crontab base viene vacío. | Por defecto ya no corre. Una app que necesite cron llena `backend/scheduler/crontab` y activa el profile con `COMPOSE_PROFILES=cron` en el `.env` (en prod, el `.env` **del host**: es lo que lee el `up` de `deploy.sh`). Si el crontab tiene tareas y el profile no está activo, `deploy.sh`/`deploy-staging.sh` lo avisan al final (`scripts/lib/cron-guard.sh`). Para eliminarlo del todo: quitar el bloque `scheduler` y `backend/scheduler/crontab` |
 | `worker` | Consumes Messenger messages (`oliva-consume`). **Opt-in** with the `queues` profile, together with `rabbitmq`, in every environment (dev, prod, staging, shared infra) since 1.8.0. See "The queue worker" below | Nothing: it only runs with `queues`. If the app routes messages asynchronously, `verify` and the deploys require it |
 | `realtime` | Standalone Mercure hub (`dunglas/mercure`). **Opt-in** with the `realtime` profile since 1.10.0. See "The realtime hub" below | Nothing: it only runs with `realtime`. If the app publishes to Mercure, `verify` and the deploys require it |
-| `realtime-relay` | Delivers dispatched Mercure updates to the hub (`oliva-relay`). Same `realtime` profile | Same: only with `realtime` |
+| `realtime-relay` | Delivers dispatched Mercure updates to the hub (`oliva-relay`). Its own `realtime-relay` profile since 1.13.0; the default backend needs it together with `realtime` | Nothing: it only runs with `realtime-relay`. If the app publishes through the bus, the realtime guard requires it |
 
 La base de datos usa la imagen `pgvector/pgvector:pg${POSTGRES_VERSION}` — es un Postgres normal con la extensión `vector` compilada y una migración que la habilita (`CREATE EXTENSION IF NOT EXISTS vector`). No tiene costo si la app no usa tipos `vector`; no hace falta quitarla.
 
@@ -110,6 +110,10 @@ reasons: `docs/roadmap/epics/E-queue-slot.md`.
 Since 1.10.0 Mercure is its own `realtime` service (`realtime/`, the official `dunglas/mercure`
 image with Oliva's Caddyfile), not a block inside the backend. **Opt-in** behind the `realtime`
 profile, like `queues` and `cron`. Design and reasons: `docs/roadmap/epics/E-unbundle-roles.md`.
+**Since 1.13.0 the relay has a profile of its own, `realtime-relay`**: the default backend
+publishing through the bus needs `COMPOSE_PROFILES=realtime,realtime-relay`. `verify` and the
+deploys stop on the hub without the relay ("REALTIME WITH NO RELAY") and on a relay without the
+hub; a custom backend that posts straight to the hub needs the hub only.
 
 - **Publishing is through the bus, never inline.** The backend dispatches a
   `Symfony\Component\Mercure\Update`; it lands on the `realtime` transport
@@ -139,7 +143,35 @@ profile, like `queues` and `cron`. Design and reasons: `docs/roadmap/epics/E-unb
   `queues` worker (`oliva-consume`) excludes the realtime transports: they are the relay's.
 - **One hub and one relay per app and per environment** on a shared setup, same as the worker
   (the relay reads the app's own database; nothing is shared). `./oliva init --demo` turns on the
-  `realtime` profile, since the live canvas publishes through Mercure.
+  `realtime` and `realtime-relay` profiles, since the live canvas publishes through Mercure.
+
+### Your own backend, and what 1.13.0 changed for every backend
+
+An app can be born with its own backend: `./oliva init "My App" --backend=custom`. Read
+"Your own backend" in `docs/oliva/backend-contract.md` before choosing it: the price is stated
+there. In short, `backend/` becomes the app's (a sync never writes there), its contract card
+`backend/CONTRACT.md` is read by the tools, its image is tested from outside on every deploy,
+and the checks that read PHP say `SKIP (backend=custom: outside Oliva's net)`.
+
+For every app, default backend included:
+
+- **The image gate** (`scripts/lib/image-gate.sh`): the deploys, after `build` and before
+  `down`, and `verify` (step `gate`) test the backend image about to run: every service's
+  command present, no seed or probe in prod, `/health` answering with no database, the image's
+  `HEALTHCHECK` declared and passing, `SIGTERM` honoured. A failure stops the deploy with the old
+  stack still serving, and names the cause.
+- **Bind mounts never create their source.** Oliva's compose files use the long syntax with
+  `create_host_path: false`: a missing source makes `up` fail instead of Docker creating a
+  root-owned directory that hides the image's files. `bind_guard` (`doctor`, `verify` step
+  `mounts`, the deploys) reports missing sources and directories Docker already made. A mount
+  of the app's own in the short syntax still works; it is checked the same way.
+- **`verify` step `tests`** runs `oliva-test` in the dev backend (the default's prepares the test
+  database and runs PHPUnit; it replaces `scripts/lib/test-db.sh`). `OLIVA_VERIFY_SKIP=phpunit`
+  still skips it. `health` and `mercure` are checked from the gateway container, on the port
+  this stack's gateway really publishes.
+- **The conformance verdict** is kept in `.oliva/conformance-state`, tied to the image ID; the
+  suite now also tests trusted proxies (D1) and draining (D2) through probes the default's
+  staging and dev images carry (`oliva-probe`, `/_oliva/slow`, never in prod).
 
 ### The backend's image and its contract (since 1.12.0)
 
@@ -471,7 +503,7 @@ whatever was written in `.env` was ignored, with no error anywhere. Design and r
 
 - `GET /health` → `{"status": "ok"}` (`backend/src/Controller/HealthController.php`).
 - `.github/workflows/ci.yml`, job `env-contract` (sin build): `./oliva env init` + `env check` sobre los stacks dev y prod. Rojo si un archivo trackeado lleva un secreto real o pisa a `.env` con un placeholder o un valor públicamente conocido.
-- `.github/workflows/ci.yml`: build de imágenes, levanta los servicios (el servicio `migrate` aplica las migraciones; el CI chequea que no quede ninguna pendiente), chequea `/health` y `/.well-known/mercure`, valida el schema de Doctrine y corre PHPUnit. Job adicional de lint de Dockerfile con hadolint.
+- `.github/workflows/ci.yml`: build de imágenes, levanta los servicios (el servicio `migrate` aplica las migraciones; el CI chequea que no quede ninguna pendiente), chequea `/health` y `/.well-known/mercure`, valida el schema de Doctrine y corre los tests del backend (`oliva-test`; en el default, PHPUnit). Job adicional de lint de Dockerfile con hadolint. Since 1.13.0 a first step reads `.oliva-app`: with `backend=custom` the PHP steps are skipped, a notice in the run says which, and hadolint on `backend/Dockerfile` does not block.
 - `.github/workflows/ci.yml`, job `conformance` (since 1.12.0): builds the `prod` and `staging` backend images and runs `./oliva conformance` on them, the backend contract tested from outside (`docs/oliva/backend-contract.md`). Red when a mandatory clause fails (a `/health` that touches the database, a migrate that is not idempotent, a seed in the production image, a server that ignores SIGTERM…). Not part of `./oliva verify`, to keep the dev loop fast: run it locally when you touch the backend's lifecycle.
 
 ## Protocolo de explicaciones conceptuales
