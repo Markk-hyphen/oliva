@@ -44,7 +44,7 @@ to change, what happens if it is left as is, where the contract is. Informative,
 | # | Question | Result |
 |---|---|---|
 | PF1 | With `create_host_path: false`, does any of Oliva's mounts rely on Docker creating its source? | Fresh clone, all four stacks, every profile: **only `secrets/jwt`**, which `env init` creates. After `env init`, all four pass. Safe for the default |
-| PF2 | QC5 says `env init` makes no JWT pair for custom; QC8 makes the prod/staging JWT mount strict | **They collide**: a custom app's `up` would fail on the missing `secrets/jwt`. **Resolution (to confirm with the maintainer at step 1): under custom, `env init` creates the empty directory `secrets/jwt/`, no keys.** `bind_guard` accepts an empty directory the user owns (B12) |
+| PF2 | QC5 says `env init` makes no JWT pair for custom; QC8 makes the prod/staging JWT mount strict | **They collide**: a custom app's `up` would fail on the missing `secrets/jwt`. **Resolution, confirmed by the maintainer (2026-11-27): under custom, `env init` creates the empty directory `secrets/jwt/`, no keys.** `bind_guard` accepts an empty directory the user owns (B12) |
 | PF3 | Can CI give birth to an app from a checkout of `main`? | `init` refuses on a clone of `main` (correct). It works after cutting the project paths and committing, like `release.sh` does. **⚠ `tests/custom-backend/` will be a project path: the cut deletes it. The CI job copies it from the original checkout, never from the cut clone** |
 | PF4 | Do the three apps mount things of their own? | finanzas-ong, crypto-pulse: no. **viri-engine: `./plan/fixtures:/app/plan/fixtures:ro`** in the override's backend block (source tracked, so `bind_guard` passes), right where 1.13.0 rewrites the block in long syntax: expect a merge conflict there (E8) and name the case in the `[merge]` note |
 | PF5 | Does `release.sh` accept a new label part? | No: `etiqueta 'slot: backend=default' no reconocida`, rc 1. Loud, as it should be; step 2 extends it |
@@ -107,8 +107,7 @@ the scaffold; the refusals; the price.
   writes from `scripts/oliva/templates/backend-custom/`: `backend/Dockerfile` (one stage `app` that
   fails with "backend/Dockerfile is not filled yet…", aliases `prod`, `staging` (seed and probes go
   there), `dev`), `backend/CONTRACT.md`, `.env.backend` without FrankenPHP/Caddy variables, the marker
-  line. `env init` under custom: no JWT pair, **the empty `secrets/jwt/` directory** (PF2; confirm
-  with the maintainer first). Refuses `--demo`. `--adopt --backend=custom`: declares only (marker +
+  line. `env init` under custom: no JWT pair, **the empty `secrets/jwt/` directory** (PF2, confirmed). Refuses `--demo`. `--adopt --backend=custom`: declares only (marker +
   card if missing), refuses when `backend/Dockerfile` still has `frankenphp_upstream`.
 - The card: one section per clause, mandatory first, each with a `Status: pending|done` line and what
   the clause means in plain words; then the declarations (`Uses queues:`, `Publishes realtime:`,
