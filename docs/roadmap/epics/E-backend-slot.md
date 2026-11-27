@@ -366,6 +366,43 @@ minus the pre-merge tree), never `git ls-files --others` (it lists ignored files
 `.env` would go); prune the directories left empty; the "merge completo" message must name
 replaced slots too.
 
+### QC5 measurements (2026-11-27): the pre-`down` image gate, prototyped
+
+A prototype gate (scratch) tests the image about to be deployed, after the build and before
+`down` (possible since X21): every `command` of the enabled backend-image services exists and is
+executable, `oliva-seed` absent from prod and present in staging, checked with `docker create` +
+`docker cp` over the image's `PATH` (nothing runs, no shell needed); then the image starts alone on
+an internal network with no database, `GET /health` must answer 200 `application/json`, and
+`docker stop -t 10` must not end in SIGKILL.
+
+| # | Image | Expected | Result |
+|---|---|---|---|
+| G1 | custom (Python), prod | pass | PASS, 2 s |
+| G2 | custom, staging | pass | PASS, 3 s |
+| G3 | `/health` missing (404) | fail health | FAIL health (31 s: the start bound) |
+| G4 | `/health` that needs the database | fail health | FAIL health |
+| G5 | `/health` answering HTML | fail health | FAIL health |
+| G6 | server that ignores SIGTERM | fail signals | FAIL signals (killed after 10 s) |
+| G7 | `oliva-migrate` absent | fail exec | FAIL exec |
+| G8 | `oliva-migrate` not executable | fail exec | FAIL exec |
+| G9 | `oliva-seed` in prod | fail seed | FAIL seed |
+| G10 | staging without `oliva-seed` | fail seed | FAIL seed |
+| G11 | `queues` on, image without `oliva-consume` | fail exec | FAIL exec |
+| G12 | `FROM scratch`, no shell | exec check works | PASS exec, PASS seed |
+| G13 | **default** prod, env as Compose resolves it, with `oliva-consume`, `oliva-relay`, `supercronic` | pass | PASS, **3 s** |
+| G14 | **default** staging | pass | PASS, 2 s |
+| G15 | default prod with no env | fail (the image refuses empty secrets) | FAIL health, its refusal shown |
+
+Found while testing: (1) **a false negative of the prototype**: the env built by concatenating
+`.env` and `.env.backend` broke the default (`docker run --env-file` keeps `""` literally and does
+not apply Compose's precedence; Caddy failed on `CADDY_GLOBAL_OPTIONS`). The gate must use the
+environment **as Compose resolves it** (what `env check` already reads), never the files. (2) The
+`/health` failure message must name the cause it saw (404, wrong content type, no answer), not
+always "the database". (3) In a prod deploy every backend-image service shares one image, so the
+gate runs once; the executables to check come from the resolved `command:` of the enabled
+services. (4) The suite's probe is the app's own gateway image, built in the same deploy: the gate
+can use it too, with no extra pull.
+
 ## Phase B results
 
 **Step 1 — slot-neutral targets (2026-11-20).** `frankenphp_dev`/`frankenphp_prod`/`frankenphp_staging`
