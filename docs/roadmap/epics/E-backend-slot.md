@@ -3,7 +3,8 @@
 > **Status:** phase A ✅ released in **1.11.0** (2026-11-20, CI green;
 > [`E-backend-slot-runbook.md`](E-backend-slot-runbook.md)). Phase B ✅ released in **1.12.0**
 > (2026-11-20, CI green on the branch, run 44810961331; decisions QB1–QB4, runbook
-> [`E-backend-slot-runbook-b.md`](E-backend-slot-runbook-b.md)). Phase C: design notes below ·
+> [`E-backend-slot-runbook-b.md`](E-backend-slot-runbook-b.md)). Phase C: step 0 done (inventory,
+> C3 spike, open questions QC1–QC9 under "Phase C step 0"), decisions pending ·
 > Branch `feat/backend-slot` · **Origin:** roadmap item 2, "The backend: the
 > hardest slot", and friction X16 (the phase-3 probe of `E-unbundle-roles.md`). Written
 > 2026-11-20 against `main` at `6230607` (1.10.0), after reading the code, measuring the
@@ -249,6 +250,91 @@ are mandatory and failing, which recommended and unmet, which declared and untes
 `verify`/CI through `./oliva conformance`. Mandatory clauses block a deploy (Q3); recommended
 ones warn on every run; declared ones are announced on every run. The default backend fills
 the card out of the box.
+
+## Phase C step 0 (2026-11-27, on 1.12.1)
+
+Read-only inventory of everything that assumes PHP, Symfony or composer, run against `main`
+at `7538c2b`, plus one spike (C3). Its purpose is to settle the open questions below with
+evidence. Each question names what the inventory found for it and what is still unmeasured.
+
+### Two shapes of "replaced", found in the code
+
+- **In the slot.** The app ships its own `backend/Dockerfile` (targets `dev`, `prod`,
+  `staging`; `oliva-migrate`, and `oliva-seed` outside `prod`) and the `backend` service stays.
+  The compose files need no change: every backend-image service builds `context: ./backend`
+  through `x-backend-build`. `migrate`, the healthcheck, `oliva-seed` in staging and
+  `./oliva conformance` all keep working, because they speak the contract and not PHP. The
+  contract already names this shape ("Image: `backend/Dockerfile`").
+- **Out of the stack.** `GATEWAY_BACKEND_UPSTREAM` points somewhere else (the phase-3 probe of
+  `E-unbundle-roles`). `env check` already *infers* this one: `REPLACED[backend]` is set only
+  from the gateway's upstream. Nothing of Oliva reaches its migrations or its seed.
+
+An in-slot replacement is invisible to `env check` today: `REPLACED[backend]` stays empty.
+
+### Inventory
+
+| # | Where | What it assumes | With a non-PHP backend in the slot |
+|---|---|---|---|
+| I1 | `backend_health_guard` (`scripts/lib/backend-guard.sh`), run by `verify` and both deploys before `down` | a Symfony route to `/health` in `backend/src` or `config/routes` | **loud false positive:** aborts every deploy and turns `verify` red |
+| I2 | `build_guard` (same file) | nothing: reads the resolved `build:` and the Dockerfile's stages | works as is |
+| I3 | `dev_cache_stale_check` (same file; `doctor`, `verify` `dev-cache`) | `backend/var/cache/dev` | returns 0, because the directory is absent. Harmless, but it reports PASS for a check that never ran |
+| I4 | `queue_guard` (`scripts/lib/queue-guard.sh`) | `messenger.yaml` and `#[AsMessage]` in `backend/src` | **silent pass:** a replacement that enqueues to RabbitMQ with no worker gets 0 |
+| I5 | `realtime_guard` (same file) | `Symfony\Component\Mercure` in `backend/src` | **silent pass:** one that publishes to the hub without the `realtime` profile gets 0 |
+| I6 | `env check`: manifest rows `APP_SECRET`, `JWT_PASSPHRASE`, `SYMFONY_TRUSTED_HOSTS` (slot `backend`); JWT key pair checks; trusted-hosts checks | these are gated on `-z REPLACED[backend]`, which only the gateway's upstream sets | the Symfony checks run: "no JWT key pair" is an **error**, so the deploys abort on a backend that may not use JWT at all |
+| I7 | `oliva_in_keydir` (`env-check.sh`), the JWT `chown` in `env.sh` | the `frankenphp_upstream` image parsed from `backend/Dockerfile` | empty image name, so `docker run` fails. Only reached when the key is root-owned |
+| I8 | `verify`: `php-version`, `worker-mode`, `dev-cache`, `migrations`, `schema`, `phpunit`, `prod-worker`, `ci-build` | PHP, FrankenPHP, `bin/console`, `php-extensions.txt` | red, or a meaningless PASS (`dev-cache`) |
+| I9 | `verify`: `health` (`be curl`), `mercure` (publishes with `be sh -c curl`) | `curl` and `sh` inside the backend image | red on a minimal image. `gateway` already checks `/health` from the host, slot-neutral |
+| I10 | `doctor`: `migraciones` (`bin/console`), `imagen vs fuente` (composer hashes baked in the image), `symfony cache`, `usuario del backend` (`id` in the image), `archivos de root` (`backend/config`, `src`…) | PHP layout and tooling | mixed: some say "omitted", one runs `bin/console` and prints its failure |
+| I11 | `docker-compose.yml` (owned): `worker` `oliva-consume`, `realtime-relay` `oliva-relay`, `scheduler` from the backend image | the backend-tied family (Q2) inside the backend image | a profile turned on with an image that lacks the executable fails at `up`, **after `down`**. Since X21 the deploys build before `down`, so a guard could now inspect the *built* image before stopping anything |
+| I12 | `docker-compose.override.yml` (SHARED): bind mounts of `backend/src`, `config`, `migrations`, `var`, `public`, `tests`, `backend/.env`, `phpunit.dist.xml`, the FrankenPHP Caddyfiles and ini | the Symfony layout under `/app` | **unmeasured:** it may shadow the replacement's own `/app/...` paths; a missing `backend/.env` makes Docker create a directory there |
+| I13 | `docker-compose.prod.yml`, `staging.yml` (owned): `APP_ENV`, `./secrets/jwt:/app/config/jwt:ro`, scheduler `supercronic` | Symfony's JWT path, baked into an Oliva-owned file | probably harmless (an env var, a read-only mount) but PHP-shaped; **unmeasured** |
+| I14 | `sync.sh` | a flat `owned-paths.txt`; `locks` and `require_bounded_constraints` assume `backend/composer.json` | the merge keeps bringing `backend/Dockerfile` and `backend/frankenphp/`; once the app deletes them, every Oliva change there is a modify/delete conflict. `locks` fails with no composer file. **The identity rule** (restore the app's version after the merge, existence included) **is the pattern that fits** |
+| I15 | `deps.sh` | `report_composer`, `check_php_runtime`, `check_frankenphp_runtime`, `update` (composer); images, yarn, actions and Trivy are slot-neutral since X22 | composer and runtime parts fail or report nonsense |
+| I16 | `release.sh` composer audit | Oliva's own repository only, never an app | **out of scope** |
+| I17 | `ci.yml` (owned): `tests` (`bin/console`, PHPUnit), `prod-config` (`FRANKENPHP_CONFIG`, `oliva-consume`), `composer-constraints`, hadolint on `backend/Dockerfile` | PHP | red. `conformance` (bake `prod`/`staging`, then the suite) is slot-neutral. `OLIVA_CI_SKIP` (a repo variable) already exists as a per-repo opt-out |
+| I18 | `init.sh` | no service flags | the demo removal (delete files, render templates) is the precedent for leaving the default's code out at birth |
+| I19 | `conformance.sh` | image and HTTP only | slot-neutral ✓ (the K6 `docker run --entrypoint oliva-seed` included) |
+| I20 | `lib.sh` `backend_base_image`, `composer_tool_image` | `FROM … AS frankenphp_upstream` | used by deps and locks only |
+
+Count: three loud false positives (I1, I6, I8/I9/I17 by step), two silent passes (I4, I5),
+one meaningless PASS (I3), two unmeasured hazards (I12, I13), one sync trap (I14).
+
+### Spike C3: the trusted-proxy clause, exercised from outside the app's code
+
+A PHP file **outside `backend/src`**, piped into the dev backend (`php /dev/stdin`), boots
+`App\Kernel` (the app's real configuration) and asks `Request::getClientIp()` for a forged
+`X-Forwarded-For: 6.6.6.6`:
+
+| Run | Private peer `172.19.0.5` | Public peer `8.8.8.8` |
+|---|---|---|
+| Kernel booted, shipped config (`PRIVATE_SUBNETS`) | `6.6.6.6` (trusted, correct) | `8.8.8.8` (forgery dropped, correct) |
+| Control: kernel **not** booted | `172.19.0.5` | `8.8.8.8` |
+| Negative control: `SYMFONY_TRUSTED_PROXIES=0.0.0.0/0` | `6.6.6.6` | **`6.6.6.6`** (forgery accepted: detected) |
+| Negative control: `127.0.0.1/32` | **`172.19.0.5`** (gateway not trusted: detected) | `8.8.8.8` |
+
+So it can be done. The kernel boot is what applies the framework's configuration, and both
+misconfigurations show. This tests the framework and the configuration, not only the
+environment variable, and it needs **no HTTP route at all**, because it runs as an exec in the
+throwaway harness, so it adds no attack surface. Its limit: code in `public/index.php` (or a
+listener that changes trust per request) is not exercised. The SIGTERM-with-a-request-in-flight
+clause does need an HTTP request that takes a known time, so the exec form does not cover it.
+
+### Open questions for phase C
+
+Each one is to be decided with the maintainer, point by point. "Found" is the evidence above;
+"Still to measure" is what a step of the runbook has to settle before or while building.
+
+| # | Question | Found | Still to measure |
+|---|---|---|---|
+| QC1 | Which shape does `backend=external` mean: in the slot, out of the stack, or both (two values)? | In-slot needs no compose change and keeps migrate, seed and conformance; out-of-stack is already inferred and leaves migrations outside Oliva | whether out-of-stack needs anything beyond today's announcement |
+| QC2 | Where the declared state and the contract card live, and where the conformance verdict is kept | `.oliva-app` is tracked and read by `doctor`, `verify` and `sync`. For `doctor` to say "declared, not tested **for this image**", the verdict has to be machine state tied to an image id: a gitignored `.oliva/` file, like `audit-state` | the card's format: key=value in `.oliva-app`, or its own tracked file |
+| QC3 | What `init --backend=external` removes, what it scaffolds, and with which flags it refuses | Removing default code at birth has a precedent (the demo). `--demo` publishes from PHP (incompatible). Q1 says birth only, which leaves `--adopt` and switching an existing app open | the exact list of default backend files; whether a scaffolded Dockerfile that fails loudly until filled is better than none |
+| QC4 | Ownership in `sync.sh`: the format of slot tags in `owned-paths.txt`, and what a sync does with those paths | The identity rule is the fitting mechanism (I14). `locks` must skip composer. SHARED files with PHP content (`backend/config/**`, `composer.json`, the dev override) are not owned, so they need their own rule | a real sync from a later Oliva onto an external-backend copy: conflicts with and without the rule |
+| QC5 | What replaces each blind or falsely loud guard (I1, I4, I5, I6) | `OLIVA_QUEUE_CONSUMER=external` is the existing declaration pattern. A new **image-level guard after the build and before `down`** becomes possible thanks to X21: the executables the enabled profiles need (`oliva-migrate`, `oliva-seed` in staging, `oliva-consume`, `oliva-relay`, `supercronic`) | what such a guard costs per deploy (one `docker run` per image) |
+| QC6 | How `verify`, `doctor` and CI become slot-aware | SKIP lines that name "outside Oliva's net" (§4). CI can read `.oliva-app` in a step instead of each app setting `OLIVA_CI_SKIP`. `health`/`mercure` in verify assume `curl`/`sh` in the image (I9) | whether moving them to the host or to a probe container keeps them equivalent |
+| QC7 | The C3 probe: an exec or an HTTP route, and how a replacement offers it | The exec form works for the trusted-proxy clause with zero surface (spike). SIGTERM in flight needs HTTP | the slow request for SIGTERM: an env-gated route in Oliva's backend Caddyfile vs something else; the default's real behaviour under SIGTERM with a request in flight |
+| QC8 | The backend-tied family under a replacement (Q2 in detail): Oliva-owned overlays with PHP-shaped values (I13) and the dev override (I12) | prod and staging set `APP_ENV`, mount `/app/config/jwt`, run `supercronic` | I12 and I13 against a non-PHP image: what is shadowed, what is created, what breaks |
+| QC9 | The proof, and the release | Phase B's positive control (a Python backend) was scratch and is gone. Q5 asks to re-run the phase-3 probe at the end | the end-to-end path with a rebuilt control: `init --backend=external` → `verify` → deploy in the shared-infra simulation → `sync` from a later Oliva, plus a negative control per new guard. Release as 1.13.0; the default apps should need no action |
 
 ## Phase B results
 
