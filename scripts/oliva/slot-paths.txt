@@ -1,0 +1,16 @@
+# The paths of each replaceable slot (docs/roadmap/epics/E-backend-slot.md, phase C, QC4).
+#
+#   <slot> <path>        a path ending in / covers the whole directory
+#
+# When an app replaced a slot (`<slot>=custom` in .oliva-app), these paths are THE APP'S: after
+# every merge of Oliva, sync.sh puts them back exactly as they were before the merge, existence
+# included (a changed file keeps the app's version, a file Oliva added is removed, a file the app
+# deleted stays deleted), and says what it did not apply. Under the default, this file changes
+# nothing. Anything Oliva needs from a replaced slot travels through its contract and
+# docs/oliva/UPGRADING.md, never by writing into these paths.
+#
+# This is the inverse of owned-paths.txt: it hands paths to the app, including paths that are
+# not owned by Oliva today (backend/src/, backend/config/, backend/composer.json).
+
+backend backend/
+backend docs/examples/

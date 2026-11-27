@@ -21,10 +21,13 @@
 # Formato de UPGRADING.md (desde OLIVA_TAGGED_SINCE): cada ítem de "Acción requerida en el
 # fork" (o "Action required in the app", en las secciones en inglés) empieza con una etiqueta `- [lugar]` o `- [lugar, guard: <id>]`, con lugar en
 # OLIVA_ACTION_PLACES. release.sh lo exige (lint_upgrade_actions).
+# Since 1.13.0 a label may also carry `slot: <slot>=<default|custom>` (E-backend-slot, QC4): the
+# action only concerns apps in that slot state. An app in another state never sees it pending.
 #
 # Requiere solo bash + awk + docker compose: corre en el host (sin jq).
 
 source "$(dirname "${BASH_SOURCE[0]}")/cron-guard.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/backend-slot.sh"
 
 OLIVA_ACK_FILE=".oliva/acked-version"
 OLIVA_TAGGED_SINCE="1.5.0"
@@ -147,7 +150,7 @@ oliva_acked_version() {
 pending_upgrade_actions() {
   git show HEAD:docs/oliva/UPGRADING.md 2>/dev/null | awk \
     -v acked="$(oliva_acked_version)" -v cur="$(_ug_current_version)" \
-    -v floor="$OLIVA_TAGGED_SINCE" -v places=" $1 " '
+    -v floor="$OLIVA_TAGGED_SINCE" -v places=" $1 " -v slots=" $(oliva_slot_states 2>/dev/null) " '
     function vnum(v,  a) { split(v, a, "."); return a[1] * 1000000 + a[2] * 1000 + a[3] }
     BEGIN { lo = vnum(acked); hi = vnum(cur); fl = vnum(floor) }
     /^## [0-9]+\.[0-9]+\.[0-9]+/ { ver = $2; n = vnum(ver); inrange = (n > lo && n <= hi && n >= fl); inact = 0; take = 0; next }
@@ -161,9 +164,12 @@ pending_upgrade_actions() {
       if (match($0, /^- \[[^]]+\]/)) {
         n2 = split(substr($0, 4, RLENGTH - 4), parts, ",")
         place = parts[1]; gsub(/^ +| +$/, "", place)
-        guarded = 0
-        for (i = 2; i <= n2; i++) if (parts[i] ~ /^ *guard:/) guarded = 1
-        take = !guarded && index(places, " " place " ")
+        guarded = 0; mine = 1
+        for (i = 2; i <= n2; i++) {
+          if (parts[i] ~ /^ *guard:/) guarded = 1
+          if (parts[i] ~ /^ *slot:/) { sl = parts[i]; sub(/^ *slot: */, "", sl); gsub(/ +$/, "", sl); if (!index(slots, " " sl " ")) mine = 0 }
+        }
+        take = !guarded && mine && index(places, " " place " ")
       }
       if (take) { if (ver != shown) { print "   " ver ":"; shown = ver } print "     " $0 }
       next
@@ -244,8 +250,11 @@ lint_upgrade_actions() {
         gid="${BASH_REMATCH[1]}"
         upgrade_guard_exists "$gid" \
           || { echo "   ## $ver: guard '$gid' no existe (ni en UPGRADE_GUARDS ni como step de verify.sh)"; errs=1; }
+      elif [[ "$part" =~ ^slot:\ *([a-z-]+)=(default|custom)$ ]]; then
+        oliva_slot_names | grep -qx "${BASH_REMATCH[1]}" \
+          || { echo "   ## $ver: slot '${BASH_REMATCH[1]}' unknown (slots: $(oliva_slot_names | tr '\n' ' ')): ${line:0:70}"; errs=1; }
       else
-        echo "   ## $ver: etiqueta '$part' no reconocida (solo 'guard: <id>'): ${line:0:70}"
+        echo "   ## $ver: etiqueta '$part' no reconocida (solo 'guard: <id>' o 'slot: <slot>=default|custom'): ${line:0:70}"
         errs=1
       fi
     done

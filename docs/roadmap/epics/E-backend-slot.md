@@ -459,6 +459,36 @@ was checked against `jq` on the same config first.
 | B15 | control: the short syntax used today, source missing | — | `up` rc 0, **a root-owned directory created**, no word |
 | B16 | long syntax `false`, source present | up | rc 0 |
 
+## Phase C results
+
+**Step 0 (2026-11-27).** Branch `feat/backend-slot-c`. PF1 (four stacks pass after `env init`), PF3
+(birth after the cut) and PF5 (lint rejects a `slot:` part) re-run: unchanged. `./oliva verify`
+baseline: 16 PASS, `ci-build` SKIP (no extensions).
+
+**Step 2 — the slot rule (2026-11-27).** `scripts/oliva/slot-paths.txt`; `scripts/lib/backend-slot.sh`
+(self-contained: `oliva_slot`, `oliva_slot_states`, `oliva_slot_names`; any value other than
+`custom`/none is an error, never the default); `sync.sh` (`apply_slot_rule` after the identity rule,
+"moved out of a replaced slot", drift and the dependencies line leave the slot out, `locks` skips
+composer, the state is validated **before** the merge); `upgrade-guards.sh` (`slot: <slot>=default|custom`
+in labels: lint, pending filter); the notes `sync` shows mark an action for another state. Test:
+`tests/sync-slot-rule.sh` (project path), apps born from the release tags with this checkout's sync
+machinery copied in, the real `sync.sh start`: **44 assertions, all PASS, 17 s**.
+
+| # | Scenario | Result |
+|---|---|---|
+| C2-1 | negative control, 1.12.0's `sync.sh` (M1) | conflicts in `backend/`, `dev-cache-heal.php` added in silence: reproduced |
+| C2-2 | custom 1.12.0 → 1.12.1 (M2) | 13 checks PASS: no conflict, `backend/` identical, ignored file and own code survive, the rest equals 1.12.1, block, message, drift, dependencies line, `locks` (SKIP composer, no "sin cambios" after it) |
+| C2-3 | clean merge, Oliva only adds a backend file (M3) | PASS ×6, the merge commit amended clean |
+| C2-4 | default app (M4) | PASS ×4: the rule does not fire. **First run: one FAIL that was the test's** (init removes the live demo, so a default app always differs from `release` on `LiveController.php`); the assertion now excludes that file |
+| C2-5 | custom 1.10.0 → 1.12.1 (M5) | PASS ×4, the moved file taken from Oliva |
+| C2-6 | 💥 add/add in `backend/` | the app keeps its own file |
+| C2-7 | 💥 `backend=python` in `.oliva-app` | refused before merging, the line named. **Found while writing the test:** the first version validated the state after the merge, which would have left the repository mid-merge; the check moved before it |
+| C2-8 | labels: lint accepts `slot: backend=default\|custom`; 💥 `backend=bogus` and 💥 an unknown slot rejected; pending: a default-only action is not pending in a custom app and is in a default one, and vice versa | PASS ×6 |
+| C2-9 | the notes: a default-only step shown **and marked** in a custom app, unmarked in a default app; a general step unmarked in both | PASS ×4 |
+
+Regressions: CI's `shell-pipes` check passes; in Oliva's repository `oliva_slot_states` is
+`backend=default`, `sync.sh pending` and `doctor` unchanged.
+
 ## Phase B results
 
 **Step 1 — slot-neutral targets (2026-11-20).** `frankenphp_dev`/`frankenphp_prod`/`frankenphp_staging`
