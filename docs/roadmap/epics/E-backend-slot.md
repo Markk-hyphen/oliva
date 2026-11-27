@@ -433,6 +433,30 @@ A throwaway copy of `main` (1.12.1) with `backend/` replaced by a Python backend
 | O4 | prod (`docker-compose.yml` + `docker-compose.prod.yml`, no override) | **works**: backend healthy, `/health` through the gateway (`:80`, prod publishes 80 fixed) answers from the Python server; `/app/public/index.html` present; no new root directory on the host |
 | O5 | prod, what the overlays give the custom backend | one mount, `./secrets/jwt → /app/config/jwt (ro)` (the default's lexik path): harmless unless the custom image keeps files there. `APP_ENV`. The whole `.env` as environment (`APP_SECRET`, `JWT_PASSPHRASE`, Mercure keys, `CADDY_*`, `SERVER_NAME`): unused, but more than it needs. Under `cron`/`queues`, `supercronic`/`oliva-consume` (the QC5 gate demands them) |
 
+### QC8 measurements, part 2 (2026-11-27): the bind-mount guard, prototyped
+
+`bind_guard COMPOSE…` (scratch prototype, awk over the resolved `config`, no `jq`: the deploys do
+not depend on it): every `type: bind` source of the active services must exist; one that exists
+but is a root-owned directory with no file at any depth (and nothing of anyone else's inside) is
+reported as made by Docker. A parser that reads nothing always passes, so its count of bind mounts
+was checked against `jq` on the same config first.
+
+| # | Case | Expected | Result |
+|---|---|---|---|
+| B0 | parser vs `jq`, Oliva's dev / dev all profiles / prod / prod all profiles | equal counts | 26/26, 37/37, 2/2, 4/4 |
+| B1–B4 | those four default stacks | pass | PASS ×4 |
+| B5 | custom app with Oliva's PHP override (N1) | fail, every missing source | FAIL, 15 mounts named (backend 11, migrate 4) |
+| B6 | default app that deleted `phpunit.dist.xml` | fail, that one | FAIL, only that one |
+| B7 | custom app, override without the PHP mounts (its own `backend/src` kept) | pass | PASS |
+| B8 | prod stack without `secrets/jwt` | fail | FAIL |
+| B9 / B10 | a missing source with spaces in its path / the same, created | fail / pass | FAIL / PASS |
+| B11 | the damage already done: Docker-made root directories present (sources "exist") | fail, named as Docker-made | **first run: 13 of 15** (`backend/config` missed: it held the Docker-made `config/jwt/`, so it was not "empty"). Criterion changed to "no file at any depth, all root's": **15 of 15** |
+| B12 | control: an empty directory owned by the user | pass | PASS (first run contaminated by B6's deletion, rerun clean) |
+| B13 | control: a root-owned directory holding a file (data a container wrote) | pass | PASS |
+| B14 | **structural**: long syntax with `bind: create_host_path: false`, source missing | `up` fails, nothing created | `invalid mount config … bind source path does not exist`, rc 1, nothing on the host |
+| B15 | control: the short syntax used today, source missing | — | `up` rc 0, **a root-owned directory created**, no word |
+| B16 | long syntax `false`, source present | up | rc 0 |
+
 ## Phase B results
 
 **Step 1 — slot-neutral targets (2026-11-20).** `frankenphp_dev`/`frankenphp_prod`/`frankenphp_staging`
