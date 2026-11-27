@@ -489,6 +489,27 @@ machinery copied in, the real `sync.sh start`: **44 assertions, all PASS, 17 s**
 Regressions: CI's `shell-pipes` check passes; in Oliva's repository `oliva_slot_states` is
 `backend=default`, `sync.sh pending` and `doctor` unchanged.
 
+**Step 4 — the image gate (2026-11-27).** `scripts/lib/image-gate.sh`, an executable (its traps
+must not replace the deploys'), two modes: compose (what `verify` and the deploys call: every image
+built from the backend's Dockerfile, each service's resolved `command`/`entrypoint`, the backend's
+environment as Compose resolves it, the stack's gateway image as probe) and direct (`--image`, for
+tests). Wired into `deploy.sh` and `deploy-staging.sh` after `build`, before `down`, and into
+`verify` (step `gate`, every profile, after `prod-build`); `backend_health_guard` removed. Test:
+`tests/image-gate.sh` (project path, fixtures in `tests/image-gate/`): **21 cases, all as expected,
+139 s**.
+
+| # | Case | Result |
+|---|---|---|
+| C4-1 | G1–G12 of QC5 on the final code, plus G16 (`oliva-probe` in prod), G17 (prod serving `/_oliva/slow`) | as expected. **First run, one wrong expectation of the test:** G4 (`/health` needing the database) does not answer 500, it hangs resolving `database` past the probe's 3 s; the gate fails with "never answered … does /health wait for the database?", which names the real cause. The expectation now accepts either message |
+| C4-2 | G18 direct / G20 compose: a stack `command` that does not serve `/health` while the image's `CMD` would | fails: the resolved command is what gets started |
+| C4-3 | G19: SIGINT and SIGTERM mid-gate | stopped, "image gate interrupted", 0 containers and 0 networks left. **First run measured nothing:** a `cmd &` job of a non-interactive shell starts with SIGINT ignored, so the signal never arrived; now `timeout -s INT\|TERM` (a foreground process, like Ctrl-C) |
+| C4-4 | G13 / G13b: the default prod image through compose, no profile / every profile | PASS, 3 s; every profile checks `oliva-migrate`, `oliva-consume`, `oliva-relay`, `supercronic` |
+| C4-5 | G15: the default prod image with no environment | fails: "the server exited while starting", its refusal of empty secrets shown |
+| C4-6 | `./oliva verify` on Oliva | the same 16 steps as the baseline, every one PASS, plus `gate` PASS (2 s); no new SKIP |
+| C4-7 | real `deploy.sh` in the shared-infra simulation (default, `realtime` profile) | deploy OK, 29 s; gate 3 s before `down` (`oliva-migrate`, `oliva-relay`) |
+| C4-8 | 💥 the same, `/health` route renamed in the code (the build still succeeds) | **gate FAIL "answered 404: no /health route", deploy aborted before `down`; the old stack still answers `/health` through the gateway, the same backend container (same `StartedAt`); nothing of the gate left** |
+| C4-9 | real `deploy-staging.sh` in the simulation | OK, 29 s; gate 1 s (`oliva-seed` present), then the staging seed ran |
+
 ## Phase B results
 
 **Step 1 — slot-neutral targets (2026-11-20).** `frankenphp_dev`/`frankenphp_prod`/`frankenphp_staging`

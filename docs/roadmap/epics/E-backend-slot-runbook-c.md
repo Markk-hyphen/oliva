@@ -17,7 +17,7 @@ say out loud what is outside Oliva's net, the two declared clauses get probes, a
 in Oliva's repository keeps all of it from rotting. **An app that keeps the default** gets the image
 gate and the bind-mount checks (both measured on the default), and labelled upgrade actions.
 
-**State:** not started. Decisions taken and pre-flight done on 2026-11-27, on `main` at 1.12.1 (not
+**State:** in progress: steps 0, 2, 4 done (2026-11-27, results in the epic, "Phase C results"); steps 1, 3, 5–10 to do. Decisions taken and pre-flight done on 2026-11-27, on `main` at 1.12.1 (not
 pushed at that time). Branch to create: `feat/backend-slot-c`.
 
 ## Decisions already taken (do not reopen)
@@ -243,7 +243,11 @@ maintainer's call.
 
 | Where | Image | Gate time | Result | Notes |
 |---|---|---|---|---|
-| step 4, dev machine | default prod | | | |
+| step 4, dev machine (`verify`) | default prod, every profile | 2 s | PASS | 2026-11-27 |
+| step 4, dev machine (test) | default prod, compose | 3 s | PASS | |
+| step 4, simulation `deploy.sh` | default prod, `realtime` | 3 s | PASS | |
+| step 4, simulation 💥 | default prod, `/health` renamed | 6 s | FAIL as it should, old stack kept serving | |
+| step 4, simulation `deploy-staging.sh` | default staging | 1 s | PASS | |
 | E5 simulation | default prod | | | |
 | E5 simulation | custom prod | | | |
 | E5 simulation | custom staging | | | |
