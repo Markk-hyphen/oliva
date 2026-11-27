@@ -80,8 +80,8 @@ check "the app's own code survived" '[[ -f "$d/backend/app.py" ]]'
 check "everything else equals 1.12.1" 'outside_equals "$d" v1.12.1'
 check "the block lists what was not applied" 'grep -q "Replaced slots" "$d.sync.log" && grep -q "dev-cache-heal.php" "$d.sync.log"'
 check "the merge message names replaced slots" 'grep -q "identity paths or replaced slots" "$d.sync.log"'
-check "drift does not report backend files" '! sed -n "/── Drift/,/^$/p" "$d.sync.log" | grep -q "backend/"'
-check "the dependencies line leaves composer out" '! grep "cambió dependencias" "$d.sync.log" | grep -q composer'
+check "drift does not report backend files" '! grep -q "backend/" <<< "$(sed -n "/── Drift/,/^$/p" "$d.sync.log")"'
+check "the dependencies line leaves composer out" '! grep -q composer <<< "$(grep "cambió dependencias" "$d.sync.log")"'
 ( cd "$d" && git commit -qm "merge" --no-edit 2>/dev/null; scripts/oliva/sync.sh locks > "$d.locks.log" 2>&1 ); lrc=$?
 check "sync.sh locks: rc 0" '(( lrc == 0 ))'
 check "sync.sh locks: SKIP composer, and no 'sin cambios' after it" 'grep -q "SKIP composer" "$d.locks.log" && ! grep -q "composer: sin cambios" "$d.locks.log"'
@@ -92,7 +92,7 @@ synth "$d" v1.12.0 up-add "echo 'echo new' > backend/frankenphp/new-thing.sh; ec
 sync_to "$d" up-add
 check "no conflict" '[[ -z "$(conflicts "$d")" ]]'
 check "the added file is not in the app" '[[ ! -e "$d/backend/frankenphp/new-thing.sh" ]]'
-check "and not in the merge commit" '! git -C "$d" ls-tree -r --name-only HEAD | grep -q new-thing.sh'
+check "and not in the merge commit" '! grep -q new-thing.sh <<< "$(git -C "$d" ls-tree -r --name-only HEAD)"'
 check "backend/ identical to the app's" 'same_as_pre "$d" "$pre"'
 check "the gateway change arrived" 'grep -q "# synthetic" "$d/gateway/Caddyfile"'
 check "the work tree is clean (merge commit amended)" '[[ -z "$(git -C "$d" status --porcelain --untracked-files=no)" ]]'
@@ -167,11 +167,23 @@ for kind in custom default; do
   synth "$d" v1.12.0 up-notes "$mk_notes"
   sync_to "$d" up-notes
   if [[ "$kind" == custom ]]; then
-    check "custom app: the default-only step is shown AND marked" 'grep "DEFAULT-ONLY-STEP" "$d.sync.log" | grep -q "only for backend=default apps: not this one"'
+    check "custom app: the default-only step is shown AND marked" 'grep -q "only for backend=default apps: not this one" <<< "$(grep "DEFAULT-ONLY-STEP" "$d.sync.log")"'
   else
-    check "default app: the default-only step is shown, not marked" 'grep -q "DEFAULT-ONLY-STEP" "$d.sync.log" && ! grep "DEFAULT-ONLY-STEP" "$d.sync.log" | grep -q "not this one"'
+    check "default app: the default-only step is shown, not marked" 'grep -q "DEFAULT-ONLY-STEP" "$d.sync.log" && ! grep -q "not this one" <<< "$(grep "DEFAULT-ONLY-STEP" "$d.sync.log")"'
   fi
-  check "$kind app: the general step is shown, not marked" 'grep -q "EVERYONE-STEP" "$d.sync.log" && ! grep "EVERYONE-STEP" "$d.sync.log" | grep -q "not this one"'
+  check "$kind app: the general step is shown, not marked" 'grep -q "EVERYONE-STEP" "$d.sync.log" && ! grep -q "not this one" <<< "$(grep "EVERYONE-STEP" "$d.sync.log")"'
+done
+
+echo "── S10 Oliva changes docker-compose.override.yml (SHARED): a custom app is told, a default one is not"
+for kind in custom default; do
+  d="$(born "s10$kind" v1.12.0 "$kind" new)"
+  synth "$d" v1.12.0 up-override "printf '%s\n' '      # synthetic: a new dev option of the default backend' >> docker-compose.override.yml"
+  sync_to "$d" up-override
+  if [[ "$kind" == custom ]]; then
+    check "custom app: the override notice is printed" 'grep -q "docker-compose.override.yml: Oliva changed it, and this app has backend=custom" "$d.sync.log"'
+  else
+    check "default app: no override notice" '! grep -q "this app has backend=custom" "$d.sync.log"'
+  fi
 done
 
 echo

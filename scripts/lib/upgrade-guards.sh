@@ -251,7 +251,7 @@ lint_upgrade_actions() {
         upgrade_guard_exists "$gid" \
           || { echo "   ## $ver: guard '$gid' no existe (ni en UPGRADE_GUARDS ni como step de verify.sh)"; errs=1; }
       elif [[ "$part" =~ ^slot:\ *([a-z-]+)=(default|custom)$ ]]; then
-        oliva_slot_names | grep -qx "${BASH_REMATCH[1]}" \
+        grep -qx "${BASH_REMATCH[1]}" <<< "$(oliva_slot_names)" \
           || { echo "   ## $ver: slot '${BASH_REMATCH[1]}' unknown (slots: $(oliva_slot_names | tr '\n' ' ')): ${line:0:70}"; errs=1; }
       else
         echo "   ## $ver: etiqueta '$part' no reconocida (solo 'guard: <id>' o 'slot: <slot>=default|custom'): ${line:0:70}"

@@ -19,6 +19,7 @@ source "$(dirname "$0")/lib/upgrade-guards.sh"
 source "$(dirname "$0")/lib/env-check.sh"
 source "$(dirname "$0")/lib/queue-guard.sh"
 source "$(dirname "$0")/lib/backend-guard.sh"
+source "$(dirname "$0")/lib/bind-guard.sh"
 assert_not_staging_name "$APP_NAME"
 assert_project_owned_here "$APP_NAME"
 
@@ -83,6 +84,12 @@ fi
 # Builds (lib/backend-guard.sh): a target the Dockerfile does not have, or a missing `oliva`
 # build context, fails the `up --build` below, after `down`. Static: stop here instead.
 if ! build_guard "${COMPOSE[@]}"; then
+  echo "!! DEPLOY ABORTED (see above). Nothing was stopped: the current stack is still running." >&2
+  exit 1
+fi
+# Bind mounts (lib/bind-guard.sh, since 1.13.0): a missing source fails the `up` below, after
+# `down` (long syntax), or becomes a root-owned directory hiding the image's files (short syntax).
+if ! bind_guard "${COMPOSE[@]}"; then
   echo "!! DEPLOY ABORTED (see above). Nothing was stopped: the current stack is still running." >&2
   exit 1
 fi

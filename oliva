@@ -186,6 +186,16 @@ case "$cmd" in
     }
     step "archivos de root (dev)" root_files
 
+    # Bind mounts (since 1.13.0): a source that does not exist (Docker would make it a root-owned
+    # directory, or `up` fails on it), or one Docker already made. Static: works with Docker down.
+    mounts_board() {
+      # shellcheck source=/dev/null
+      source scripts/lib/bind-guard.sh || return 0
+      if bind_guard docker compose; then echo "   every bind-mount source of the dev stack exists"; fi
+      return 0
+    }
+    step "bind mounts (dev)" mounts_board
+
     # Queues: routed and unconsumed, or a worker on someone else's vhost (queue slot epic).
     # Same check that aborts a deploy and turns verify red; here it only informs.
     queue_board() {

@@ -16,6 +16,8 @@
 #                 elsewhere (scripts/lib/queue-guard.sh). Not to be confused with prod-worker.
 #   [backend]     static, before `up`: every service builds a target its Dockerfile has, with the
 #                 `oliva` context it needs (1.12.0). Same guard as the deploys (scripts/lib/backend-guard.sh)
+#   [mounts]      static, before `up`: every bind-mount source of the dev and prod stacks exists, and
+#                 none is an empty root-owned directory Docker made (since 1.13.0, scripts/lib/bind-guard.sh)
 #   [up]          docker compose up -d --build --wait (respeta COMPOSE_PROFILES del .env)
 #   [php-version] el PHP que CORRE coincide con el pin de backend/Dockerfile
 #   [health]      GET /health
@@ -51,6 +53,7 @@ source "$(dirname "$0")/../lib/upgrade-guards.sh"
 source "$(dirname "$0")/../lib/env-check.sh"
 source "$(dirname "$0")/../lib/queue-guard.sh"
 source "$(dirname "$0")/../lib/backend-guard.sh"
+source "$(dirname "$0")/../lib/bind-guard.sh"
 require_repo_root
 [[ -f .env ]] || die "falta .env → ./oliva env init"
 
@@ -100,6 +103,11 @@ do_backend() {
   build_guard docker compose || return 1
   build_guard docker compose -f docker-compose.yml -f docker-compose.prod.yml || return 1
   echo "every build target and build context resolves (dev, prod)"
+}
+do_mounts() {
+  bind_guard docker compose || return 1
+  bind_guard docker compose -f docker-compose.yml -f docker-compose.prod.yml || return 1
+  echo "every bind-mount source exists (dev, prod)"
 }
 do_up()         { docker compose up -d --build --wait; }
 do_health()     { be curl -fsS http://localhost/health && echo; }
@@ -224,6 +232,7 @@ step env         do_env
 step app         do_app
 step queue       do_queue
 step backend     do_backend
+step mounts      do_mounts
 step up          do_up
 step php-version do_php_version
 step health      do_health

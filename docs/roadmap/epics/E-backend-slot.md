@@ -497,7 +497,7 @@ Regressions: `tests/sync-slot-rule.sh` 44/44 again; `./oliva env check` on Oliva
 composer, the state is validated **before** the merge); `upgrade-guards.sh` (`slot: <slot>=default|custom`
 in labels: lint, pending filter); the notes `sync` shows mark an action for another state. Test:
 `tests/sync-slot-rule.sh` (project path), apps born from the release tags with this checkout's sync
-machinery copied in, the real `sync.sh start`: **44 assertions, all PASS, 17 s**.
+machinery copied in, the real `sync.sh start`: **43 assertions, all PASS, 17 s** (S1–S8: 39, S9: 4; the step's commit message says 44, a miscount of the `check` calls in the source, some of which run in a loop; S10 added in step 3 makes 45).
 
 | # | Scenario | Result |
 |---|---|---|
@@ -513,6 +513,41 @@ machinery copied in, the real `sync.sh start`: **44 assertions, all PASS, 17 s**
 
 Regressions: CI's `shell-pipes` check passes; in Oliva's repository `oliva_slot_states` is
 `backend=default`, `sync.sh pending` and `doctor` unchanged.
+
+**Step 3 — bind mounts (2026-11-27).** Every bind mount of Oliva's compose files (37 in the dev
+override, 4 in prod) in the long syntax with `bind: { create_host_path: false }`. `bind_guard`
+(`scripts/lib/bind-guard.sh`, self-contained) in `verify` (step `mounts`, static, before `up`),
+`doctor` ("bind mounts (dev)") and both deploys (before `build`, aborts). A custom birth writes its
+own dev override: every service not built from `backend/Dockerfile` copied from Oliva's override as
+it is, and the backend-image services from `scripts/oliva/templates/backend-custom/override-backend.yml.tpl`,
+which explains itself (no PHP mounts, no `user:`, `target: dev`, how to mount the source for hot
+reload in the long syntax and why). **A departure from the runbook, with its reason:** the runbook
+asked to derive the custom blocks by deleting lines from the default's; they would have kept
+comments about Symfony, so the backend blocks come from a template, and the one-source-of-truth
+concern (the frontend, gateway, database blocks drifting) is met by copying those verbatim at birth.
+`sync.sh` prints a notice when a merge changes the override in a custom app. Test:
+`tests/bind-mounts.sh` (project path): **34 assertions, all PASS, 15 s**.
+
+| # | Case | Result |
+|---|---|---|
+| C3-1 | the conversion: resolved config before and after, four stacks, every profile | the only change is `create_host_path` true → false on exactly the converted mounts (37/4/4/4). **First run of the staging stack compared two empty configs** (the harness touched `.env.staging.step3`, not `.env.staging`): redone against `HEAD` in a worktree |
+| C3-2 | B0 parser vs `jq`; every bind with `create_host_path: false`; `bind_guard` on the four default stacks | equal counts (37, 4, 4, 4), all false, PASS ×4 |
+| C3-3 | 💥 `phpunit.dist.xml` deleted / prod without `secrets/jwt` / a missing source with spaces, then created / control: root-owned directory with a file | exactly that one / reported / reported, then PASS / not reported |
+| C3-4 | 💥 the real override: `gateway/app.d` moved away, `up -d gateway` | `bind source path does not exist`, nothing created on the host, no container running |
+| C3-5 | custom birth: the override it writes | resolves; database, rabbitmq, realtime, frontend, gateway the same lines as Oliva's; backend-image services without bind mounts or `user:`, on `dev`; the explanations present; `bind_guard` passes on the four custom stacks (prod/staging thanks to PF2's empty `secrets/jwt/`) |
+| C3-6 | 💥 a custom app given Oliva's PHP override back; then the directories Docker would make | every missing source reported (17 = an independent `jq` oracle's 17); every Docker-made directory reported as such, nested `config/` included (17 = 17) |
+| C3-7 | S10 in `tests/sync-slot-rule.sh`: Oliva changes the override | notice in a custom app, none in a default one |
+| C3-8 | `./oliva verify` on Oliva | every step PASS, `mounts` new; the dev stack comes up with the long syntax |
+| C3-9 | prod stack really up with the long syntax (`up -d --build --wait`) | rc 0 in 26 s, `/health` answers |
+| C3-10 | a custom app born with `--backend=custom`, `app` filled with a Python server, its generated override, `up -d --build --wait` | rc 0 in 14 s, `migrate` exit 0, `/health` through the gateway; **0 root-owned files in `backend/`** (QC8 measured 14 with Oliva's override) |
+
+**The tests themselves had four defects, all found and fixed in this step:** (1) comparing resolved
+configs compared each app's generated secrets (now the override's lines); (2) a fixed "15" taken from
+QC8, where that app had `backend/src` (now an independent oracle); (3) an extracted block kept a
+trailing blank line; (4) **`cmd | grep -q` under `pipefail`**: `grep -q` closes the pipe at the first
+match, the writer gets SIGPIPE, the pipeline fails, and under `!` that is a **false PASS**. Every
+such assertion in the three phase-C tests now reads the whole output first; the product had one
+(`release.sh`'s label lint), fixed. Also: a broken test edit (`true || echo … && exit 1` exits 1).
 
 **Step 4 — the image gate (2026-11-27).** `scripts/lib/image-gate.sh`, an executable (its traps
 must not replace the deploys'), two modes: compose (what `verify` and the deploys call: every image

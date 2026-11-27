@@ -138,6 +138,23 @@ apply_slot_rule() {
   return 0
 }
 
+# docker-compose.override.yml is SHARED: a merge combines Oliva's changes with the app's. In an app
+# with its own backend, a change Oliva makes to the default backend's dev blocks (a new mount of a
+# PHP file, say) can merge cleanly into the app's backend blocks. Say so; bind_guard (doctor,
+# verify) then reports a mount whose source does not exist (E-backend-slot, QC8).
+override_notice() {
+  local pre="$1" ref="$2" base
+  [[ "$(oliva_slot backend 2>/dev/null)" == custom ]] || return 0
+  base="$(git merge-base "$pre" "$ref")"
+  git diff --quiet "$base" "$ref" -- docker-compose.override.yml && return 0
+  echo
+  echo "── docker-compose.override.yml: Oliva changed it, and this app has backend=custom ──"
+  echo "   Check that the backend services' blocks are still yours (migrate, backend, worker,"
+  echo "   realtime-relay, scheduler): Oliva's changes there are for its default backend."
+  echo "   ./oliva doctor reports a bind mount whose source does not exist. What Oliva changed:"
+  echo "   git diff $base $ref -- docker-compose.override.yml"
+}
+
 upstream_version() { git show "${1:-$UP}:OLIVA_VERSION" 2>/dev/null || echo "0.0.0"; }
 
 # Imprime las secciones de docs/oliva/UPGRADING.md de <ref> más nuevas que <versión local>.
@@ -223,6 +240,7 @@ cmd_start() {
   git merge --no-ff --no-edit -m "$msg" "$ref" && merged=1
   apply_identity_rule "$pre" "$ref"
   apply_slot_rule "$pre" "$ref"
+  override_notice "$pre" "$ref"
   if (( merged )); then
     # The rule may have changed files after a clean merge: they belong in the merge commit.
     git diff --quiet HEAD && git diff --cached --quiet HEAD || git commit -q --amend --no-edit

@@ -87,6 +87,34 @@ custom_price() {
    The contract: docs/oliva/backend-contract.md
 EOF
 }
+# The dev override for a custom backend (E-backend-slot, QC8): every service of Oliva's override
+# that is NOT built from backend/Dockerfile is copied as it is (one source of truth: no second copy
+# of the frontend, gateway or database blocks to drift); the backend-image services come from a
+# template that explains itself, without the default's Symfony mounts, user and FrankenPHP options.
+BACKEND_IMAGE_SERVICES=" migrate backend worker realtime-relay scheduler "
+write_custom_override() {
+  local src="docker-compose.override.yml" tmp tmpl
+  tmp="$(mktemp)"; tmpl="$(mktemp)"
+  render "$TPL/backend-custom/override-backend.yml.tpl" "$tmpl"
+  # The template goes where the services section ends (before any later top-level key).
+  awk -v drop="$BACKEND_IMAGE_SERVICES" -v tmpl="$tmpl" '
+    function print_if(l) { if (keep) print l }
+    function flushbuf() { if (keep) printf "%s", buf; buf = "" }
+    function add_template(  l) { while ((getline l < tmpl) > 0) print l; added = 1 }
+    BEGIN { keep = 1 }
+    /^services:/ { insvc = 1; print; next }
+    !insvc { print; next }
+    /^[^ #]/ { flushbuf(); add_template(); insvc = 0; print; next }  # another top-level key
+    /^  [a-zA-Z0-9_-]+:[[:space:]]*$/ {                              # a service starts
+      name = $1; sub(/:$/, "", name)
+      keep = !index(drop, " " name " ")
+      flushbuf(); print_if($0); next }
+    /^  #/ || /^[[:space:]]*$/ { buf = buf $0 "\n"; next }          # belongs to the next service
+    { flushbuf(); print_if($0) }
+    END { if (insvc) { flushbuf(); add_template() } }' "$src" > "$tmp"
+  mv "$tmp" "$src"; rm -f "$tmpl"
+}
+
 # backend/ still holds Oliva's default backend (its Dockerfile names the FrankenPHP stage).
 default_backend_here() { grep -qs 'frankenphp_upstream' backend/Dockerfile; }
 declare_custom() {   # the marker line and the card, nothing else
@@ -225,7 +253,8 @@ if [[ "$backend" == custom ]]; then
   render "$TPL/backend-custom/Dockerfile.tpl" backend/Dockerfile
   render "$TPL/backend-custom/CONTRACT.md.tpl" backend/CONTRACT.md
   render "$TPL/backend-custom/env.backend.tpl" .env.backend
-  echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend"
+  write_custom_override
+  echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend  docker-compose.override.yml"
 fi
 
 write_marker born_on

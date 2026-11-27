@@ -73,7 +73,7 @@ cp "$card.orig" "$card"; sed -i 's/$/\r/' "$card"
 ( cd "$d" && source scripts/lib/backend-slot.sh && oliva_card_read ) > "$d.crlf" 2>/dev/null; crc=$?
 check "CRLF line endings tolerated" '(( crc == 0 )) && [[ $(grep -c "^clause" "$d.crlf") == 14 ]]'
 cp "$card.orig" "$card"; sed -i '0,/^Status: pending$/s//Status: done/' "$card"
-check "a clause marked done is read as done" '( cd "$d" && source scripts/lib/backend-slot.sh && oliva_card_read ) | grep -qx "clause	mandatory	Image	done"'
+check "a clause marked done is read as done" 'grep -qx "clause	mandatory	Image	done" <<< "$( cd "$d" && source scripts/lib/backend-slot.sh && oliva_card_read )"'
 rm -f "$card"
 rd; rc=$?
 check "the card deleted → error that says how to restore it" '(( rc != 0 )) && grep -q "is missing" "$d.err" && grep -q "init --adopt --backend=custom" "$d.err"'
