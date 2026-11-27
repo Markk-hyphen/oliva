@@ -4,7 +4,7 @@
 > [`E-backend-slot-runbook.md`](E-backend-slot-runbook.md)). Phase B ✅ released in **1.12.0**
 > (2026-11-20, CI green on the branch, run 44810961331; decisions QB1–QB4, runbook
 > [`E-backend-slot-runbook-b.md`](E-backend-slot-runbook-b.md)). Phase C: step 0 done (inventory,
-> C3 spike, open questions QC1–QC9 under "Phase C step 0"), decisions pending ·
+> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions in progress (QC1 decided) ·
 > Branch `feat/backend-slot` · **Origin:** roadmap item 2, "The backend: the
 > hardest slot", and friction X16 (the phase-3 probe of `E-unbundle-roles.md`). Written
 > 2026-11-20 against `main` at `6230607` (1.10.0), after reading the code, measuring the
@@ -326,7 +326,7 @@ Each one is to be decided with the maintainer, point by point. "Found" is the ev
 
 | # | Question | Found | Still to measure |
 |---|---|---|---|
-| QC1 | Which shape does `backend=external` mean: in the slot, out of the stack, or both (two values)? | In-slot needs no compose change and keeps migrate, seed and conformance; out-of-stack is already inferred and leaves migrations outside Oliva | whether out-of-stack needs anything beyond today's announcement |
+| QC1 | Which shape does `backend=external` mean: in the slot, out of the stack, or both (two values)? | In-slot needs no compose change and keeps migrate, seed and conformance; out-of-stack is already inferred and leaves migrations outside Oliva. **Also found:** with the gateway's upstream pointed elsewhere, the local `backend` and `migrate` still build and run (no profile), so Oliva's migrations still apply to `DATABASE_URL` | **decided**, see "Decisions for phase C" |
 | QC2 | Where the declared state and the contract card live, and where the conformance verdict is kept | `.oliva-app` is tracked and read by `doctor`, `verify` and `sync`. For `doctor` to say "declared, not tested **for this image**", the verdict has to be machine state tied to an image id: a gitignored `.oliva/` file, like `audit-state` | the card's format: key=value in `.oliva-app`, or its own tracked file |
 | QC3 | What `init --backend=external` removes, what it scaffolds, and with which flags it refuses | Removing default code at birth has a precedent (the demo). `--demo` publishes from PHP (incompatible). Q1 says birth only, which leaves `--adopt` and switching an existing app open | the exact list of default backend files; whether a scaffolded Dockerfile that fails loudly until filled is better than none |
 | QC4 | Ownership in `sync.sh`: the format of slot tags in `owned-paths.txt`, and what a sync does with those paths | The identity rule is the fitting mechanism (I14). `locks` must skip composer. SHARED files with PHP content (`backend/config/**`, `composer.json`, the dev override) are not owned, so they need their own rule | a real sync from a later Oliva onto an external-backend copy: conflicts with and without the rule |
@@ -335,6 +335,12 @@ Each one is to be decided with the maintainer, point by point. "Found" is the ev
 | QC7 | The C3 probe: an exec or an HTTP route, and how a replacement offers it | The exec form works for the trusted-proxy clause with zero surface (spike). SIGTERM in flight needs HTTP | the slow request for SIGTERM: an env-gated route in Oliva's backend Caddyfile vs something else; the default's real behaviour under SIGTERM with a request in flight |
 | QC8 | The backend-tied family under a replacement (Q2 in detail): Oliva-owned overlays with PHP-shaped values (I13) and the dev override (I12) | prod and staging set `APP_ENV`, mount `/app/config/jwt`, run `supercronic` | I12 and I13 against a non-PHP image: what is shadowed, what is created, what breaks |
 | QC9 | The proof, and the release | Phase B's positive control (a Python backend) was scratch and is gone. Q5 asks to re-run the phase-3 probe at the end | the end-to-end path with a rebuilt control: `init --backend=external` → `verify` → deploy in the shared-infra simulation → `sync` from a later Oliva, plus a negative control per new guard. Release as 1.13.0; the default apps should need no action |
+
+### Decisions for phase C (the maintainer's)
+
+| # | Question | Decision |
+|---|---|---|
+| QC1 (2026-11-27) | The shape of a replaced backend | **In the slot, and the state is called `backend=custom`.** The app ships its own `backend/Dockerfile` and its code in `backend/`; the `backend` service stays and every contract hook keeps working. The reason goes beyond "no compose change": the universal template is a contract, not a set of variables, so whoever brings their own backend pays the price of putting it in that place and honouring those rules. **That price must be fully understood by anyone who does it**, said in an informative, not discouraging, but very clear way (the contract document, the birth output, the card). `external`/`remote` is kept for the out-of-stack case, which needs the `absent` state (Q2) and is later work. **Plus, in this phase:** close the silent failure of today's hybrid. When `env check` infers `REPLACED[backend]` from the gateway's upstream while the default `backend` is still in the stack, it warns that the default backend still runs and its migrations still apply to `DATABASE_URL` |
 
 ## Phase B results
 
