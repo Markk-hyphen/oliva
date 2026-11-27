@@ -228,6 +228,29 @@ jobs:
         name: Run the conformance suite
         run: ./oliva conformance oliva-ci-backend:prod --staging oliva-ci-backend:staging
 
+  custom-backend:
+    # The custom-backend path (phase C of the backend-slot epic), end to end on every push: an app
+    # born from this checkout with `./oliva init --backend=custom`, Oliva's control backend (Python,
+    # tests/custom-backend) put in it, then `./oliva conformance` (CONFORMANT) and `./oliva verify`.
+    # None of the maintainer's apps uses a custom backend: without this job the path would rot
+    # unnoticed. The same script a person runs: tests/custom-backend/ci.sh.
+    # In an app this job finds no tests/ (Oliva's own, never shipped) and says so.
+    name: Custom backend (the control)
+    runs-on: ubuntu-latest
+    steps:
+      -
+        name: Checkout
+        uses: actions/checkout@v4
+      -
+        # (A shallow checkout is enough: cloning it locally was measured to work.)
+        name: Birth, the control backend, conformance, verify
+        run: |
+          if [ ! -f tests/custom-backend/ci.sh ]; then
+            echo "::notice::not Oliva's own repository (no tests/custom-backend): nothing to do"
+            exit 0
+          fi
+          tests/custom-backend/ci.sh "$RUNNER_TEMP/control-app"
+
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía
     # `config`. Atrapa la clase de bug donde un override de Compose pisa APP_ENV

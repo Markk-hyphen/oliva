@@ -1,0 +1,29 @@
+#!/bin/sh
+# oliva-migrate for the control backend: waits for the database, applies the schema in one
+# transaction under an advisory lock (two runs at once are serialised, the second finds it done),
+# exits 0 when the schema is current. Gives up at once on errors waiting cannot fix (wrong password,
+# unknown database or role); retries about a minute while the host does not answer.
+set -u
+: "${DATABASE_URL:?DATABASE_URL is not set}"
+export PGCONNECT_TIMEOUT=3
+deadline=$(( $(date +%s) + 60 ))
+while :; do
+  out="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc 'select 1' 2>&1)" && break
+  case "$out" in
+    *"password authentication failed"*|*"does not exist"*|*"no pg_hba.conf entry"*)
+      echo "oliva-migrate: cannot reach the database: $out" >&2; exit 1 ;;
+  esac
+  [ "$(date +%s)" -ge "$deadline" ] && { echo "oliva-migrate: the database never answered: $out" >&2; exit 1; }
+  sleep 2
+done
+# A failure must be an exit code, never a message only: `set -u` alone would go on to "schema
+# current" and exit 0 (found by this backend's own negative control).
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q <<'SQL' || { echo "oliva-migrate: the migration failed (above)" >&2; exit 1; }
+BEGIN;
+SELECT pg_advisory_xact_lock(424242);
+CREATE TABLE IF NOT EXISTS notes (id serial PRIMARY KEY, body text NOT NULL);
+CREATE TABLE IF NOT EXISTS control_schema (version int PRIMARY KEY);
+INSERT INTO control_schema (version) VALUES (1) ON CONFLICT DO NOTHING;
+COMMIT;
+SQL
+echo "oliva-migrate: schema current (version 1)"
