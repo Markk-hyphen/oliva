@@ -19,7 +19,10 @@
 # El fix NO toma efecto en procesos vivos: hay que RECREAR los containers, no reiniciar
 # el servicio. scripts/deploy.sh ya hace `down` antes del `up`; el step [php-version] de
 # verify.sh asserta que lo que corre coincide con este pin.
-FROM dunglas/frankenphp:1.13.5-php8.3.36 AS frankenphp_upstream
+# 1.14.0-php8.3.37 (2026-11-26): PHP 8.3.37 (2026-11-19, security) is only published on
+# FrankenPHP 1.14.0 (no 1.13.5-php8.3.37 exists), so the PHP patch brings a FrankenPHP minor
+# with it. After any FrankenPHP minor, verify.sh [mercure] is mandatory.
+FROM dunglas/frankenphp:1.14.0-php8.3.37 AS frankenphp_upstream
 
 # The different stages of this Dockerfile are meant to be built into separate images
 # https://docs.docker.com/develop/develop-images/multistage-build/#stop-at-a-specific-build-stage
@@ -208,6 +211,7 @@ RUN --mount=type=bind,from=ghcr.io/php/pie:1.5.3-bin,source=/pie,target=/usr/loc
 	rm -rf /var/lib/apt/lists/*
 
 COPY --link frankenphp/conf.d/20-app.dev.ini $PHP_INI_DIR/app.conf.d/
+COPY --link frankenphp/dev-cache-heal.php $PHP_INI_DIR/app.conf.d/
 COPY --link frankenphp/worker.dev.Caddyfile /etc/caddy/worker.dev.Caddyfile
 # The Seed hook, in dev and staging ONLY (never in base or prod: see backend/frankenphp/seed.sh).
 COPY --link --chmod=755 frankenphp/seed.sh /usr/local/bin/oliva-seed
