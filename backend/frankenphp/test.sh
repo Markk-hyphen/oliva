@@ -15,4 +15,9 @@ if grep -rqsE 'KernelTestCase|WebTestCase|ApiTestCase' tests; then
   bin/console --env=test --no-interaction doctrine:migrations:migrate --allow-no-migration --quiet
   echo "oliva-test: test database ready (created if missing, migrations applied)"
 fi
+# Dev runs as the host's user and /app is the image's (root): PHPUnit could not create its
+# cacheDirectory there and warned on every run (E8, 1.13.0). var/ is bind-mounted and the user's.
+if [ ! -w /app ] && [ -d var ] && [ -w var ]; then
+  exec php vendor/bin/phpunit --cache-directory var/cache/phpunit "$@"
+fi
 exec php vendor/bin/phpunit "$@"

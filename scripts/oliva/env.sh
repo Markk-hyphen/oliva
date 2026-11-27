@@ -293,7 +293,10 @@ cmd_init() {
       src="${BASH_REMATCH[1]}"; t="${BASH_REMATCH[2]}"
       [[ -n "${CHANGED[$src]:-}" ]] && touched=1
     done
-    if [[ "$touched" == 1 && "${ENVV[$name]:-}" != "$(expand "$rule" OLDV)" ]]; then touched=0; fi
+    # A `?…` tail counts as derived too: every .env written before 1.12.0 has DATABASE_URL with
+    # Doctrine's `?serverVersion=15&charset=utf8` (E8: the password rotated, the URL kept the old one).
+    if [[ "$touched" == 1 && "${ENVV[$name]:-}" != "$(expand "$rule" OLDV)" \
+          && "${ENVV[$name]%%\?*}" != "$(expand "$rule" OLDV)" ]]; then touched=0; fi
     if [[ "$FRESH" == 1 || "$touched" == 1 || -z "${ENVV[$name]:-}" ]]; then
       computed="$(expand "$rule")"
       [[ "${ENVV[$name]:-}" == "$computed" ]] && continue

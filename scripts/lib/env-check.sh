@@ -210,6 +210,14 @@ env_check() {
     errors=1
   fi
 
+  # Doctrine's URL parameters under a custom backend (E5, 1.13.0): libpq and most non-PHP drivers
+  # refuse `?serverVersion=…`/`charset=…`, so `migrate` fails, and in a deploy that is after
+  # `down`. ~/infra's provision-postgres.sh still prints that form, so it is easy to paste.
+  if [[ "$bslot" == custom && "${RES[DATABASE_URL]:-}" =~ [?\&](serverVersion|charset)= ]]; then
+    global_err+=("DATABASE_URL carries Doctrine's ?${BASH_REMATCH[1]}=… parameter, which libpq and most non-PHP drivers refuse (your migrate would fail) → drop everything after the database name (postgresql://user:pass@host:5432/db)")
+    errors=1
+  fi
+
   # _fix <name> <fix> → the fix to print. When the resolved value isn't the one in .env,
   # fixing .env can't help: something overrides it, and that is the trap this file exists for.
   _fix() {

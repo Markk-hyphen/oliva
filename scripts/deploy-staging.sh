@@ -44,6 +44,16 @@ if [[ "${SKIP_PULL:-0}" != "1" ]]; then
   git pull
 fi
 
+# The environment, before `down`, as deploy.sh does. Staging never ran it until 1.13.0 (E5): a
+# DATABASE_URL in .env.staging that the backend cannot use failed only at `migrate`, after `down`.
+# Resolved with the staging overlay, so .env.staging is what is checked.
+echo ">> env check"
+if ! env_check quiet "${COMPOSE[@]}"; then
+  echo "!! STAGING DEPLOY ABORTED: the environment is not fit (above). Nothing was stopped." >&2
+  echo "!! Fix: .env.staging / ./oliva env init, then: SKIP_PULL=1 ./scripts/deploy-staging.sh" >&2
+  exit 1
+fi
+
 # Queues, before `down` (lib/queue-guard.sh): the same checks as production, plus the one
 # only staging has. .env.staging.example separated the database and inherited production's
 # broker, so the staging worker consumed production's messages (measured in the queue-slot

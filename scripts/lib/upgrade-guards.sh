@@ -46,11 +46,16 @@ _ug_service_block() {
 
 guard_cron() { warn_if_cron_inactive "$@"; }
 
+# The FrankenPHP guards (worker-env, worker-image) are about the default backend's image. Under
+# backend=custom they would be falsely loud on every deploy (E5, 1.13.0): FrankenPHP is not there.
+_ug_backend_custom() { [[ "$(oliva_slot backend 2>/dev/null)" == custom ]]; }
+
 # 1.4.3: un FRANKENPHP_CONFIG vacío en el env (env_file o environment) pisa el valor que hornea
 # la imagen prod y apaga worker mode sin error. Mismo criterio que el job prod-config del CI,
 # pero acá ve el .env de ESTA máquina (el del host incluido), que el CI nunca ve.
 guard_worker_env() {
   local cfg
+  _ug_backend_custom && return 0
   cfg="$("$@" config backend 2>/dev/null)" || return 0
   _ug_service_block backend <<<"$cfg" | grep -qE '^ +FRANKENPHP_CONFIG: ""$' || return 0
   cat >&2 <<'EOF'
@@ -95,6 +100,7 @@ guard_dev_ports() {
 # ese lista también las imágenes de los depends_on, en orden no determinista.
 guard_worker_image() {
   local img
+  _ug_backend_custom && return 0
   img="$("$@" config backend 2>/dev/null | _ug_service_block backend | awk '$1 == "image:" { print $2; exit }')"
   if [[ -z "$img" ]]; then
     echo "!! worker-image: no pude resolver la imagen del backend con este compose" >&2

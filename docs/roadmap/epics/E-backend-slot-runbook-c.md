@@ -55,7 +55,9 @@ to change, what happens if it is left as is, where the contract is. Informative,
 2. Build it, prove the positive case, then **every 💥 of the step**, each one alone, restored after.
    A 💥 that does not turn red is a bug in the step, not in the test.
 3. Results go to the epic, a new section "Phase C results", one table per step (ids `C1-…`).
-4. **Never touch the real apps.** Throwaway copies under the session's scratch directory.
+4. **Never touch the real apps.** Throwaway copies under the session's scratch directory, **named
+   differently from the app**: the project name is the directory's, and a same-named copy retags the
+   app's images and attaches its volumes (friction X25).
 5. Whatever a step teaches about a QC goes back into the epic's QC rows.
 6. A prototype exists for steps 2, 3, 4 (sync rule, `bind_guard`, gate): it lived in a scratch
    directory and is gone. The epic has its specification and the implementation notes; rebuild
@@ -251,7 +253,11 @@ maintainer's call.
 | step 4, simulation `deploy.sh` | default prod, `realtime` | 3 s | PASS | |
 | step 4, simulation 💥 | default prod, `/health` renamed | 6 s | FAIL as it should, old stack kept serving | |
 | step 4, simulation `deploy-staging.sh` | default staging | 1 s | PASS | |
-| E5 simulation | default prod | | | |
-| E5 simulation | custom prod | | | |
-| E5 simulation | custom staging | | | |
-| E8 copies | each app | | | |
+| E1 `ci.sh` (`verify`) | custom prod (control backend) | 3 s | PASS | |
+| E5 simulation | default prod | 3 s | PASS | `realtime,realtime-relay` |
+| E5 simulation | default staging | 2 s | PASS | then seeded |
+| E5 simulation | custom prod | 4 s | PASS | |
+| E5 simulation | custom staging | 3 s | PASS | then seeded |
+| E5 simulation 💥 | custom prod, `/health` renamed | 6 s | FAIL as it should, old stack kept serving | |
+| E6 (`sync.sh verify`) | custom prod after a synthetic 1.13.1 | 3 s | PASS | |
+| E8 copies | viri-engine / finanzas-ong / crypto-pulse | 3 s / 2 s / 3 s | PASS ×3 | one fong run failed for the right reason: `.env` with a public `JWT_PASSPHRASE` (my own test state), the image refused to start, the gate showed the refusal in 1 s |

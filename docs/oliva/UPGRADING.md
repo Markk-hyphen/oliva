@@ -75,6 +75,16 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   `docs/oliva/backend-contract.md`, has the whole picture ("Your own backend").
 - An upgrade action can carry `slot: backend=default|custom`: it is pending only for apps in that
   state, and shown to the others marked "not this one".
+- `deploy-staging.sh` runs `env check` before `down`, as `deploy.sh` does (it never did): an
+  environment that is not fit now aborts the staging deploy with the running stack serving.
+- `.env.staging.example` carries a plain `DATABASE_URL`. Under `backend=custom`, `env check`
+  errors on a `DATABASE_URL` with Doctrine's `?serverVersion=`/`charset=` (libpq refuses them, so
+  `migrate` would fail after `down`); `~/infra`'s `provision-postgres.sh` still prints that form.
+- `./oliva env init` re-derives a `DATABASE_URL` written before 1.12.0 (with `?serverVersion=…`)
+  when it rotates `POSTGRES_PASSWORD`; it used to leave the old password in the URL.
+- Under `backend=custom` the FrankenPHP guards (`worker-image`, `worker-env`) say nothing.
+- `oliva-test` keeps PHPUnit's cache in `var/cache/phpunit` when `/app` is not writable (dev runs as
+  your user): the `.phpunit.result.cache` warning on every run is gone.
 
 ## 1.12.1 — 2026-11-27
 
