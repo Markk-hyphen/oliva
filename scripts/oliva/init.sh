@@ -76,6 +76,8 @@ custom_price() {
      before anything is stopped (the image gate), and whenever you run ./oliva conformance.
    - Checks that read PHP say "SKIP (backend=custom: outside Oliva's net)": not broken, and not
      yours to fix.
+   - This is a birth choice: going back to the default backend later means a new app, since the
+     schema and the data belong to the backend.
 
    Next:
    1. Fill the `app` stage of backend/Dockerfile (the comments in it say how).

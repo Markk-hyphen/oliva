@@ -22,6 +22,8 @@ links, notes).
 - **Checks that read PHP** (Doctrine, PHPUnit, the PHP version…) say
   `SKIP (backend=custom: outside Oliva's net)`. They are not broken and not yours to fix: they
   belong to the default backend.
+- **A birth choice:** going back to the default backend later means a new app, since the schema
+  and the data belong to the backend.
 
 ## Mandatory clauses
 
