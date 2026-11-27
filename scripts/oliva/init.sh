@@ -4,43 +4,102 @@
 #
 #   git clone -b release https://github.com/Markk-hyphen/oliva.git my-app
 #   cd my-app
-#   ./oliva init "My App" [--origin <url>] [--demo]
+#   ./oliva init "My App" [--origin <url>] [--demo] [--backend=default|custom]
 #
 # It gives the app its identity and nothing else: remotes, its own README.md,
 # AGENTS.md, agent-commits.md and docs/concepts.md (from scripts/oliva/templates/),
 # the live demo out (kept with --demo), the tracked marker .oliva-app, a .env,
-# and a first commit. It asks for one thing, the name. No service flags: which
-# services an app carries is roadmap item 3 and is not decided here.
+# and a first commit. It asks for one thing, the name.
 #
-#   ./oliva init --adopt ["Name"]
+#   --backend=custom   the app brings its own backend (docs/oliva/backend-contract.md). The
+#                      default backend (Symfony on FrankenPHP) is left out: backend/ starts with a
+#                      one-stage Dockerfile to fill and the contract card, backend/CONTRACT.md.
+#                      backend/ is the app's from then on; no sync writes there. Not with --demo
+#                      (the demo publishes from the default backend). --backend=default is a no-op.
+#
+#   ./oliva init --adopt ["Name"] [--backend=custom]
 #
 # The same step for an app that already exists (born before 1.7.0). It never
 # overwrites or deletes anything of the app's: it creates what is missing, sets
 # aside an AGENTS.md / README.md that is still Oliva's, and leaves the demo alone.
+#
+# With --backend=custom it only DECLARES a backend the app already replaced by hand: the marker
+# line and the card if missing, nothing deleted. It refuses when backend/ is still Oliva's default:
+# turning an app with data into another backend is not a declaration (the schema and the data
+# belong to the backend: E-backend-slot Q1); that path is a new app born with --backend=custom.
 #
 # Why: until 1.7.0 an app was born as a clone of Oliva, with Oliva's name, log,
 # roadmap and demo, and paid for it in conflicts on every sync
 # (docs/friction-log.md S3, T2, T3, S1).
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+source "$(dirname "$0")/../lib/backend-slot.sh"
 require_repo_root
 
 TPL="scripts/oliva/templates"
 GUIDE_IMPORT="@docs/oliva/agent-guide.md"
-name="" origin="" demo=0 adopt=0
+name="" origin="" demo=0 adopt=0 backend=default
 while (( $# )); do
   case "$1" in
+    --backend=*) backend="${1#--backend=}"; shift ;;
+    --backend)   backend="${2:-}"; shift 2 ;;
     --origin) origin="${2:-}"; [[ -n "$origin" ]] || die "--origin needs a URL"; shift 2 ;;
     --demo)   demo=1; shift ;;
     --adopt)  adopt=1; shift ;;
-    -h|--help) sed -n '3,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,35p' "$0"; exit 0 ;;
     -*)       die "unknown option: $1 (see ./oliva init --help)" ;;
     *)        [[ -z "$name" ]] || die "one name only (quote it if it has spaces)"; name="$1"; shift ;;
   esac
 done
 
-is_app && die "already initialized: $OLIVA_APP_MARKER exists ($(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")). Nothing to do."
+case "$backend" in
+  default|custom) ;;
+  *) die "--backend=$backend: Oliva knows --backend=default (the default backend, Symfony on FrankenPHP) and --backend=custom (your own, honouring docs/oliva/backend-contract.md)." ;;
+esac
+if [[ "$backend" == custom ]] && (( demo )); then
+  die "--demo and --backend=custom do not go together: the demo publishes its live canvas from the default backend's PHP (LiveController), which a custom backend does not have. Leave out --demo."
+fi
 [[ -d "$TPL" ]] || die "$TPL is missing: this checkout is older than Oliva 1.7.0. Sync first."
+
+# ── the price of a custom backend, said once at birth (E-backend-slot, QC1) ───────────────
+custom_price() {
+  cat <<'EOF'
+
+   What a custom backend means, read it once:
+   - backend/ is yours. Oliva's default backend (Symfony on FrankenPHP) was left out, and Oliva
+     never writes in backend/ again: no sync brings changes into it.
+   - Yours from now on: the backend's dependencies and their security updates, its tests, its
+     schema and migrations, the safety of its seed. Oliva's dependency cycle and CVE audit do not
+     reach inside it.
+   - Still Oliva's: the gateway (routing, security headers), the database and the broker, deploys
+     and staging, and testing your backend FROM OUTSIDE against the contract: on every deploy,
+     before anything is stopped (the image gate), and whenever you run ./oliva conformance.
+   - Checks that read PHP say "SKIP (backend=custom: outside Oliva's net)": not broken, and not
+     yours to fix.
+
+   Next:
+   1. Fill the `app` stage of backend/Dockerfile (the comments in it say how).
+   2. Go through backend/CONTRACT.md: what each clause asks, then mark it done.
+   3. ./oliva conformance            tests your image against the contract
+   4. docker compose up -d --wait, then ./oliva doctor
+   The contract: docs/oliva/backend-contract.md
+EOF
+}
+# backend/ still holds Oliva's default backend (its Dockerfile names the FrankenPHP stage).
+default_backend_here() { grep -qs 'frankenphp_upstream' backend/Dockerfile; }
+declare_custom() {   # the marker line and the card, nothing else
+  if default_backend_here; then
+    die "backend/ is still Oliva's default backend (backend/Dockerfile builds FrankenPHP). --backend=custom
+       declares a backend you ALREADY replaced; it never deletes one. Turning an app with data into
+       another backend is not a declaration: the schema and the data belong to the backend. The path
+       is a new app, born with: ./oliva init \"Name\" --backend=custom, and your code moved into it."
+  fi
+  # The card first, the marker line last: a failure in between leaves nothing declared.
+  if [[ -f backend/CONTRACT.md ]]; then echo "   kept      backend/CONTRACT.md"
+  else render "$TPL/backend-custom/CONTRACT.md.tpl" backend/CONTRACT.md; echo "   created   backend/CONTRACT.md (every clause pending: go through it)"; fi
+  grep -qx 'backend=custom' "$OLIVA_APP_MARKER" 2>/dev/null || echo 'backend=custom' >> "$OLIVA_APP_MARKER"
+}
+
 has_upstream() { git remote get-url "$OLIVA_REMOTE" >/dev/null 2>&1; }
 
 render() {  # render <template> <destination>
@@ -52,6 +111,22 @@ render() {  # render <template> <destination>
 write_marker() {  # write_marker born_on|adopted_on
   printf 'name=%s\n%s=%s\ndate=%s\n' "$name" "$1" "$(local_oliva_version)" "$(date +%F)" > "$OLIVA_APP_MARKER"
 }
+
+if is_app; then
+  if (( adopt )) && [[ "$backend" == custom ]]; then
+    require_clean_tree
+    [[ "$(oliva_slot backend)" == custom ]] && die "already declared: $OLIVA_APP_MARKER says backend=custom. Nothing to do."
+    name="$(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")"
+    info "declaring '$name' as an app with its own backend (nothing is deleted)"
+    declare_custom
+    git add -A
+    git commit -q -m "init: declare backend=custom for $name"
+    info "done: backend=custom declared and committed."
+    custom_price
+    exit 0
+  fi
+  die "already initialized: $OLIVA_APP_MARKER exists ($(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")). Nothing to do."
+fi
 
 # ── adopt ──────────────────────────────────────────────────────────────────────────
 if (( adopt )); then
@@ -85,9 +160,11 @@ if (( adopt )); then
     if [[ -f "$f" ]]; then echo "   kept      $f"; else render "$TPL/${pair%%:*}.tpl" "$f"; echo "   created   $f"; fi
   done
   write_marker adopted_on
+  if [[ "$backend" == custom ]]; then declare_custom; fi
   git add -A
   git commit -q -m "init: adopt $name as an app on Oliva $(local_oliva_version)"
   info "done: $OLIVA_APP_MARKER written and committed."
+  if [[ "$backend" == custom ]]; then custom_price; fi
   if (( ${#todo[@]} )); then
     echo "   Left for you:"; printf '   - %s\n' "${todo[@]}"
   fi
@@ -138,7 +215,19 @@ else
   render "$TPL/frontend/style.css.tpl" frontend/src/style.css
 fi
 
+if [[ "$backend" == custom ]]; then
+  info "backend: custom (the default backend is left out; backend/ is yours)"
+  git rm -rq backend
+  git ls-files 'docs/examples/*.php.example' | xargs -r git rm -q --
+  mkdir -p backend
+  render "$TPL/backend-custom/Dockerfile.tpl" backend/Dockerfile
+  render "$TPL/backend-custom/CONTRACT.md.tpl" backend/CONTRACT.md
+  render "$TPL/backend-custom/env.backend.tpl" .env.backend
+  echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend"
+fi
+
 write_marker born_on
+if [[ "$backend" == custom ]]; then echo 'backend=custom' >> "$OLIVA_APP_MARKER"; fi
 [[ -f .env ]] || scripts/oliva/env.sh init
 # With --demo, enable the realtime profile in .env (gitignored) so the live canvas works.
 if [[ -n "${demo_profiles:-}" ]] && [[ -f .env ]] && ! grep -qE "^COMPOSE_PROFILES=.*\brealtime\b" .env; then
@@ -152,7 +241,12 @@ fi
 git add -A
 git commit -q -m "init: $name on Oliva $(local_oliva_version)"
 
-info "$name is born on Oliva $(local_oliva_version). Next:"
-echo "   docker compose up -d --wait"
-echo "   ./oliva doctor"
+if [[ "$backend" == custom ]]; then
+  info "$name is born on Oliva $(local_oliva_version), with its own backend (backend=custom)."
+  custom_price
+else
+  info "$name is born on Oliva $(local_oliva_version). Next:"
+  echo "   docker compose up -d --wait"
+  echo "   ./oliva doctor"
+fi
 [[ -n "$origin" ]] || echo "   (no --origin given: add one when the app has a home, or doctor keeps saying it has no CI)"

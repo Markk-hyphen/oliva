@@ -24,6 +24,7 @@
 # ./env.manifest (the app's). Needs bash, awk, sha256sum and docker compose: it runs on
 # the host, where there is no jq.
 
+source "$(dirname "${BASH_SOURCE[0]}")/backend-slot.sh"
 OLIVA_MANIFESTS=(scripts/oliva/env.manifest env.manifest)
 OLIVA_PUBLIC_LIST="scripts/oliva/known-public-secrets.sha256"
 # Where the JWT private key can be. Since 1.11.0: ./secrets/jwt in every environment, made
@@ -33,16 +34,21 @@ OLIVA_JWT_KEYS=(secrets/jwt/private.pem backend/config/jwt/private.pem)
 # ── Manifests ────────────────────────────────────────────────────────────────────
 # Prints NAME<TAB>SLOT<TAB>KIND<TAB>VALUE for every variable; 1 (with the errors on
 # stderr) on a malformed line.
+# OLIVA_MANIFEST_SKIP_SLOTS="backend …": rows of OLIVA'S manifest in those slots are left out (a
+# replaced slot: the default's variables are not the replacement's). The app's own manifest is
+# always read whole: its variables are its replacement's.
 oliva_manifest_rows() {
-  local f rc=0
+  local f rc=0 skip
   for f in "${OLIVA_MANIFESTS[@]}"; do
     [[ -f "$f" ]] || continue
-    awk -v f="$f" '
+    skip=" "; [[ "$f" == "${OLIVA_MANIFESTS[0]}" ]] && skip=" ${OLIVA_MANIFEST_SKIP_SLOTS:-} "
+    awk -v f="$f" -v skip="$skip" '
       /^[[:space:]]*(#|$)/ { next }
       { sub(/[[:space:]]+#.*$/, "") }
       NF < 4 { printf "ERROR: %s:%d: expected NAME SLOT KIND VALUE\n", f, NR > "/dev/stderr"; bad = 1; next }
       $3 !~ /^(secret|stateful|derived|plain)$/ {
         printf "ERROR: %s:%d: unknown kind \"%s\" (secret, stateful, derived, plain)\n", f, NR, $3 > "/dev/stderr"; bad = 1; next }
+      index(skip, " " $2 " ") { next }
       { print $1 "\t" $2 "\t" $3 "\t" $4 }
       END { exit bad }' "$f" || rc=1
   done

@@ -465,6 +465,31 @@ was checked against `jq` on the same config first.
 (birth after the cut) and PF5 (lint rejects a `slot:` part) re-run: unchanged. `./oliva verify`
 baseline: 16 PASS, `ci-build` SKIP (no extensions).
 
+**Step 1 — the state, the card, the birth (2026-11-27).** `./oliva init --backend=default|custom`
+(`scripts/oliva/init.sh`): a custom birth removes `backend/` and `docs/examples/*.php.example`, writes
+`backend/Dockerfile` (one `app` stage that fails until filled, aliases `prod`/`staging`/`dev`) and
+`backend/CONTRACT.md` from `scripts/oliva/templates/backend-custom/`, a `.env.backend` without the
+FrankenPHP/Caddy variables, `backend=custom` in the marker, and prints the price. `env init` under
+custom leaves out Oliva's `backend` manifest rows (`OLIVA_MANIFEST_SKIP_SLOTS`, the app's own manifest
+read whole) and the JWT pair, and creates the empty `secrets/jwt/` (PF2, confirmed). The card parser
+`oliva_card_read` (`scripts/lib/backend-slot.sh`): 14 clauses (5 mandatory, 6 recommended, 3
+declared) and 3 declarations, strict, CRLF tolerated. `--adopt --backend=custom` declares only.
+Test: `tests/init-custom.sh` (project path), births in clones of this checkout cut like `release`:
+**33 assertions, all PASS, 5 s**.
+
+| # | Case | Result |
+|---|---|---|
+| C1-1 | custom birth | `backend/` = scaffold only, no PHP/composer file outside `scripts/`, `.env.backend` clean, `secrets/jwt/` empty, no JWT pair, `APP_SECRET`/`JWT_PASSPHRASE` not generated while realtime and database secrets are, the price and the next steps printed, all committed, the card reads 14 + 3 pending, the unfilled build fails with the scaffold's message |
+| C1-2 | only `app` filled (busybox control) | `prod` has `oliva-migrate` and no `oliva-seed`; `staging` and `dev` both (QC3 measured again on the real template) |
+| C1-3 | 💥 card: `Status: finished`, a heading renamed, a declaration `maybe`, a declaration line deleted, the card deleted | each an error naming the line or the clause; the missing card says how to restore it |
+| C1-4 | card with CRLF / a clause marked done | read / read as done |
+| C1-5 | 💥 `--demo --backend=custom`, `--backend=python`, declaring custom on a default backend | refused, saying why, nothing written |
+| C1-6 | `--backend=default` and a plain birth | as before 1.13.0: the default backend, the JWT pair, generated secrets, no price text |
+| C1-7 | `--adopt --backend=custom` on a backend replaced by hand; again | declared (marker line, card, nothing deleted, committed, price shown); the second time "already declared". **First run failed:** the declaration ran before `render` was defined, and wrote the marker line before the card, so the crash left a half-declaration. Moved after the helpers, card first and marker line last |
+
+Regressions: `tests/sync-slot-rule.sh` 44/44 again; `./oliva env check` on Oliva unchanged; CI's
+`shell-pipes` check passes.
+
 **Step 2 — the slot rule (2026-11-27).** `scripts/oliva/slot-paths.txt`; `scripts/lib/backend-slot.sh`
 (self-contained: `oliva_slot`, `oliva_slot_states`, `oliva_slot_names`; any value other than
 `custom`/none is an error, never the default); `sync.sh` (`apply_slot_rule` after the identity rule,
