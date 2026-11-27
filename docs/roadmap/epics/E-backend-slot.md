@@ -420,6 +420,19 @@ worker-mode server like any other file); a 5 s request, SIGTERM (`docker stop -t
 With the trusted-proxy spike (step 0), both declared clauses can be tested from outside on the
 default, each with a negative control that fails.
 
+### QC8 measurements (2026-11-27): Oliva's overlays and the dev override with a non-PHP backend
+
+A throwaway copy of `main` (1.12.1) with `backend/` replaced by a Python backend (code in
+`backend/src/`, `oliva-migrate`, `oliva-seed` in staging, its own `HEALTHCHECK`, one-stage scaffold).
+
+| # | Stack | Result |
+|---|---|---|
+| O1 | dev (`docker compose up --wait`, the override applies) | **works**: migrate exit 0, backend healthy, `/health` and `/api` through the gateway answer from the Python server (its `backend/src` happens to be mounted, which gave it hot reload by accident) |
+| O2 | same, the host's `backend/` afterwards | **silent damage: Docker created 14 root-owned directories** in the app's tree, one per bind-mount source that no longer exists: `backend/.env`, `config/`, `config/jwt/`, `migrations/`, `public/`, `tests/`, `var/`, `phpunit.dist.xml`, `frankenphp/Caddyfile`, `frankenphp/worker.dev.Caddyfile`, `frankenphp/conf.d/20-app.dev.ini`, `frankenphp/dev-cache-heal.php`… as **directories**. Git does not see them (empty); the user cannot remove them without root; the container sees empty directories at `/app/.env`, `/app/config`, `/app/public`… |
+| O3 | dev, the image ships `/app/public/index.html` | **shadowed**: present in the image, `/app/public` empty in the container. Dev silently differs from prod |
+| O4 | prod (`docker-compose.yml` + `docker-compose.prod.yml`, no override) | **works**: backend healthy, `/health` through the gateway (`:80`, prod publishes 80 fixed) answers from the Python server; `/app/public/index.html` present; no new root directory on the host |
+| O5 | prod, what the overlays give the custom backend | one mount, `./secrets/jwt → /app/config/jwt (ro)` (the default's lexik path): harmless unless the custom image keeps files there. `APP_ENV`. The whole `.env` as environment (`APP_SECRET`, `JWT_PASSPHRASE`, Mercure keys, `CADDY_*`, `SERVER_NAME`): unused, but more than it needs. Under `cron`/`queues`, `supercronic`/`oliva-consume` (the QC5 gate demands them) |
+
 ## Phase B results
 
 **Step 1 — slot-neutral targets (2026-11-20).** `frankenphp_dev`/`frankenphp_prod`/`frankenphp_staging`
