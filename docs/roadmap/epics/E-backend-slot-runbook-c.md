@@ -261,3 +261,7 @@ maintainer's call.
 | E5 simulation 💥 | custom prod, `/health` renamed | 6 s | FAIL as it should, old stack kept serving | |
 | E6 (`sync.sh verify`) | custom prod after a synthetic 1.13.1 | 3 s | PASS | |
 | E8 copies | viri-engine / finanzas-ong / crypto-pulse | 3 s / 2 s / 3 s | PASS ×3 | one fong run failed for the right reason: `.env` with a public `JWT_PASSPHRASE` (my own test state), the image refused to start, the gate showed the refusal in 1 s |
+
+**Reviewed with the maintainer, 2026-11-27: approved as it is for 1.13.0**; it stays under watch on the
+first real deploys. Also decided before the cut: X26 (the `GATEWAY_*_UPSTREAM` knobs) is fixed in 1.13.0,
+with its tests and 💥, and phase C gets its `agent-commits.md` entry with the release.
