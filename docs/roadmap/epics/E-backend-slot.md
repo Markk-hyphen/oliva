@@ -605,6 +605,33 @@ the card, the custom override template and comments updated. Test additions: `cu
 | C6b-4 | `init --demo` | `COMPOSE_PROFILES=realtime,realtime-relay`, both services resolve |
 | C6b-5 | `tests/verify-slot.sh` (the default app on both profiles, the custom on the hub only), `./oliva verify` on Oliva (hub and relay running), `bind-mounts`, `sync-slot-rule` | 72, 18 PASS, 34, 45: all PASS; actionlint clean |
 
+**Step 7 — the probes D1 and D2 (2026-11-27).** The default: `backend/frankenphp/probe.php` + `probe.sh`
+(`oliva-probe client-ip <peer> <xff>`: boots `App\Kernel`, prints the client address Symfony
+resolves) and `slow.php` (`GET /_oliva/slow?ms=N`), copied into the `dev` and `staging` stages only;
+the backend Caddyfile maps `/_oliva/slow` to that file (in prod the file does not exist and Symfony
+answers 404, which the image gate checks). `conformance.sh`: D1 runs the probe with the staging image
+(private peer → the header's address, public peer → the peer's own), D2 starts the staging image as a
+server (`staging-server`, profile `probes` in the harness), sends a 5 s request and SIGTERMs it 1 s
+later; a probe that is offered and fails is a mandatory failure, an absent one is "declared, not
+tested"; the two warnings `D1x` (`public/index.php` sets trusted proxies itself) and `D2x` (prod and
+staging start different commands). Test: `tests/probes.sh` (project path): **14 assertions, all PASS,
+537 s**.
+
+| # | Case | Result |
+|---|---|---|
+| C7-0 | measured before wiring: D1 in the default staging image / prod; D2 route | `6.6.6.6` from the private peer, `8.8.8.8` from the public one; absent from prod (127). **`/_oliva/slow` answered 404**: the backend Caddyfile rewrites every non-file path to Symfony's `index.php`, and a directory is not a file. Fixed with an explicit `rewrite /_oliva/slow /_oliva/slow.php`: staging 200 after the wait, prod 404, `/health` unchanged in both |
+| C7-1 | P1 the default, no argument | CONFORMANT, D1 PASS, D2 PASS (the 5 s request completed across SIGTERM), no warning; the state carries `D1=PASS`, `D2=PASS` |
+| C7-2 | P2/P3 💥 the default's staging with `SYMFONY_TRUSTED_PROXIES=0.0.0.0/0` / `127.0.0.1/32` | D1 FAIL "PUBLIC peer … anyone can choose their IP", NOT CONFORMANT / D1 FAIL "the gateway is not trusted" |
+| C7-3 | P4 💥 `setTrustedProxies` added to `public/index.php` | WARN D1x |
+| C7-4 | P5 a Python replacement with correct probes | D1 PASS, D2 PASS. **First run: D2 FAILED, and it was right**: the "good" fixture did not drain (Python 3.7+'s `ThreadingHTTPServer` uses daemon threads, the process died with the request); the fixture now stops accepting and joins its request threads |
+| C7-5 | P6 💥 a server that exits at once on SIGTERM / P7 💥 a probe that always believes the header | D2 FAIL, the request cut / D1 FAIL, public forgery |
+| C7-6 | P8 no probe, no endpoint | D1 and D2 DECLARED "not tested", never PASS |
+| C7-7 | P9 💥 staging starting another command | WARN D2x. **First run: the warning was printed glued to the previous line** (the failed request's output had no trailing newline), so it was hard to read and the assertion missed it; the output now ends its lines |
+
+Regressions: `image-gate` 23 (the fixture now drains on SIGTERM), `verify-slot` 72 (its V11 now expects
+`D1=PASS`, `D2=PASS` in the default's verdict), `shell-pipes`: all PASS. CI's conformance job gives the
+staging image, so D1 and D2 run there for the default on every push.
+
 **Step 3 — bind mounts (2026-11-27).** Every bind mount of Oliva's compose files (37 in the dev
 override, 4 in prod) in the long syntax with `bind: { create_host_path: false }`. `bind_guard`
 (`scripts/lib/bind-guard.sh`, self-contained) in `verify` (step `mounts`, static, before `up`),

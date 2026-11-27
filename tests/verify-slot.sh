@@ -111,7 +111,7 @@ check "the hub back: mercure PASS (the negative cases were not flaky)" '[[ "$(re
 echo "── V11 the verdict writer: ./oliva conformance on the default, then the image IDs"
 ( cd "$d" && timeout 900 ./oliva conformance ) > "$WORK/v11.log" 2>&1; crc=$?
 check "conformance CONFORMANT (rc $crc)" '(( crc == 0 )) && grep -q "CONFORMANT" "$WORK/v11.log"'
-check ".oliva/conformance-state written: verdict, image ID, one line per assertion" 'grep -qx "verdict=CONFORMANT" "$d/.oliva/conformance-state" && grep -q "^image_id=sha256:" "$d/.oliva/conformance-state" && grep -qx "K3=PASS" "$d/.oliva/conformance-state" && grep -qx "D1=DECLARED" "$d/.oliva/conformance-state"'
+check ".oliva/conformance-state written: verdict, image ID, one line per assertion" 'grep -qx "verdict=CONFORMANT" "$d/.oliva/conformance-state" && grep -q "^image_id=sha256:" "$d/.oliva/conformance-state" && grep -qx "K3=PASS" "$d/.oliva/conformance-state" && grep -qx "D1=PASS" "$d/.oliva/conformance-state" && grep -qx "D2=PASS" "$d/.oliva/conformance-state"'
 cid="$(sed -n 's/^image_id=//p' "$d/.oliva/conformance-state")"
 vid="$(docker image inspect -f '{{.Id}}' "$(basename "$d")-backend:prod" 2>/dev/null)"
 check "MEASURE: the image conformance built is the image verify built (same ID: $([[ "$cid" == "$vid" ]] && echo yes || echo NO))" '[[ -n "$cid" && "$cid" == "$vid" ]]'
