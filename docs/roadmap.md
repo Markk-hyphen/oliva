@@ -123,35 +123,42 @@ stays open: every later friction is a row there.
 
 The destination from the first guiding principle, made concrete.
 
-### One robust default per role, the rest by contract
+### Three tiers per role: default, official, custom
 
-Oliva makes **one** implementation of each role robust and stands behind it. It
-does not try to make every alternative robust. Most of the safety net is
-specific to the default stack. `deps.sh`, `sync.sh locks`, the
-unbound-constraints guard, `verify.sh`'s php-version/schema/phpunit steps, the
-CI jobs and `php-extensions.txt` all assume composer, PHP and Doctrine. Giving
-another stack the same net means duplicating every guard and keeping them alive
-through every deps cycle, CVE audit and sync rehearsal. One maintainer can't do
-that honestly. A guard written without real command of the stack it guards is
-worse than none, because it suggests a protection that isn't there.
+Until 1.13.0 this section said: Oliva makes **one** implementation of each role robust, and an
+alternative becomes a second default when someone owns its net, not before. The reason was sound:
+the net (`deps.sh`, `sync.sh locks`, the unbound-constraints guard, `verify`'s PHP steps, the CI
+jobs) assumed composer, PHP and Doctrine, and a guard written without real command of the stack it
+guards is worse than none, because it suggests a protection that isn't there.
 
-So for a **replaced** slot, Oliva guarantees the slot's contract and everything
-*around* it: routing, infra, deploy. What happens *inside* the replacement
-(deps, tests, schema, seeding safety), and the cost/risk trade-off of leaving
-the default, belong to whoever replaced it.
+Phase C of the backend slot changed what the net is made of. The contract and the conformance suite
+test any backend image from outside; the image gate runs before every deploy's `down` for any
+backend; the checks name what is outside the net; a control backend in another language keeps the
+replaced path alive in CI. Most of the net no longer depends on the stack. So every role now has
+**three tiers** (decided 2026-11-27, [`epics/E-official-services.md`](roadmap/epics/E-official-services.md)):
 
-**Encouraged structurally, not rhetorically.** The default asks for nothing: no
-flag, no config. A replacement has to be declared. The easy path is always the
-robust one, and leaving it is a deliberate act.
+- **Default:** the implementation Oliva stands behind with its whole net, as before.
+- **Official:** an Oliva-maintained alternative (a FastAPI backend, say). It ships with the slot's
+  contract, its own security net (dependencies, CVEs, base images, end of life, lockfile hygiene,
+  automated like the default's) and a control in CI, with fewer framework-specific guards, and it is
+  labelled as such wherever it is chosen. **An alternative becomes official when its net exists and
+  runs in CI.** Not before.
+- **Custom:** anything that honours the slot's contract (`./oliva init --backend=custom`). Oliva
+  guarantees the contract and everything *around* it: routing, infra, deploy, the image tested from
+  outside. What happens *inside* (deps, tests, schema, seeding safety) belongs to whoever chose it.
 
-**Replaced must be loud. Absent must be silent.** A replaced slot can't look
-covered: `doctor`, `verify` and CI say which slot is outside the net and which
-checks don't run for it. That is the no-silent-failures principle applied to
-Oliva's own limits. An absent slot costs nothing and prints nothing.
+**Encouraged structurally, not rhetorically.** The default asks for nothing: no flag, no config.
+Anything else has to be declared. The easy path is always the robust one, and leaving it is a
+deliberate act.
 
-**The door for contributors.** If Oliva ever opens up, someone who knows another
-stack well can contribute its guards and maintain them. An alternative becomes a
-second default when someone owns its net, not before.
+**Replaced must be loud. Absent must be silent.** A replaced slot can't look covered: `doctor`,
+`verify` and CI say which slot is outside the net and which checks don't run for it. That is the
+no-silent-failures principle applied to Oliva's own limits. An absent slot costs nothing and prints
+nothing.
+
+**The door for contributors.** Someone who knows another stack well can contribute an official kind
+and help keep its net alive; that is where outside help counts most (a framework's major versions
+are the part no automation understands).
 
 ### The slots
 
