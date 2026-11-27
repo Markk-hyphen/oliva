@@ -93,9 +93,10 @@ jobs:
         # El checkout del runner NO es uid 1000, así que sin esto el container (1000) no puede
         # escribir los bind-mounts (var, config) de un árbol ajeno y el backend queda unhealthy.
         # Es el mismo paso que un host != 1000 hace en su .env; acá se toma el uid del runner.
-        # COMPOSE_PROFILES=realtime: levanta el hub y el relay para probar Mercure de punta a
+        # COMPOSE_PROFILES=realtime,realtime-relay: el hub y el relay (un profile cada uno desde
+        # 1.13.0) para probar Mercure de punta a
         # punta (el hub es opt-in desde 1.10.0; sin el profile el curl de Mercure daría 502).
-        run: COMPOSE_PROFILES=realtime HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up --wait --no-build
+        run: COMPOSE_PROFILES=realtime,realtime-relay HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up --wait --no-build
 
       -
         name: Dump service logs on failure
@@ -263,7 +264,7 @@ jobs:
         name: APP_ENV resuelve a 'prod' en el stack prod (backend + scheduler)
         run: |
           docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-            --profile cron --profile queues --profile realtime config --format json > prod-config.json
+            --profile cron --profile queues --profile realtime --profile realtime-relay config --format json > prod-config.json
           jq -e '.services.backend.environment.APP_ENV == "prod"' prod-config.json > /dev/null \
             || { echo "::error::backend APP_ENV != 'prod' en docker-compose.prod.yml — los bloques when@prod de Symfony NO se aplicarían"; exit 1; }
           jq -e '.services.scheduler.environment.APP_ENV == "prod"' prod-config.json > /dev/null \

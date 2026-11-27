@@ -62,7 +62,7 @@ EOF
 
 # ════════════════════════════════════════════════════════════════════════════════════════
 echo "── V1 a default app: full verify (realtime on, so mercure runs)"
-d="$(cut vs-default)"; ( cd "$d" && ./oliva init "Default App" >/dev/null 2>&1 && printf 'COMPOSE_PROFILES=realtime\nGATEWAY_PORT=18101\n' >> .env )
+d="$(cut vs-default)"; ( cd "$d" && ./oliva init "Default App" >/dev/null 2>&1 && printf 'COMPOSE_PROFILES=realtime,realtime-relay\nGATEWAY_PORT=18101\n' >> .env )
 vrun "$d" 18101 "$WORK/v1.log"; rc=$?
 check "rc 0 (rc $rc)" '(( rc == 0 ))'
 for s in env app queue backend mounts up php-version health worker-mode dev-cache gateway mercure migrations schema tests prod-build gate prod-worker; do

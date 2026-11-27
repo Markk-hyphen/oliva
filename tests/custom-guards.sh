@@ -95,6 +95,12 @@ check "yes, realtime profile on: passes" '(( rc == 0 ))'
 decl "$c" "Publishes realtime" no
 run "$c" "$WORK/r4" 'realtime_guard docker compose'; rc=$?
 check "no, realtime profile on: inconsistency warned" '(( rc == 0 )) && grep -q "Publishes realtime: no" "$WORK/r4"'
+decl "$c" "Publishes realtime" yes
+run "$c" "$WORK/r5" 'realtime_guard docker compose'; rc=$?
+check "yes with the hub only (publishing straight to MERCURE_URL): passes, no relay asked (QC10) (rc $rc)" '(( rc == 0 )) && ! grep -q "RELAY" "$WORK/r5" && [[ "$(cd "$c" && docker compose config --services | grep -c realtime-relay)" == 0 ]]'
+profiles "$c" "realtime-relay"
+run "$c" "$WORK/r6" 'realtime_guard docker compose'; rc=$?
+check "💥 custom: the relay without the hub → RELAY WITH NO HUB (rc $rc)" '(( rc != 0 )) && grep -q "RELAY WITH NO HUB" "$WORK/r6"'
 profiles "$c" ""
 
 echo "── declarations: scheduled tasks, and the card's severities"
@@ -135,6 +141,14 @@ run "$d" "$WORK/g1" 'queue_guard docker compose && realtime_guard docker compose
 check "a default app: queue, realtime and card guards pass silently" '(( rc == 0 )) && [[ ! -s "$WORK/g1" ]]'
 run "$SRC" "$WORK/g2" 'COMPOSE_PROFILES= realtime_guard docker compose'; rc=$?
 check "Oliva itself (the demo publishes to Mercure), realtime profile off: REALTIME USED WITH NO HUB, as before" '(( rc != 0 )) && grep -q "REALTIME USED WITH NO HUB" "$WORK/g2"'
+echo "── the relay's own profile (QC10), on Oliva itself (the demo publishes through the bus)"
+run "$SRC" "$WORK/g3" 'COMPOSE_PROFILES=realtime realtime_guard docker compose'; rc=$?
+check "💥 the hub without the relay (an app as it was before 1.13.0): REALTIME WITH NO RELAY, naming the fix (rc $rc)" '(( rc != 0 )) && grep -q "REALTIME WITH NO RELAY" "$WORK/g3" && grep -q "COMPOSE_PROFILES=realtime,realtime-relay" "$WORK/g3"'
+run "$SRC" "$WORK/g4" 'COMPOSE_PROFILES=realtime,realtime-relay realtime_guard docker compose'; rc=$?
+check "the hub and the relay: passes" '(( rc == 0 ))'
+run "$SRC" "$WORK/g5" 'COMPOSE_PROFILES=realtime-relay realtime_guard docker compose'; rc=$?
+check "💥 the relay without the hub: RELAY WITH NO HUB" '(( rc != 0 )) && grep -q "RELAY WITH NO HUB" "$WORK/g5"'
+check "the realtime profile alone no longer starts the relay; realtime-relay does" '[[ "$(cd "$SRC" && COMPOSE_PROFILES=realtime docker compose config --services | grep -c realtime-relay)" == 0 && "$(cd "$SRC" && COMPOSE_PROFILES=realtime,realtime-relay docker compose config --services | grep -c realtime-relay)" == 1 ]]'
 
 echo
 if (( FAILS == 0 )); then echo "custom-guards: every assertion held"; rm -rf "$WORK"; exit 0; fi

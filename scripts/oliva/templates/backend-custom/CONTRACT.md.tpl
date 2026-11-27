@@ -134,8 +134,9 @@ Publishes realtime: pending
 Runs scheduled tasks: pending
 
 - `Uses queues: yes` → the `queues` profile, `RABBITMQ_DSN`, and `oliva-consume` in your image.
-- `Publishes realtime: yes` → the `realtime` profile; your backend POSTs updates to `MERCURE_URL`
-  with a JWT, and `oliva-relay` in your image if it publishes through a queue.
+- `Publishes realtime: yes` → the `realtime` profile (the hub); your backend POSTs updates to
+  `MERCURE_URL` with a JWT signed by `MERCURE_PUBLISHER_JWT_KEY`. Only if it hands them to a relay
+  through a queue instead: the `realtime-relay` profile too, and `oliva-relay` in your image.
 - `Runs scheduled tasks: yes` → the `cron` profile and `supercronic` in your image, with a crontab
   at `/etc/supercronic/crontab`.
 

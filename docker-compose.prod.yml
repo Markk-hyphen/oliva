@@ -64,7 +64,7 @@ services:
         read_only: true
         bind: { create_host_path: false }
 
-  # Realtime (profile `realtime`). El hub usa su propia imagen; el relay, la del backend.
+  # Realtime (profiles `realtime`, the hub, and `realtime-relay`). El hub usa su propia imagen; el relay, la del backend.
   # Comando/profile/depends_on/healthcheck/additional_contexts vienen de docker-compose.yml.
   realtime:
     image: ${COMPOSE_PROJECT_NAME}-realtime:prod

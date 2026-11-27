@@ -153,7 +153,7 @@ queue_guard() {
 
   # A route is asynchronous unless its transport is sync:// or in-memory://. A transport
   # this file does not define counts as asynchronous: it is going somewhere. The realtime
-  # transports are the realtime relay's (profile `realtime`), not the `queues` worker's:
+  # transports are the realtime relay's (profile `realtime-relay`), not the `queues` worker's:
   # skip them, or an app with realtime but no queues would trip "queues with no consumer".
   for name in "${QG_ROUTED[@]}"; do
     case "$name" in realtime|realtime_failed) continue ;; esac
@@ -229,7 +229,25 @@ EOF
   return 0
 }
 
-# The realtime relay (profile `realtime`) is the only publisher to the hub. An app that uses
+# A relay with no hub delivers to nothing: the relay POSTs to the hub, which is not there; the
+# updates it takes are retried, then lost to the failure transport. For any backend.
+_rt_relay_without_hub() {
+  [[ "$1" == *" realtime-relay "* && "$1" != *" realtime "* ]] || return 1
+  cat >&2 <<'EOF'
+
+!! ================================================================
+!! RELAY WITH NO HUB: the 'realtime-relay' profile is on, but this
+!! stack runs no 'realtime' hub. The relay delivers to the hub: every
+!! update it takes is retried, then lost.
+!!
+!! Fix: in this machine's .env, COMPOSE_PROFILES must have both:
+!!   COMPOSE_PROFILES=realtime,realtime-relay
+!! ================================================================
+
+EOF
+}
+
+# The realtime relay (profile `realtime-relay` since 1.13.0) is the only publisher to the hub. An app that uses
 # Mercure — code referencing Symfony\Component\Mercure in src — but runs no `realtime` service
 # would publish nowhere: the gateway answers 502 on /.well-known/mercure and dispatched
 # Updates pile up in the database. Static (file grep + resolved services), so the deploys can
@@ -241,6 +259,7 @@ realtime_guard() {
     decl="$(_qg_decl "Publishes realtime")" || { oliva_card_read >/dev/null || true; echo "!! realtime: so Oliva cannot tell whether this backend publishes realtime updates." >&2; return 1; }
     cfg="$("$@" config 2>/dev/null)" || return 0
     services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"
+    _rt_relay_without_hub "$services" && return 1
     case "$decl" in
       pending) echo "!  realtime: backend/CONTRACT.md says 'Publishes realtime: pending': Oliva cannot see whether your backend publishes → answer yes or no there." >&2; return 0 ;;
       no) [[ "$services" == *" realtime "* ]] && echo "!  realtime: backend/CONTRACT.md says 'Publishes realtime: no', but the 'realtime' profile runs the hub → turn it off, or answer yes." >&2; return 0 ;;
@@ -261,9 +280,28 @@ realtime_guard() {
 EOF
     return 1
   fi
-  grep -rqlF 'Symfony\Component\Mercure' backend/src 2>/dev/null || return 0
   cfg="$("$@" config 2>/dev/null)" || return 0
   services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"
+  _rt_relay_without_hub "$services" && return 1
+  grep -rqlF 'Symfony\Component\Mercure' backend/src 2>/dev/null || return 0
+  if [[ "$services" == *" realtime "* && "$services" != *" realtime-relay "* ]]; then
+    # The default backend never publishes inline: it dispatches, and the relay delivers.
+    cat >&2 <<'EOF'
+
+!! ================================================================
+!! REALTIME WITH NO RELAY: the app publishes to Mercure through the
+!! bus (code uses Symfony\Component\Mercure), the hub runs, but the
+!! 'realtime-relay' profile is off: nothing delivers the updates to the
+!! hub. They pile up in the database (since Oliva 1.13.0 the relay has
+!! a profile of its own).
+!!
+!! Fix: in this machine's .env
+!!   COMPOSE_PROFILES=realtime,realtime-relay   (or with queues,cron)
+!! ================================================================
+
+EOF
+    return 1
+  fi
   [[ "$services" == *" realtime "* ]] && return 0
   cat >&2 <<'EOF'
 
@@ -273,8 +311,8 @@ EOF
 !! The gateway answers 502 on /.well-known/mercure and dispatched
 !! updates pile up in the database, consumed by nothing.
 !!
-!! Fix: in this machine's .env add realtime to COMPOSE_PROFILES
-!!   COMPOSE_PROFILES=realtime        (or realtime,queues,cron)
+!! Fix: in this machine's .env add the hub and its relay to COMPOSE_PROFILES
+!!   COMPOSE_PROFILES=realtime,realtime-relay   (or with queues,cron)
 !! If realtime is consumed/served outside this stack on purpose, run
 !! the hub there and point GATEWAY_REALTIME_UPSTREAM at it.
 !! ================================================================

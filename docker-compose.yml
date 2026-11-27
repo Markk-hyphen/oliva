@@ -156,7 +156,9 @@ services:
         # context the backend build uses. One copy, no duplication. bake reads it (measured).
         oliva: ./scripts/oliva
     # Opt-in, like queues and cron (Oliva's philosophy: every service optional). An app with
-    # no realtime pays for neither the hub nor the relay. Both live behind this one profile.
+    # no realtime pays for neither the hub nor the relay. Since 1.13.0 they have a profile each:
+    # `realtime` is the hub; `realtime-relay` delivers what the default backend dispatches through
+    # the bus. A backend that publishes straight to the hub needs the hub only (E-backend-slot QC10).
     profiles: ["realtime"]
     restart: unless-stopped
     # NO env_file: the hub owns only the Mercure verification key. Passing .env would leak
@@ -172,7 +174,9 @@ services:
 
   realtime-relay:
     build: *backend-build
-    profiles: ["realtime"]
+    # Its own profile since 1.13.0 (QC10): the default backend needs it with `realtime`
+    # (COMPOSE_PROFILES=realtime,realtime-relay); the realtime guard says so when it is missing.
+    profiles: ["realtime-relay"]
     restart: unless-stopped
     # The only publisher to the hub: consumes the `realtime` Doctrine transport and POSTs to
     # Mercure (oliva-relay = backend/frankenphp/realtime-relay.sh). The backend just

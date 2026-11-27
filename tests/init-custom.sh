@@ -99,6 +99,11 @@ check "the declaration states the price too" 'grep -q "backend/ is yours" "$d4.o
 ( cd "$d4" && ./oliva init --adopt --backend=custom ) > "$d4.out" 2>&1; rc=$?
 check "declaring twice: refused, nothing to do" '(( rc != 0 )) && grep -q "already declared" "$d4.out"'
 
+echo "── B7 --demo turns on the hub AND its relay (two profiles since 1.13.0, QC10)"
+d7="$(cut b7)"; ( cd "$d7" && ./oliva init "Demo App" --demo > "$d7.out" 2>&1 ); rc=$?
+check "rc 0, COMPOSE_PROFILES=realtime,realtime-relay in .env" '(( rc == 0 )) && grep -qx "COMPOSE_PROFILES=realtime,realtime-relay" "$d7/.env"'
+check "the stack resolves both services" '[[ "$(cd "$d7" && docker compose config --services | grep -cE "^realtime(-relay)?$")" == 2 ]]'
+
 echo "── B6 regression: a default birth is what it was"
 d6="$(cut b6)"; ( cd "$d6" && ./oliva init "Plain App" > "$d6.out" 2>&1 ); rc=$?
 check "rc 0, no backend line, the default backend, JWT pair generated" '(( rc == 0 )) && ! grep -q "^backend=" "$d6/.oliva-app" && [[ -f "$d6/backend/src/Kernel.php" && -f "$d6/secrets/jwt/private.pem" ]]'

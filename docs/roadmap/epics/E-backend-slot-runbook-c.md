@@ -17,7 +17,7 @@ say out loud what is outside Oliva's net, the two declared clauses get probes, a
 in Oliva's repository keeps all of it from rotting. **An app that keeps the default** gets the image
 gate and the bind-mount checks (both measured on the default), and labelled upgrade actions.
 
-**State:** in progress: steps 0–6 done (2026-11-27, results in the epic, "Phase C results"; QC10 open); steps 7–10 to do. Decisions taken and pre-flight done on 2026-11-27, on `main` at 1.12.1 (not
+**State:** in progress: steps 0–6 and 6b done (2026-11-27, results in the epic, "Phase C results"); steps 7–10 to do. Decisions taken and pre-flight done on 2026-11-27, on `main` at 1.12.1 (not
 pushed at that time). Branch to create: `feat/backend-slot-c`.
 
 ## Decisions already taken (do not reopen)
@@ -231,7 +231,10 @@ recommended clauses (`oliva-test`, the probes), the seed with nothing to seed, w
 every backend-image service, the two probe limits, the image gate. `docs/oliva/agent-guide.md`,
 the README template, `docs/roadmap.md`, `docs/oliva/UPGRADING.md` `## 1.13.0` with labelled actions
 (`[merge]` the override in long syntax, naming an app's own mounts in that block; `[local, guard:
-bind-mounts]`), the friction log (every service receives the whole `.env`: QC8 (4)).
+bind-mounts]`; **QC10: `[local]`/`[host]`, guard `queue`: an app using realtime adds `realtime-relay`
+to `COMPOSE_PROFILES`**; `phpunit` → `tests` in `OLIVA_VERIFY_SKIP`/`OLIVA_CI_SKIP`, the old name still
+accepted; `scripts/lib/test-db.sh` gone, inside `oliva-test`), the friction log (every service
+receives the whole `.env`: QC8 (4)), and the agent guide's realtime section (two profiles).
 
 ## Step 10 — the proof, then the release
 

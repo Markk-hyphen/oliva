@@ -41,7 +41,8 @@
     build:
       target: dev
 
-  # Profile `realtime` (your card's "Publishes realtime: yes"), when you publish through a queue.
+  # Profile `realtime-relay`: only if your backend hands its updates to a relay through a queue
+  # (publishing straight to MERCURE_URL needs the `realtime` hub only).
   realtime-relay:
     image: ${COMPOSE_PROJECT_NAME}-backend:dev
     build:
