@@ -405,6 +405,20 @@ gate runs once; the executables to check come from the resolved `command:` of th
 services. (4) The suite's probe is the app's own gateway image, built in the same deploy: the gate
 can use it too, with no extra pull.
 
+### QC7 measurements (2026-11-27): draining a request in flight on SIGTERM
+
+The default's `prod` image alone on an internal network, the environment as Compose resolves
+it, a PHP file that sleeps N ms mounted for the test only (`/app/public/slow.php`, served by the
+worker-mode server like any other file); a 5 s request, SIGTERM (`docker stop -t 10`) 1 s later.
+
+| # | Server | Result |
+|---|---|---|
+| D2-1 | default `prod` (FrankenPHP, worker mode) | **drains**: stop took 4353 ms, exit 0; the request completed `200` with its body |
+| D2-2 | negative control: a server that exits at once on SIGTERM | stop 148 ms; the request **cut** (`error getting response`): detected |
+
+With the trusted-proxy spike (step 0), both declared clauses can be tested from outside on the
+default, each with a negative control that fails.
+
 ## Phase B results
 
 **Step 1 — slot-neutral targets (2026-11-20).** `frankenphp_dev`/`frankenphp_prod`/`frankenphp_staging`
