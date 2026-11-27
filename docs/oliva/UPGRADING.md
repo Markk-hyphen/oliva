@@ -27,7 +27,7 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
-## 1.12.1 — unreleased
+## 1.12.1 — 2026-11-27
 
 **Action required in the app**
 
@@ -43,6 +43,9 @@ None. Nothing here asks anything of an app.
 - Dev only (X19): `backend/frankenphp/dev-cache-heal.php`, loaded by `20-app.dev.ini`, drops a
   compiled Symfony cache saved in the same second as a file it tracks, once per worker start.
   The dev stack mounts it; a dev image needs a rebuild to carry it.
+- Dependency cycle of 2026-11-26: Symfony 7.4.24 (closes 13 composer advisories), PHP 8.3.37,
+  FrankenPHP 1.14.0. `deps.sh` no longer reads a stage name in a multi-stage Dockerfile as a
+  base image (X22).
 
 ## 1.12.0 — 2026-11-20
 

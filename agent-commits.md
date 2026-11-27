@@ -1473,3 +1473,20 @@ Phase 2 (realtime hub, target 1.10.0) starts at the runbook's step 1 and must de
 - *Defaults the ground truth exposed*: libpq refuses `?serverVersion=…` (a non-PHP backend could not use Oliva's URL), `oliva-migrate` retried a wrong password for a minute and printed usage text, the gateway's 502 had no body, a trusted-hosts value without `localhost` made the backend never healthy.
 - *`build_guard`* because the two breaking changes an app can miss (old target, missing context) fail after `down`, one of them with a misleading message. The shared-infra gate found the guard printing nothing in the deploys (`warn` comes from a file they do not source): fixed and re-measured.
 - **Not done here:** the release push (the maintainer's call); a real host (none: whether a standalone gateway sees NAT or a bridge address stays open); the long-jump rehearsal on the first app; the error envelope of the default backend (X20) and building before `down` (X21), recorded.
+
+## [friction · X21] build before `down`, so a failed build leaves the app serving (1.12.1)
+**Hash:** `4c2ce81` (merge `dad4492`); X18 and X19 travel in the same commit
+**Branch:** `main`
+**Date:** 2026-11-26
+
+### Changes
+| File | Type | Description |
+|---|---|---|
+| `scripts/deploy.sh`, `scripts/deploy-staging.sh` | modified | `build` → `down` → `up -d --no-build --wait` (was `down` → `up -d --build --wait`). |
+| `backend/config/packages/messenger.yaml` | modified | X18: `redeliver_timeout: 300` on the `realtime` transport (was Messenger's 3600). |
+| `backend/frankenphp/dev-cache-heal.php`, `backend/frankenphp/conf.d/20-app.dev.ini`, `backend/Dockerfile`, `docker-compose.override.yml` | new / modified | X19: dev-only `auto_prepend_file` that drops a compiled cache saved in the same second as a tracked file. |
+| `docs/oliva/UPGRADING.md`, `docs/oliva/agent-guide.md`, `docs/friction-log.md` | modified | `## 1.12.1` (no action), the Known Symfony limit paragraph, X18/X19/X21 status. |
+
+### Why
+- *X21:* the old order stopped the stack and then built, so any build failure (network, registry, a base image pulled away, a broken Dockerfile) left the app down; `build_guard` only covers the causes it can see statically. Building first costs a second set of images on disk for the length of the deploy, which is the price of never being down because of a build. Proven with the real `deploy.sh` in a shared-infra simulation and a Dockerfile broken on purpose (`RUN false`): the new script aborts with the stack serving, the old one (`git show main:scripts/deploy.sh`) is the control and leaves it down; recovery verified.
+- *X18/X19:* see the friction log; X19 is "mostly fixed" (an edit between the heal and the compile is still caught by `doctor`/`verify`).
