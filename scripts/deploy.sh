@@ -81,6 +81,13 @@ if ! realtime_guard "${COMPOSE[@]}"; then
   exit 1
 fi
 
+# A custom backend's card (lib/backend-slot.sh, since 1.13.0): unreadable, Oliva cannot tell what
+# the backend needs; declaring scheduled tasks with no scheduler, they would never run. What is
+# still pending only warns.
+if ! backend_card_guard "${COMPOSE[@]}"; then
+  echo "!! DEPLOY ABORTED (see above). Nothing was stopped: the current stack is still running." >&2
+  exit 1
+fi
 # Builds (lib/backend-guard.sh): a target the Dockerfile does not have, or a missing `oliva`
 # build context, fails the `up --build` below, after `down`. Static: stop here instead.
 if ! build_guard "${COMPOSE[@]}"; then

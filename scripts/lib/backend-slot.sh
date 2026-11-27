@@ -99,3 +99,50 @@ oliva_card_read() {
       for (i = 1; i <= n; i++) printf "decl\t%s\t%s\n", order[i], decl[order[i]]
     }' "$card"
 }
+
+# ── What the card says, said on every run (phase C, QC2/QC5) ─────────────────────────────
+#   backend_card_guard COMPOSE...  → 0 fine or only warnings; 1 an error (stderr): the card cannot
+#                                    be read, or it declares scheduled tasks with no scheduler
+# Default backend: nothing to say. Custom: a missing or unreadable card is an error (the guards
+# that read its declarations would be blind); a clause still pending warns on every run (the image
+# gate measures the mandatory ones for real, the card says what the app claims); the
+# `Runs scheduled tasks` declaration is checked here (queues and realtime: queue-guard.sh).
+backend_card_guard() {
+  local rows pend_m pend_r pend_d decl services
+  [[ "$(oliva_slot backend 2>/dev/null)" == custom ]] || return 0
+  if ! rows="$(oliva_card_read)"; then
+    echo "!! backend=custom, and backend/CONTRACT.md cannot be read (above): Oliva cannot tell where this backend stands, nor which services it needs." >&2
+    return 1
+  fi
+  pend_m="$(awk -F'\t' '$1 == "clause" && $2 == "mandatory" && $4 == "pending" { printf "%s%s", s, $3; s = ", " }' <<< "$rows")"
+  pend_r="$(awk -F'\t' '$1 == "clause" && $2 == "recommended" && $4 == "pending" { printf "%s%s", s, $3; s = ", " }' <<< "$rows")"
+  pend_d="$(awk -F'\t' '$1 == "clause" && $2 == "declared" && $4 == "pending" { printf "%s%s", s, $3; s = ", " }' <<< "$rows")"
+  [[ -n "$pend_m" ]] && echo "!  backend/CONTRACT.md: mandatory clauses still pending: $pend_m. The image gate tests them on every deploy; mark each done once your backend honours it." >&2
+  [[ -n "$pend_r" ]] && echo "!  backend/CONTRACT.md: recommended clauses pending: $pend_r (the stack works without them)." >&2
+  [[ -n "$pend_d" ]] && echo "   backend/CONTRACT.md: declared clauses not stated yet: $pend_d." >&2
+
+  decl="$(awk -F'\t' '$1 == "decl" && $2 == "Runs scheduled tasks" { print $3 }' <<< "$rows")"
+  (( $# )) || return 0
+  services=" $("$@" config --services 2>/dev/null | tr '\n' ' ')"
+  case "$decl" in
+    pending) echo "!  backend/CONTRACT.md says 'Runs scheduled tasks: pending': Oliva cannot see whether your backend needs cron → answer yes or no there." >&2 ;;
+    no) [[ "$services" == *" scheduler "* ]] && echo "!  backend/CONTRACT.md says 'Runs scheduled tasks: no', but the 'cron' profile runs the scheduler → turn it off, or answer yes." >&2 ;;
+    yes)
+      if [[ "$services" != *" scheduler "* ]]; then
+        cat >&2 <<'MSG'
+
+!! ================================================================
+!! SCHEDULED TASKS DECLARED WITH NO SCHEDULER: backend/CONTRACT.md
+!! says 'Runs scheduled tasks: yes', but the 'cron' profile is off:
+!! no scheduler runs, and your tasks never would.
+!!
+!! Fix: in this machine's .env add cron to COMPOSE_PROFILES
+!!   COMPOSE_PROFILES=cron          (or queues,cron)
+!! ================================================================
+
+MSG
+        return 1
+      fi ;;
+  esac
+  return 0
+}

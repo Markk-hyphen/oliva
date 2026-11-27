@@ -514,6 +514,36 @@ machinery copied in, the real `sync.sh start`: **43 assertions, all PASS, 17 s**
 Regressions: CI's `shell-pipes` check passes; in Oliva's repository `oliva_slot_states` is
 `backend=default`, `sync.sh pending` and `doctor` unchanged.
 
+**Step 5 — env check, declarations, card severities (2026-11-27).** `env check` under custom: Oliva's
+`backend` manifest rows left out, the backend announced as `custom` in full and quiet mode, the
+Symfony checks (JWT pair, trusted hosts, trusted headers) only for the default; the app's own
+`env.manifest` still checked. The QC1 hybrid warning. `queue_guard`/`realtime_guard` read the card's
+declarations under custom (`Uses queues: yes` becomes one asynchronous transport on the backend's
+`RABBITMQ_DSN`, so the existing checks apply unchanged: no worker, shared vhost, staging on
+production's queues). `backend_card_guard` (`scripts/lib/backend-slot.sh`): an unreadable card is an
+error, pending clauses warn (mandatory named, recommended and declared summarised), and
+`Runs scheduled tasks`. Wired into `verify` (step `app`), `doctor` (app section) and both deploys
+(before `build`). **As decided in QC5, `Runs scheduled tasks: yes` with `cron` off is an error**,
+while the default's crontab-with-cron-off stays a warning (`cron-guard.sh`): the default infers
+from a file, the custom backend declared it. Test: `tests/custom-guards.sh` (project path):
+**31 assertions, all PASS, 7 s**.
+
+| # | Case | Result |
+|---|---|---|
+| C5-1 | `env check`, custom: Oliva's placeholders left in `.env`, `secrets/jwt/` empty | rc 0, the backend announced (full and quiet), no JWT error |
+| C5-2 | 💥 a placeholder in the app's OWN backend secret (`env.manifest`); then `env init` | error naming it; generated, then passes |
+| C5-3 | default: unchanged; 💥 no JWT pair | passes; still the error |
+| C5-4 | hybrid: gateway upstream elsewhere with the default backend in the stack / upstream `backend:80` | warning naming the migrations, rc 0 / nothing |
+| C5-5 | queues: pending / 💥 yes + profile off / yes + on / 💥 yes on the external broker's default vhost (shared infra) / no + on | warns / QUEUES WITH NO CONSUMER naming the card / passes / SHARED VHOST / inconsistency warned |
+| C5-6 | realtime: pending / 💥 yes + off / yes + on / no + on | warns / REALTIME DECLARED WITH NO HUB / passes / warned |
+| C5-7 | scheduled tasks: pending / 💥 yes + `cron` off / yes + on / no + on; every mandatory clause done | warns / SCHEDULED TASKS DECLARED WITH NO SCHEDULER / passes / warned; no mandatory warning |
+| C5-8 | 💥 the card deleted: the three guards; `verify` (only `app`); `doctor` | all error; `app` FAIL; doctor shows `backend=custom` and the reader's error |
+| C5-9 | 💥 a real `deploy.sh` with the card deleted | aborted before `build`, **because of the card**. **First version of this assertion passed for any abort**: hardened to demand the card's message, it showed the abort came from the queue guard with a vague "cannot be read"; the queue and realtime guards now print the reader's own error (missing, and how to restore it) |
+| C5-10 | regressions: a default app's three guards; Oliva itself (the demo) with `realtime` off | silent; REALTIME USED WITH NO HUB, as before |
+
+Regressions: `sync-slot-rule` 45, `init-custom` 35, `bind-mounts` 34, `image-gate` 21, all PASS;
+`./oliva verify` on Oliva 18 PASS; `shell-pipes` passes.
+
 **Step 3 — bind mounts (2026-11-27).** Every bind mount of Oliva's compose files (37 in the dev
 override, 4 in prod) in the long syntax with `bind: { create_host_path: false }`. `bind_guard`
 (`scripts/lib/bind-guard.sh`, self-contained) in `verify` (step `mounts`, static, before `up`),

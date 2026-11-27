@@ -56,6 +56,7 @@ queue_guard "${COMPOSE[@]}" || queue_ok=0
 realtime_guard "${COMPOSE[@]}" || queue_ok=0
 if [[ -n "$PROD_CONFIG" ]]; then queue_guard_staging "$PROD_CONFIG" "${COMPOSE[@]}" || queue_ok=0; fi
 build_guard "${COMPOSE[@]}" || queue_ok=0
+backend_card_guard "${COMPOSE[@]}" || queue_ok=0
 bind_guard "${COMPOSE[@]}" || queue_ok=0
 if (( ! queue_ok )); then
   echo "!! STAGING DEPLOY ABORTED (see above). Nothing was stopped." >&2

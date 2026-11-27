@@ -30,7 +30,8 @@
 #                 suscriptor anónimo NO (la regresión real de FrankenPHP 1.13.1)
 #   [migrations]  no hay migraciones pendientes
 #   [app]         the repo is an initialized app (marker .oliva-app, AGENTS.md imports the
-#                 framework guide), or Oliva itself
+#                 framework guide), or Oliva itself. With backend=custom (1.13.0): its contract card
+#                 reads, and what it declares (scheduled tasks) matches this stack
 #   [schema]      doctrine:schema:validate (CMP lo saltea: drift conocido de pgvector)
 #   [phpunit]     suite completa (antes: scripts/lib/test-db.sh crea y migra la base de test
 #                 si algún test usa el kernel; sin esos tests no hace nada)
@@ -90,6 +91,10 @@ do_app() {
     done
     [[ "$(head -1 AGENTS.md 2>/dev/null)" == "@docs/oliva/agent-guide.md" ]] \
       || { warn "AGENTS.md does not import the framework guide: its first line must be @docs/oliva/agent-guide.md"; return 1; }
+    if [[ "$(oliva_slot backend)" == custom ]]; then
+      echo "backend=custom (backend/CONTRACT.md)"
+      backend_card_guard docker compose || return 1
+    fi
   elif [[ -e docs/roadmap.md ]]; then
     echo "Oliva itself"
   else

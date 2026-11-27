@@ -17,7 +17,7 @@ say out loud what is outside Oliva's net, the two declared clauses get probes, a
 in Oliva's repository keeps all of it from rotting. **An app that keeps the default** gets the image
 gate and the bind-mount checks (both measured on the default), and labelled upgrade actions.
 
-**State:** in progress: steps 0–4 done (2026-11-27, results in the epic, "Phase C results"); steps 5–10 to do. Decisions taken and pre-flight done on 2026-11-27, on `main` at 1.12.1 (not
+**State:** in progress: steps 0–5 done (2026-11-27, results in the epic, "Phase C results"); steps 6–10 to do. Decisions taken and pre-flight done on 2026-11-27, on `main` at 1.12.1 (not
 pushed at that time). Branch to create: `feat/backend-slot-c`.
 
 ## Decisions already taken (do not reopen)
