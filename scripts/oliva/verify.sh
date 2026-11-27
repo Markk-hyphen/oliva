@@ -157,10 +157,18 @@ do_health() {
 # end up at the right place with the right content type. /gateway-health is
 # answered locally (the healthcheck relies on it); /health comes back as JSON
 # (frontend answering HTML there was the bug 1.9.0 fixes); the CSP header must
-# be present so a missing policy in prod is loud. GATEWAY_PORT lets a second app
-# publish on a different port in dev.
+# be present so a missing policy in prod is loud. The port is the one THIS stack's gateway
+# publishes, asked to Compose (friction X23: `${GATEWAY_PORT:-80}` of the calling shell ignored a
+# GATEWAY_PORT set in .env, so a second app's verify tested the first app's gateway on :80).
+gw_base() {
+  local hp
+  hp="$(docker compose port gateway 80 2>/dev/null | sed -n 1p)"
+  [[ -n "$hp" ]] || { warn "this stack's gateway publishes no port for 80 (is it up?)"; return 1; }
+  echo "http://localhost:${hp##*:}"
+}
 do_gateway() {
-  local base="http://localhost:${GATEWAY_PORT:-80}" code ct body hdr
+  local base code ct body hdr
+  base="$(gw_base)" || return 1
   # /gateway-health
   read -r code ct < <(curl -s -o /tmp/v-gw.out -w '%{http_code} %{content_type}' "$base/gateway-health")
   body="$(cat /tmp/v-gw.out)"
@@ -176,7 +184,7 @@ do_gateway() {
   # CSP header present (missing = the gateway stopped owning the policy).
   hdr="$(curl -sI "$base/" | tr -d '\r' | grep -i '^content-security-policy:' | sed -n 1p)"
   [[ -n "$hdr" ]] || { warn "no Content-Security-Policy header through the gateway"; return 1; }
-  echo "/gateway-health ok; /health JSON; / HTML; CSP present"
+  echo "/gateway-health ok; /health JSON; / HTML; CSP present (this stack's gateway, $base)"
 }
 do_worker_mode() {
   be curl -fsS http://localhost:2019/config/apps/frankenphp | grep -q '"workers":\[{' \
@@ -287,7 +295,7 @@ jwt() {
 
 do_mercure() {
   local key pub sub marker gw url
-  gw="http://localhost:${GATEWAY_PORT:-80}/.well-known/mercure"
+  gw="$(gw_base)/.well-known/mercure" || return 1
   # The hub's own key (it signs and checks), and the URL the backend publishes to, as Compose resolves it.
   key="$(docker compose exec -T realtime printenv MERCURE_PUBLISHER_JWT_KEY | tr -d '\r')"
   [[ -n "$key" ]] || { warn "MERCURE_PUBLISHER_JWT_KEY is empty in the realtime hub"; return 1; }

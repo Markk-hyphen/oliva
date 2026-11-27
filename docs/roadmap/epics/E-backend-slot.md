@@ -570,7 +570,7 @@ Test: `tests/verify-slot.sh` (project path), full `verify` runs on a default and
 | C6-F3 | **A custom image without `HEALTHCHECK` fails after `down`**: `worker` and `realtime-relay` wait for `service_healthy`; `up` failed with "has no healthcheck configured" (measured). The gate did not look | the gate requires a `HEALTHCHECK` on the backend image and **runs it once** inside the container (catches one that calls a tool the image lacks); the scaffold and the card say so. It enforces the Server clause ("`/health` is the backend's healthcheck"). G21 (none), G22 (calls `curl`, absent) |
 | C6-F4 | **The relay under a custom backend**: the `realtime` profile starts the hub AND `realtime-relay`, which runs `oliva-relay` from the backend image; a custom backend that publishes straight to `MERCURE_URL` has none, and the card said it was needed only "if it publishes through a queue" | **open: QC10** (below) |
 | C6-F5 | The CI slot step read `backend=python` as the default, silently (the scripts refuse it) | an unknown value fails the job, naming `.oliva-app` |
-| C6-F6 | Pre-existing (1.9.0): `verify` reads `GATEWAY_PORT` from the shell, not `.env` | friction X23, open |
+| C6-F6 | Pre-existing (1.9.0): `verify` reads `GATEWAY_PORT` from the shell, not `.env` | friction X23, **fixed in this phase at the maintainer's request**: `gw_base` asks Compose (`docker compose port gateway 80`). Negative control: the old `verify` (from `main`) PASSED `gateway` with the app's own gateway stopped (it tested the other app on `:80`); the new one FAILS, and PASSES on `localhost:18110` once the gateway is back; twice in a row |
 
 | # | Case | Result |
 |---|---|---|
