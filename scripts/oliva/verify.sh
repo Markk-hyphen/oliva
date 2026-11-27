@@ -14,10 +14,8 @@
 #   [queue]       messages routed to an asynchronous transport have a worker to consume them
 #                 (profile `queues`), or OLIVA_QUEUE_CONSUMER=external says they are consumed
 #                 elsewhere (scripts/lib/queue-guard.sh). Not to be confused with prod-worker.
-#   [backend]     static, before `up`: the app answers GET /health (since 1.11.0 the backend's
-#                 healthcheck; without the route `up --wait` can never pass), and every service
-#                 builds a target its Dockerfile has, with the `oliva` context it needs (1.12.0).
-#                 Same guards as the deploys (scripts/lib/backend-guard.sh)
+#   [backend]     static, before `up`: every service builds a target its Dockerfile has, with the
+#                 `oliva` context it needs (1.12.0). Same guard as the deploys (scripts/lib/backend-guard.sh)
 #   [up]          docker compose up -d --build --wait (respeta COMPOSE_PROFILES del .env)
 #   [php-version] el PHP que CORRE coincide con el pin de backend/Dockerfile
 #   [health]      GET /health
@@ -35,6 +33,9 @@
 #   [phpunit]     suite completa (antes: scripts/lib/test-db.sh crea y migra la base de test
 #                 si algún test usa el kernel; sin esos tests no hace nada)
 #   [prod-build]  buildea las imágenes de prod (composer --no-dev, dump-env, vite build)
+#   [gate]        the image gate on the prod image just built (since 1.13.0, scripts/lib/image-gate.sh):
+#                 every command its services run exists, no oliva-seed/probe in prod, GET /health
+#                 answers with no database, SIGTERM stops it. The deploys run the same before `down`
 #   [prod-worker] worker mode de FrankenPHP prendido en prod: la imagen hornea
 #                 FRANKENPHP_CONFIG y el .env de este checkout no lo pisa a vacío.
 #   [ci-build]    rebuildea el backend con el driver buildx del CI (docker-container). SOLO
@@ -96,10 +97,9 @@ do_app() {
 # Plus the builds of the dev and prod stacks: every target exists, every `oliva` context is
 # passed (build_guard). The deploys run the same checks before `down`.
 do_backend() {
-  backend_health_guard || return 1
   build_guard docker compose || return 1
   build_guard docker compose -f docker-compose.yml -f docker-compose.prod.yml || return 1
-  echo "GET /health route present; every build target and build context resolves (dev, prod)"
+  echo "every build target and build context resolves (dev, prod)"
 }
 do_up()         { docker compose up -d --build --wait; }
 do_health()     { be curl -fsS http://localhost/health && echo; }
@@ -138,6 +138,8 @@ do_migrations() { be bin/console doctrine:migrations:up-to-date; }
 do_schema() { be bin/console doctrine:schema:validate; }
 do_phpunit()    { scripts/lib/test-db.sh && be php vendor/bin/phpunit; }
 do_prod_build() { docker compose -f docker-compose.yml -f docker-compose.prod.yml build backend frontend gateway; }
+# Every profile, so every command a backend-image service can run is checked.
+do_gate() { "$(dirname "$0")/../lib/image-gate.sh" docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile '*'; }
 
 # Tras el prod-build: worker mode tiene que quedar prendido en prod. Dos mitades, las dos
 # guards de lib/upgrade-guards.sh (deploy*.sh corre las mismas en el host):
@@ -235,6 +237,7 @@ step migrations  do_migrations
 step schema      do_schema
 step phpunit     do_phpunit
 step prod-build  do_prod_build
+step gate        do_gate
 step prod-worker do_prod_worker
 if fork_has_extensions; then step ci-build do_ci_build
 else RESULTS+=("SKIP  ci-build (php-extensions.txt vacío)"); fi

@@ -54,7 +54,6 @@ queue_ok=1
 queue_guard "${COMPOSE[@]}" || queue_ok=0
 realtime_guard "${COMPOSE[@]}" || queue_ok=0
 if [[ -n "$PROD_CONFIG" ]]; then queue_guard_staging "$PROD_CONFIG" "${COMPOSE[@]}" || queue_ok=0; fi
-backend_health_guard || queue_ok=0
 build_guard "${COMPOSE[@]}" || queue_ok=0
 if (( ! queue_ok )); then
   echo "!! STAGING DEPLOY ABORTED (see above). Nothing was stopped." >&2
@@ -65,6 +64,15 @@ fi
 echo ">> build"
 if ! "${COMPOSE[@]}" build; then
   echo "!! STAGING DEPLOY ABORTED: the build failed. Nothing was stopped." >&2
+  exit 1
+fi
+
+# The image gate (lib/image-gate.sh, since 1.13.0) on the staging image just built, before `down`:
+# its commands exist, oliva-seed is there (this deploy seeds with it), GET /health answers with
+# no database, SIGTERM stops it. Same as deploy.sh.
+echo ">> image gate"
+if ! "$(dirname "$0")/lib/image-gate.sh" "${COMPOSE[@]}"; then
+  echo "!! STAGING DEPLOY ABORTED: the image fails the gate (above). Nothing was stopped." >&2
   exit 1
 fi
 
