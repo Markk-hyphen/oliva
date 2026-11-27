@@ -8,7 +8,9 @@
 #   - The contract's executables: oliva-migrate in every target; oliva-seed only in staging and
 #     dev, never in prod (that is what makes seeding production impossible, not just forbidden).
 #   - A server that answers GET /health on port 80, plain HTTP, with JSON, without touching the
-#     database. Oliva tests it on every deploy, before stopping anything.
+#     database, and a HEALTHCHECK that calls it with a tool your image has (the worker and the
+#     realtime relay wait for a healthy backend). Oliva tests both on every deploy, before stopping
+#     anything.
 #
 # The contract, clause by clause: docs/oliva/backend-contract.md
 # Your card (mark each clause done there): backend/CONTRACT.md
@@ -26,6 +28,7 @@ RUN echo "backend/Dockerfile is not filled yet: replace the 'app' stage with you
 #   COPY . /app
 #   COPY oliva-migrate /usr/local/bin/oliva-migrate    # applies your schema; exits 0 when it is current
 #   EXPOSE 80
+#   HEALTHCHECK CMD wget -q -O /dev/null http://localhost/health || exit 1   # a tool your image has
 #   CMD ["your-server", "--port", "80"]                # answers GET /health without the database
 
 # ── 2. Oliva's targets: one line each until you need more ──────────────────────────────

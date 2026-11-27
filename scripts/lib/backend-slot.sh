@@ -146,3 +146,33 @@ MSG
   esac
   return 0
 }
+
+# ── The conformance verdict, for the image at hand (phase C, QC2/QC6) ─────────────────────
+#   oliva_conformance_status <image>  → one line on stdout; return 0 CONFORMANT for this very image,
+#                                       1 a mandatory clause failed on it, 2 not tested for it
+#                                       (no verdict, another image, an incomplete run)
+# The verdict is written by ./oliva conformance in .oliva/conformance-state (gitignored), tied to
+# the image ID: a rebuilt image is a new image, never a tested one.
+OLIVA_CONFORMANCE_STATE="${OLIVA_CONFORMANCE_STATE:-.oliva/conformance-state}"
+oliva_conformance_status() {
+  local img="$1" id st_id verdict date failed
+  id="$(docker image inspect -f '{{.Id}}' "$img" 2>/dev/null)" \
+    || { echo "the image $img is not built: no verdict can apply to it (build it, then ./oliva conformance)"; return 2; }
+  if [[ ! -f "$OLIVA_CONFORMANCE_STATE" ]]; then
+    echo "declared, not tested: ./oliva conformance has never run here → run it (it tests $img against the contract)"; return 2
+  fi
+  st_id="$(sed -n 's/^image_id=//p' "$OLIVA_CONFORMANCE_STATE")"
+  verdict="$(sed -n 's/^verdict=//p' "$OLIVA_CONFORMANCE_STATE")"
+  date="$(sed -n 's/^date=//p' "$OLIVA_CONFORMANCE_STATE")"
+  if [[ -z "$st_id" || "$st_id" != "$id" ]]; then
+    echo "not tested for THIS image: the last verdict ($verdict, $date) was on another build → run ./oliva conformance"; return 2
+  fi
+  case "$verdict" in
+    CONFORMANT) echo "CONFORMANT for this image ($date)"; return 0 ;;
+    NOT_CONFORMANT)
+      failed="$(awk -F= '$2 == "FAIL" { printf "%s%s", s, $1; s = " " }' "$OLIVA_CONFORMANCE_STATE")"
+      echo "NOT CONFORMANT for this image ($date): $failed failed → ./oliva conformance shows why"; return 1 ;;
+    INCOMPLETE) echo "INCOMPLETE for this image ($date): a mandatory clause was not tested → ./oliva conformance --staging <image>"; return 2 ;;
+    *) echo "unreadable verdict in $OLIVA_CONFORMANCE_STATE → run ./oliva conformance"; return 2 ;;
+  esac
+}

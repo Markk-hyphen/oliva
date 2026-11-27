@@ -26,6 +26,9 @@ b prod seed-in-prod --build-arg SEED_IN_PROD=yes; b staging staging-no-seed --bu
 b prod probe-in-prod --build-arg PROBE_IN_PROD=yes; b prod slow-in-prod --build-arg SLOW=yes
 printf 'FROM busybox:1.36-musl AS b\nFROM scratch\nCOPY --from=b /bin/busybox /usr/local/bin/oliva-migrate\nENV PATH=/usr/local/bin\n' \
   | docker build -q -t gate-test-nosh - >/dev/null
+# The good image, without a HEALTHCHECK / with one that calls a tool the image does not have
+printf 'FROM gate-test-good-prod\nHEALTHCHECK NONE\n' | docker build -q -t gate-test-no-healthcheck - >/dev/null
+printf 'FROM gate-test-good-prod\nHEALTHCHECK CMD curl -fsS http://localhost/health || exit 1\n' | docker build -q -t gate-test-hc-curl - >/dev/null
 
 # case <id> <expect pass|fail> <grep that must match the output> <gate args…>
 case_() {
@@ -43,7 +46,7 @@ img() { echo --image "gate-test-$1" --target "$2" --probe-image "$PROBE" --exec 
 echo ">> direct mode"
 # shellcheck disable=SC2046
 {
-case_ G1  pass 'ok    signals'                       $(img good-prod prod)
+case_ G1  pass "HEALTHCHECK passes inside it"         $(img good-prod prod)
 case_ G2  pass 'oliva-seed present'                  $(img good-staging staging)
 case_ G3  fail 'answered 404'                        $(img no-health prod)
 # G4: a /health that needs the database either answers 5xx or hangs resolving it: both name the database
@@ -57,6 +60,8 @@ case_ G10 fail 'oliva-seed missing or not executable' $(img staging-no-seed stag
 case_ G11 fail 'oliva-consume is missing'            $(img good-prod prod --exec oliva-consume)
 case_ G16 fail 'oliva-probe is in the PRODUCTION'    $(img probe-in-prod prod)
 case_ G17 fail 'answers GET /_oliva/slow'            $(img slow-in-prod prod)
+case_ G21 fail 'declares no HEALTHCHECK'             $(img no-healthcheck prod)
+case_ G22 fail "HEALTHCHECK .* fails inside it"      $(img hc-curl prod)
 }
 # G12: no shell in the image: the command check still works (liveness then fails: no server)
 "$GATE" --image gate-test-nosh --target prod --probe-image "$PROBE" --exec oliva-migrate > "$LOG" 2>&1
@@ -79,7 +84,7 @@ echo ">> compose mode, the default backend (needs .env from ./oliva env init)"
 PROD=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
 if "${PROD[@]}" build -q backend gateway >/dev/null 2>&1; then
   OLIVA_GATE_START_BOUND=30 "$GATE" "${PROD[@]}" > "$LOG" 2>&1; rc=$?
-  if (( rc == 0 )) && grep -q 'ok    signals' "$LOG"; then echo "   PASS  G13  default prod through compose ($(sed -n 's/^   image gate: //p' "$LOG"))"
+  if (( rc == 0 )) && grep -q 'ok    signals' "$LOG" && grep -q 'HEALTHCHECK passes inside it' "$LOG"; then echo "   PASS  G13  default prod through compose ($(sed -n 's/^   image gate: //p' "$LOG"))"
   else echo "   FAIL  G13 (rc $rc)"; sed 's/^/            /' "$LOG"; FAILS=$((FAILS + 1)); fi
   # G13b: every profile, so every backend-image command is checked
   OLIVA_GATE_START_BOUND=30 "$GATE" "${PROD[@]}" --profile '*' > "$LOG.b" 2>&1; rc=$?

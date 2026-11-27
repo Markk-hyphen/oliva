@@ -95,6 +95,9 @@ case "$cmd" in
           echo "   backend=custom: your own backend, outside Oliva's net; its contract card is backend/CONTRACT.md"
           # shellcheck source=/dev/null
           ( source scripts/lib/backend-slot.sh && backend_card_guard docker compose ) 2>&1 | sed 's/^/   /'
+          # The conformance verdict for the prod image, when it is built (verify builds it).
+          local pimg; pimg="$(docker compose -f docker-compose.yml -f docker-compose.prod.yml config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
+          [[ -n "$pimg" ]] && echo "   conformance: $( source scripts/lib/backend-slot.sh && oliva_conformance_status "$pimg" )"
         fi
       elif git remote get-url oliva-upstream >/dev/null 2>&1; then
         echo "   !! not initialized: this repo follows Oliva but has no .oliva-app. Run: ./oliva init --adopt (or ./oliva init \"<name>\" in a fresh clone of release)"
@@ -122,13 +125,18 @@ case "$cmd" in
       esac
     }
     step "migrate (last run)" migrate_state
-    step "migraciones" docker compose exec backend bin/console doctrine:migrations:status
+    # The default backend's own tooling: not a custom backend's (phase C), said once per check.
+    custom_backend() { grep -qsx 'backend=custom' .oliva-app; }
+    skip_custom() { echo "   SKIP (backend=custom: outside Oliva's net)"; }
+    migrations_board() { if custom_backend; then skip_custom; else docker compose exec backend bin/console doctrine:migrations:status; fi; }
+    step "migraciones" migrations_board
 
     # T5 — inputs de build horneados que, editados en el host, no surten efecto sin
     # rebuild (composer.*/symfony.lock/php-extensions.txt). La imagen dev hornea sus
     # hashes en /usr/local/share/oliva/build-inputs.sha256; acá se comparan con el host.
     build_inputs_drift() {
       local baked host
+      custom_backend && { skip_custom; return 0; }
       baked="$(docker compose exec -T backend cat /usr/local/share/oliva/build-inputs.sha256 2>/dev/null)" \
         || { echo "   (backend no está arriba o la imagen no trae el manifiesto; se omite)"; return 0; }
       host="$( cd backend 2>/dev/null && sha256sum composer.json composer.lock symfony.lock php-extensions.txt 2>/dev/null \
@@ -149,6 +157,7 @@ case "$cmd" in
     # caches works in whole seconds: a file saved in the same second as a recompile, after it,
     # is never picked up (measured: ~30% of rapid code+config edits). Nanosecond check, dev only.
     dev_cache_board() {
+      custom_backend && { skip_custom; return 0; }
       # shellcheck source=/dev/null
       source scripts/lib/backend-guard.sh || return 0
       dev_cache_stale_check && echo "   every compiled Symfony cache is newer than what it tracks"
@@ -160,10 +169,18 @@ case "$cmd" in
     # lo que escribe (JWT, migración generada, var) quede tuyo y no root-owned. Avisa si
     # el UID del container no coincide con el tuyo (ej. HOST_UID sin setear en un host != 1000).
     uid_match() {
-      local cuid huid
-      cuid="$(docker compose exec -T backend id -u 2>/dev/null)" \
-        || { echo "   (backend no está arriba; se omite)"; return 0; }
+      local cuid huid pid
+      # Read from the host (/proc of the backend's main process): no `id` needed in the image, the
+      # same for any backend (since 1.13.0). Off Linux (Docker Desktop) /proc is the VM's: not measurable.
+      pid="$(docker inspect -f '{{.State.Pid}}' "$(docker compose ps -q backend 2>/dev/null)" 2>/dev/null)"
+      [[ -n "$pid" && "$pid" != 0 ]] || { echo "   (backend no está arriba; se omite)"; return 0; }
+      cuid="$(stat -c %u "/proc/$pid" 2>/dev/null)" || { echo "   (not measurable on this host: /proc of the container's process is not visible)"; return 0; }
       huid="$(id -u)"
+      if custom_backend; then
+        # A custom backend's dev override sets no user on purpose (its comments say when to): report it.
+        echo "   backend runs as UID $cuid (backend=custom: docker-compose.override.yml decides; its comments say when to run as your user)"
+        return 0
+      fi
       if [ "$cuid" = "$huid" ]; then
         echo "   backend corre como tu UID ($huid): los archivos que genera quedan tuyos"
       elif [ "$cuid" = "0" ]; then
@@ -183,6 +200,7 @@ case "$cmd" in
     # even with the stack down.
     root_files() {
       local n
+      custom_backend && { skip_custom; return 0; }
       n="$(find backend/config backend/migrations backend/src backend/tests backend/var -uid 0 2>/dev/null | wc -l)"
       if (( n == 0 )); then echo "   ningún archivo de root en los bind-mounts del backend"; return 0; fi
       echo "   !! $n archivo(s) de root en los bind-mounts del backend (de cuando dev corría como root)."

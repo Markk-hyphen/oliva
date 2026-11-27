@@ -41,6 +41,8 @@ Status: pending
 The image's default command serves plain HTTP on port 80. `GET /health` answers `200` with
 `Content-Type: application/json` and a JSON body, **without touching the database** or anything
 else, and without authentication. It is liveness: a database that is down must not make it fail.
+The image declares a `HEALTHCHECK` that calls `/health` with a tool the image has: the worker and the
+realtime relay wait for a healthy backend, and a deploy waits for it.
 
 ### Migrate
 Status: pending

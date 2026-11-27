@@ -215,6 +215,8 @@ COPY --link frankenphp/dev-cache-heal.php $PHP_INI_DIR/app.conf.d/
 COPY --link frankenphp/worker.dev.Caddyfile /etc/caddy/worker.dev.Caddyfile
 # The Seed hook, in dev and staging ONLY (never in base or prod: see backend/frankenphp/seed.sh).
 COPY --link --chmod=755 frankenphp/seed.sh /usr/local/bin/oliva-seed
+# The Tests hook (recommended clause), in dev only: the dev image has PHPUnit (since 1.13.0).
+COPY --link --chmod=755 frankenphp/test.sh /usr/local/bin/oliva-test
 
 # T5 — manifiesto de los inputs de build que se HORNEAN pero NO se bind-mountean en dev:
 # editarlos en el host no surte efecto hasta rebuildear, porque cambiarlos pide

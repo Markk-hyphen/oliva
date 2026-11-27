@@ -19,7 +19,9 @@
 #            `docker create` + `docker cp` over the image's PATH: nothing runs, no shell needed
 #   seed     oliva-seed absent from a prod image, present in staging/dev
 #   probes   oliva-probe absent from a prod image; GET /_oliva/slow not answered 200 by it
-#   health   started alone on an internal network, no database: GET /health → 200 application/json
+#   health   started alone on an internal network, no database: GET /health → 200 application/json;
+#            and the image declares a HEALTHCHECK, which, run once inside it, exits 0 (the worker and
+#            the realtime relay wait for a HEALTHY backend: without one they never start, after `down`)
 #   signals  `docker stop -t 10` ends it without SIGKILL
 #
 # Exit 0 every check held; 1 one failed (each failure says what it saw and the fix).
@@ -89,6 +91,14 @@ gate_image() {
   docker rm -f "$cid" >/dev/null 2>&1
   (( LIVENESS )) || { echo "   image gate: $img, $(( SECONDS - t0 )) s (commands only)"; return; }
 
+  # The image's own HEALTHCHECK. Without one, `depends_on: service_healthy` (worker, realtime-relay)
+  # makes `up` fail with "has no healthcheck configured", and a deploy finds out after `down`.
+  local hc=()
+  mapfile -t hc < <(docker image inspect -f '{{if .Config.Healthcheck}}{{range .Config.Healthcheck.Test}}{{println .}}{{end}}{{end}}' "$img" 2>/dev/null | sed '/^$/d')
+  if (( ${#hc[@]} == 0 )) || [[ "${hc[0]}" == NONE ]]; then
+    bad health "the image declares no HEALTHCHECK: the worker and the realtime relay wait for a healthy backend and would never start, and \`up --wait\` cannot tell started from ready → add one to backend/Dockerfile that GETs /health (HEALTHCHECK CMD …)"
+  fi
+
   # liveness, no database, then SIGTERM
   NET="oliva-gate-$$-$RANDOM"; SRV="oliva-gate-srv-$$-$RANDOM"
   docker network create --internal "$NET" >/dev/null || { bad health "cannot create a network for the test"; return; }
@@ -118,6 +128,18 @@ gate_image() {
   done
   if (( up )); then
     ok health "GET /health → 200 $ct, with no database"
+    # Run the image's HEALTHCHECK once, as Docker would: a check that calls a tool the image lacks
+    # (curl in an image without curl) is never healthy, and nothing else would notice before `down`.
+    if (( ${#hc[@]} )) && [[ "${hc[0]}" != NONE ]]; then
+      local hrc=0 hout
+      case "${hc[0]}" in
+        CMD-SHELL) hout="$(docker exec "$SRV" /bin/sh -c "${hc[1]}" 2>&1)" || hrc=$? ;;
+        CMD)       hout="$(docker exec "$SRV" "${hc[@]:1}" 2>&1)" || hrc=$? ;;
+        *)         hrc=99; hout="unknown healthcheck form ${hc[0]}" ;;
+      esac
+      if (( hrc == 0 )); then ok health "the image's HEALTHCHECK passes inside it (${hc[*]:1})"
+      else bad health "the image's HEALTHCHECK (${hc[*]:1}) fails inside it, exit $hrc: $(sed -n '$p' <<< "$hout") → a tool it calls may be missing from the image"; fi
+    fi
   elif (( ! alive )); then
     bad health "the server exited while starting, before answering /health. Its last lines:"
     docker logs --tail 8 "$SRV" 2>&1 | sed 's/^/            /' >&2

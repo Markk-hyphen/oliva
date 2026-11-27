@@ -4,7 +4,7 @@
 > [`E-backend-slot-runbook.md`](E-backend-slot-runbook.md)). Phase B ✅ released in **1.12.0**
 > (2026-11-20, CI green on the branch, run 44810961331; decisions QB1–QB4, runbook
 > [`E-backend-slot-runbook-b.md`](E-backend-slot-runbook-b.md)). Phase C: step 0 done (inventory,
-> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions QC1–QC9 taken (2026-11-27), runbook [`E-backend-slot-runbook-c.md`](E-backend-slot-runbook-c.md) ·
+> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions QC1–QC9 taken (2026-11-27; QC10 open, from step 6), runbook [`E-backend-slot-runbook-c.md`](E-backend-slot-runbook-c.md) ·
 > Branch `feat/backend-slot` · **Origin:** roadmap item 2, "The backend: the
 > hardest slot", and friction X16 (the phase-3 probe of `E-unbundle-roles.md`). Written
 > 2026-11-20 against `main` at `6230607` (1.10.0), after reading the code, measuring the
@@ -335,6 +335,7 @@ Each one is to be decided with the maintainer, point by point. "Found" is the ev
 | QC7 | The C3 probe: an exec or an HTTP route, and how a replacement offers it | The exec form works for the trusted-proxy clause with zero surface (spike). SIGTERM in flight needs HTTP | **decided**, see "Decisions for phase C" |
 | QC8 | The backend-tied family under a replacement (Q2 in detail): Oliva-owned overlays with PHP-shaped values (I13) and the dev override (I12) | prod and staging set `APP_ENV`, mount `/app/config/jwt`, run `supercronic` | **decided**, see "Decisions for phase C" |
 | QC9 | The proof, and the release | Phase B's positive control (a Python backend) was scratch and is gone. Q5 asks to re-run the phase-3 probe at the end | **decided**, see "Decisions for phase C" |
+| QC10 | The realtime relay under a custom backend (found in step 6, C6-F4) | The `realtime` profile starts the hub and `realtime-relay`, which runs `oliva-relay` from the backend image and waits for a healthy backend. A custom backend that publishes straight to `MERCURE_URL` (no queue) has no `oliva-relay`: with `realtime` on, the relay never starts (measured: `up --wait` fails); the gate catches it before `down` | options: (a) the contract says that with `Publishes realtime: yes` the image ships `oliva-relay`, and a backend that publishes straight to the hub ships one that only waits (stays up, stops on SIGTERM); no compose change. (b) the relay gets a profile of its own, turned on by apps that publish through the bus (an upgrade action and a guard for default apps). **To decide with the maintainer** |
 
 ### Decisions for phase C (the maintainer's)
 
@@ -543,6 +544,49 @@ from a file, the custom backend declared it. Test: `tests/custom-guards.sh` (pro
 
 Regressions: `sync-slot-rule` 45, `init-custom` 35, `bind-mounts` 34, `image-gate` 21, all PASS;
 `./oliva verify` on Oliva 18 PASS; `shell-pipes` passes.
+
+**Step 6 — slot-aware verify, doctor, CI; `oliva-test`; the verdict (2026-11-27).** `verify`: a `WARN`
+result (set by the step, never inferred from an exit code: PHPUnit exits 2 on errors), PHP steps
+`SKIP <step> (backend=custom: outside Oliva's net)` with a closing line naming them, `health` and
+`mercure` from the gateway container (the hub's own key, the backend's resolved `MERCURE_URL`),
+`migrations` per backend, `tests` running `oliva-test` (absent: WARN; the runtime's "executable file
+not found" message decides, so an `oliva-test` that exists and fails with 127 is a FAIL),
+`OLIVA_VERIFY_SKIP=phpunit` still skipping it, a `conformance` step for custom. The default's
+`oliva-test` (`backend/frankenphp/test.sh`, dev stage) replaces `scripts/lib/test-db.sh`.
+`conformance.sh` writes `.oliva/conformance-state` (verdict, image ID, one line per assertion),
+read by `oliva_conformance_status` (`backend-slot.sh`) in `verify` and `doctor`. `doctor`: SKIPs for
+custom, the UID from `/proc/<pid>` for both, the verdict line. `ci.yml`: a `Backend slot` step in
+four jobs (an unknown value fails the job), PHP steps for the default only, a notice listing what a
+custom run skipped, `oliva-test` for both, hadolint non-blocking on a custom `backend/Dockerfile`.
+Test: `tests/verify-slot.sh` (project path), full `verify` runs on a default and a custom app:
+**72 assertions, all PASS, 272 s**; actionlint clean.
+
+**What this step's tests found, beyond the plan:**
+
+| # | Finding | What was done |
+|---|---|---|
+| C6-F1 | **The verdict could never apply to the deployed image.** `./oliva conformance` (no argument) built prod with `docker buildx build`, `verify` and the deploys with `docker compose build`; Compose labels its images and the labels change the ID (measured: different IDs, same Dockerfile and target). `verify` would have said "not tested for this image" forever | conformance builds prod through Compose: same ID, measured (V11) |
+| C6-F2 | `verify`'s gate with `--profile '*'` demanded `oliva-consume`, `oliva-relay`, `supercronic` of a custom image that uses none of them | custom: the profiles this checkout turns on, like the deploys; the default keeps `'*'` (its image carries them all) |
+| C6-F3 | **A custom image without `HEALTHCHECK` fails after `down`**: `worker` and `realtime-relay` wait for `service_healthy`; `up` failed with "has no healthcheck configured" (measured). The gate did not look | the gate requires a `HEALTHCHECK` on the backend image and **runs it once** inside the container (catches one that calls a tool the image lacks); the scaffold and the card say so. It enforces the Server clause ("`/health` is the backend's healthcheck"). G21 (none), G22 (calls `curl`, absent) |
+| C6-F4 | **The relay under a custom backend**: the `realtime` profile starts the hub AND `realtime-relay`, which runs `oliva-relay` from the backend image; a custom backend that publishes straight to `MERCURE_URL` has none, and the card said it was needed only "if it publishes through a queue" | **open: QC10** (below) |
+| C6-F5 | The CI slot step read `backend=python` as the default, silently (the scripts refuse it) | an unknown value fails the job, naming `.oliva-app` |
+| C6-F6 | Pre-existing (1.9.0): `verify` reads `GATEWAY_PORT` from the shell, not `.env` | friction X23, open |
+
+| # | Case | Result |
+|---|---|---|
+| C6-1 | V1 default app, full `verify` (realtime on) | every step PASS (`tests` = PHPUnit through `oliva-test`, `mercure` published from the gateway), `ci-build` SKIP for its usual reason, no `phpunit` step, no conformance step, no custom line |
+| C6-2 | V2 💥 a failing test / a test that errors (PHPUnit 2) / `OLIVA_VERIFY_SKIP=phpunit` | FAIL / FAIL (not WARN) / SKIP |
+| C6-3 | V3 💥 backend stopped (health) / wrong `MERCURE_URL` / hub stopped; then the hub back | FAIL "no answer" / FAIL naming the URL / not PASS; PASS again (not flaky) |
+| C6-4 | V11 `./oliva conformance` on the default | CONFORMANT; state written (verdict, `image_id`, `K3=PASS`, `D1=DECLARED`); the same image ID as `verify`'s |
+| C6-5 | V5 custom app, full `verify` | rc 0; 11 steps PASS, 6 SKIP with the custom reason, `mercure` SKIP (realtime off), `tests` WARN, `conformance` WARN; the closing line names the 6 |
+| C6-6 | V6 custom `oliva-test` passes / 💥 fails / 💥 exists and exits 127 inside | PASS / FAIL / FAIL, not "no tests declared" |
+| C6-7 | V7 custom with the hub / 💥 hub stopped | `mercure` PASS from the gateway / not PASS |
+| C6-8 | V9 custom 💥 no `/health` | FAIL, the 404 named |
+| C6-9 | V8 the verdict: conformant / 💥 not conformant (K3) / 💥 conformant on another image / incomplete / 💥 unreadable | PASS / FAIL naming K3 / WARN / WARN / WARN, never PASS |
+| C6-10 | V10 doctor, custom | `backend=custom`, pending clauses, the verdict line; 4 SKIPs; UID from `/proc` with the custom note, no `HOST_UID` advice |
+| C6-11 | V12 doctor, default | "backend corre como tu UID (1000)" from `/proc`; Doctrine status; no custom line |
+| C6-12 | CI slot step, emulated: no marker / `custom` / `default` / 💥 `python` | false / true / false / the job fails, naming the file |
+| C6-13 | regressions: `image-gate` 23 cases (G21, G22 new), `sync-slot-rule` 45, `init-custom` 35, `bind-mounts` 34, `custom-guards` 31; `verify` and `doctor` on Oliva; `shell-pipes`; actionlint | all PASS |
 
 **Step 3 — bind mounts (2026-11-27).** Every bind mount of Oliva's compose files (37 in the dev
 override, 4 in prod) in the long syntax with `bind: { create_host_path: false }`. `bind_guard`

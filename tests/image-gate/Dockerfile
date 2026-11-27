@@ -5,6 +5,7 @@ COPY server.py /srv/server.py
 RUN if [ "$MIGRATE" != absent ]; then printf '#!/bin/sh\necho migrate\n' > /usr/local/bin/oliva-migrate; fi; \
     if [ "$MIGRATE" = exec ]; then chmod +x /usr/local/bin/oliva-migrate; fi
 ENV HEALTH=$HEALTH TERM_MODE=$TERM_MODE SLOW=$SLOW
+HEALTHCHECK CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost/health').status == 200 else 1)"
 CMD ["python", "/srv/server.py"]
 
 FROM app AS prod

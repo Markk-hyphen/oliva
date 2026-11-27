@@ -27,12 +27,31 @@ env:
 
 jobs:
   tests:
-    name: Tests (smoke + PHPUnit)
+    name: Tests (smoke + backend tests)
     runs-on: ubuntu-latest
     steps:
       -
         name: Checkout
         uses: actions/checkout@v4
+      -
+        # backend=custom (phase C, since 1.13.0): the app brings its own backend. The steps that
+        # read the default's PHP are skipped, out loud (a notice in the run's summary); the ones
+        # that speak the contract run for any backend. Read from the tracked marker .oliva-app.
+        name: Backend slot
+        id: slot
+        run: |
+          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
+          case "$state" in
+            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
+            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
+          esac
+          echo "backend=${state:-default}"
+      -
+        name: What a custom backend skips here
+        if: steps.slot.outputs.custom == 'true'
+        run: |
+          echo "::notice title=backend=custom::Skipped, outside Oliva's net (they read the default backend's PHP): Doctrine's migrations check, Doctrine schema validation, the composer constraints job, FrankenPHP's worker-mode check, hadolint as a gate on backend/Dockerfile. Run for any backend: the smoke, migrate's exit, oliva-test, the conformance job."
 
       -
         # Driver docker-container: necesario para que el caché type=gha funcione
@@ -111,24 +130,40 @@ jobs:
         # The one-shot `migrate` service ran them during `up --wait` (since 1.11.0, an `up`
         # fails if it does not exit 0). This proves it left nothing pending.
         name: Migrations applied by the migrate service
+        if: steps.slot.outputs.custom != 'true'
         run: docker compose exec -T backend bin/console doctrine:migrations:up-to-date
+      -
+        # A custom backend: Oliva cannot read its migrations; the contract's proof is migrate's exit.
+        name: The migrate service exited 0 (custom backend)
+        if: steps.slot.outputs.custom == 'true'
+        run: |
+          code="$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq migrate)")"
+          echo "migrate exit $code"
+          [ "$code" = 0 ]
 
       -
         # Opt-out por fork sin editar este archivo (es de Oliva): variable de repo
         # en GitHub, ej. `gh variable set OLIVA_CI_SKIP --body schema`. Mismos
         # nombres de paso que OLIVA_VERIFY_SKIP de scripts/oliva/verify.sh.
         name: Doctrine Schema Validator
-        if: ${{ !contains(vars.OLIVA_CI_SKIP, 'schema') }}
+        if: ${{ steps.slot.outputs.custom != 'true' && !contains(vars.OLIVA_CI_SKIP, 'schema') }}
         run: docker compose exec -T backend bin/console doctrine:schema:validate
 
       -
-        name: Run PHPUnit
-        if: ${{ !contains(vars.OLIVA_CI_SKIP, 'phpunit') }}
-        # test-db.sh creates and migrates the test database when a test boots the
-        # kernel; with unit tests only it does nothing. Same call as `./oliva verify`.
+        # The contract's Tests hook (recommended, since 1.13.0): `oliva-test` in the dev image. The
+        # default's prepares the test database when a test boots the kernel, then runs PHPUnit. Same
+        # call as `./oliva verify` (step tests). A backend without it gets a warning, not a failure.
+        # OLIVA_CI_SKIP: `tests`, or `phpunit` (its name before 1.13.0).
+        name: Backend tests (oliva-test)
+        if: ${{ !contains(vars.OLIVA_CI_SKIP, 'phpunit') && !contains(vars.OLIVA_CI_SKIP, 'tests') }}
         run: |
-          scripts/lib/test-db.sh
-          docker compose exec -T backend php vendor/bin/phpunit
+          rc=0
+          docker compose exec -T backend oliva-test 2>&1 | tee oliva-test.log || rc=${PIPESTATUS[0]}
+          if [ "$rc" != 0 ] && grep -qF "executable file not found in \$PATH" oliva-test.log; then
+            echo "::warning title=no tests declared::the dev image has no oliva-test (recommended clause, docs/oliva/backend-contract.md)"
+            exit 0
+          fi
+          exit "$rc"
 
   conformance:
     # The backend contract (docs/oliva/backend-contract.md), tested from outside against this
@@ -203,6 +238,20 @@ jobs:
       -
         name: Checkout
         uses: actions/checkout@v4
+      -
+        # backend=custom (phase C, since 1.13.0): the app brings its own backend. The steps that
+        # read the default's PHP are skipped, out loud (a notice in the run's summary); the ones
+        # that speak the contract run for any backend. Read from the tracked marker .oliva-app.
+        name: Backend slot
+        id: slot
+        run: |
+          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
+          case "$state" in
+            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
+            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
+          esac
+          echo "backend=${state:-default}"
 
       -
         name: Minimal env files (solo para interpolar config)
@@ -223,6 +272,7 @@ jobs:
 
       -
         name: Worker mode de FrankenPHP NO apagado a nivel compose (backend)
+        if: steps.slot.outputs.custom != 'true'
         # El bug de 1.4.3: la imagen prod hornea FRANKENPHP_CONFIG="import worker.Caddyfile",
         # pero un FRANKENPHP_CONFIG='' en el env_file base (.env/.env.example) lo pisaba y
         # apagaba worker mode en silencio. `config` NO ve el ENV de la imagen, así que el
@@ -304,9 +354,24 @@ jobs:
       -
         name: Checkout
         uses: actions/checkout@v4
+      -
+        # backend=custom (phase C, since 1.13.0): the app brings its own backend. The steps that
+        # read the default's PHP are skipped, out loud (a notice in the run's summary); the ones
+        # that speak the contract run for any backend. Read from the tracked marker .oliva-app.
+        name: Backend slot
+        id: slot
+        run: |
+          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
+          case "$state" in
+            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
+            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
+          esac
+          echo "backend=${state:-default}"
 
       -
         name: Todo constraint de require/require-dev tiene techo
+        if: steps.slot.outputs.custom != 'true'
         run: |
           docker run --rm -v "$PWD:/w:ro" -w /w composer/composer:2 \
             php scripts/oliva/unbound-constraints.php backend/composer.json \
@@ -359,9 +424,25 @@ jobs:
       -
         name: Checkout
         uses: actions/checkout@v4
+      -
+        # backend=custom (phase C, since 1.13.0): the app brings its own backend. The steps that
+        # read the default's PHP are skipped, out loud (a notice in the run's summary); the ones
+        # that speak the contract run for any backend. Read from the tracked marker .oliva-app.
+        name: Backend slot
+        id: slot
+        run: |
+          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
+          case "$state" in
+            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
+            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
+          esac
+          echo "backend=${state:-default}"
 
       -
+        # A custom backend's Dockerfile is the app's code, not Oliva's: linted, never a gate.
         name: Lint ${{ matrix.dockerfile }}
+        continue-on-error: ${{ matrix.dockerfile == 'backend/Dockerfile' && steps.slot.outputs.custom == 'true' }}
         uses: hadolint/hadolint-action@v3.1.0
         with:
           dockerfile: ${{ matrix.dockerfile }}

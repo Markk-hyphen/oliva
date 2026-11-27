@@ -138,6 +138,7 @@ fi
 # ── Results ──────────────────────────────────────────────────────────────────────
 MANDATORY_FAIL=0
 MANDATORY_SKIP=0
+VERDICT_LINES=""   # "<id> <status>" per assertion, for .oliva/conformance-state
 # result <PASS|FAIL|SKIP|DECLARED> <id> <mandatory|recommended|declared> <message>
 result() {
   local status="$1" id="$2" kind="$3" msg="$4"
@@ -145,6 +146,7 @@ result() {
   [[ "$kind" == mandatory && "$status" == FAIL ]] && MANDATORY_FAIL=1
   [[ "$kind" == mandatory && "$status" == SKIP ]] && MANDATORY_SKIP=1
   printf '   %-9s %-4s %s\n' "$status" "$id" "$msg"
+  VERDICT_LINES+="$id=$status"$'\n'
 }
 # The last lines of a log, indented, for a FAIL that needs its evidence.
 tail_of() { tail -n "${2:-6}" "$1" 2>/dev/null | sed 's/^/                    | /'; }
@@ -163,8 +165,14 @@ GATEWAY_IMAGE="$P-gateway:conformance"
 build() { docker buildx build --load -q "$@" >/dev/null; }
 if [[ -z "$IMAGE" ]]; then
   info "building this checkout's backend (prod, staging): cached layers are reused, a cold build takes minutes"
-  IMAGE="$P-backend:prod"; STAGING="$P-backend:staging"
-  build --build-context oliva=scripts/oliva --target prod -t "$IMAGE" backend
+  # prod through Compose, so the image tested IS the image `verify` and the deploys build: Compose
+  # labels its images, and the labels change the ID, so a plain `docker build` of the same target
+  # was another image, and the verdict never applied to the one deployed (measured, phase C step 6).
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml build -q backend >/dev/null \
+    || die "the prod backend does not build (docker compose -f docker-compose.yml -f docker-compose.prod.yml build backend)"
+  IMAGE="$(docker compose -f docker-compose.yml -f docker-compose.prod.yml config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
+  [[ -n "$IMAGE" ]] || die "cannot tell the prod backend's image name from the compose files"
+  STAGING="$P-backend:staging"
   build --build-context oliva=scripts/oliva --target staging -t "$STAGING" backend
 fi
 # Every image must exist (locally or pullable) before anything is judged: a missing one made
@@ -527,12 +535,32 @@ fi
 result DECLARED D1 declared "trusted proxies, backend half: declared, not tested here (verified for the default at release)"
 result DECLARED D2 declared "in-flight draining on SIGTERM: declared, not tested here (verified for the default at release)"
 
+# The verdict, kept for `./oliva verify` and `doctor` (since 1.13.0): tied to the image's ID, not its
+# tag, so a rebuilt image is never taken for a tested one. Gitignored machine state (.oliva/), like
+# audit-state. Only a run that reached its verdict writes it (an interrupted run leaves the old one).
+write_verdict() {
+  local verdict="$1" dir=".oliva"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  {
+    echo "verdict=$verdict"
+    echo "date=$(date -u +%FT%TZ)"
+    echo "image=$IMAGE"
+    echo "image_id=$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)"
+    echo "staging=${STAGING:-}"
+    echo "staging_id=$( [[ -n "${STAGING:-}" ]] && docker image inspect -f '{{.Id}}' "$STAGING" 2>/dev/null)"
+    printf '%s' "$VERDICT_LINES"
+  } > "$dir/conformance-state.tmp" && mv "$dir/conformance-state.tmp" "$dir/conformance-state"
+}
+
 echo
 if (( MANDATORY_FAIL )); then
+  write_verdict NOT_CONFORMANT
   echo "   NOT CONFORMANT: a mandatory clause failed. The contract: docs/oliva/backend-contract.md"
   exit 1
 elif (( MANDATORY_SKIP )); then
+  write_verdict INCOMPLETE
   echo "   INCOMPLETE: no mandatory clause failed, but at least one was not tested (SKIP above)."
   exit 2
 fi
+write_verdict CONFORMANT
 echo "   CONFORMANT: every mandatory clause passed. The contract: docs/oliva/backend-contract.md"
