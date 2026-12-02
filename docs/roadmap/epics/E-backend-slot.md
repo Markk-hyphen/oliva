@@ -4,7 +4,7 @@
 > [`E-backend-slot-runbook.md`](E-backend-slot-runbook.md)). Phase B ✅ released in **1.12.0**
 > (2026-11-20, CI green on the branch, run 44810961331; decisions QB1–QB4, runbook
 > [`E-backend-slot-runbook-b.md`](E-backend-slot-runbook-b.md)). Phase C: step 0 done (inventory,
-> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions QC1–QC10 taken (2026-11-27; QC10 from step 6), runbook [`E-backend-slot-runbook-c.md`](E-backend-slot-runbook-c.md) ·
+> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions QC1–QC10 taken (2026-11-27; QC10 from step 6), runbook [`E-backend-slot-runbook-c.md`](E-backend-slot-runbook-c.md); ✅ released in **1.13.0**, fixed in **1.13.1** (X29, X30). **Phase D** (services of the app's own in every stack, friction X27; 1.14.0): reviewed plan, runbook [`E-backend-slot-runbook-d.md`](E-backend-slot-runbook-d.md); next is its step 0 (measurements M1–M16) ·
 > Branch `feat/backend-slot` · **Origin:** roadmap item 2, "The backend: the
 > hardest slot", and friction X16 (the phase-3 probe of `E-unbundle-roles.md`). Written
 > 2026-11-20 against `main` at `6230607` (1.10.0), after reading the code, measuring the
