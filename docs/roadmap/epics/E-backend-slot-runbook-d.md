@@ -15,7 +15,7 @@ compose file has exactly one owner. **Design is decided after measuring** (step 
 fixes the questions, the measurements and the proofs, not the answers.
 
 **State:** reviewed with the maintainer, point by point (2026-12-02): QD1–QD7 confirmed; OD1–OD10,
-M1–M16 and the steps accepted as framed. Step 0 started 2026-12-02: **M1, M2, M3, M5 and M13 are done**
+M1–M16 and the steps accepted as framed. Step 0 started 2026-12-02: **M1, M2, M3, M5, M13 and M17 are done**
 (results in the epic, "Phase D measurements"). M13 on the runner added OD11 and M17 (below). Next: the
 rest of step 0, in the order below. The static probe behind M2, M3, M5 and M13 is
 `tests/compose-semantics-probe.sh`: re-run it on any Compose version in question.
@@ -75,8 +75,8 @@ never to skip it.
 
 | # | Question | Decided by | Leaning (to be measured) |
 |---|---|---|---|
-| OD1 | The file layout: one app file for every stack, one for every stack plus one for dev (the `mailpit` case), per stack, or a directory of fragments like `gateway/app.d/`. Names | M2, M5, M7 | two files (all stacks + dev), the same shape as Oliva's base + override; staging may add one (OD8) |
-| OD2 | How a bare `docker compose` in dev loads the layer: `COMPOSE_FILE` in `.env`, `include:` in the override, a wrapper (`./oliva compose`), or something else | M2, M13, M17 | after M13: (b′), an Oliva `compose.yaml` with one `include` path list, the only option that resolves like `-f` on every version and from subdirectories; (a) goes silent from a subdirectory on Compose ≥2.40, (b) resolves differently from `-f` on v5. Open: the rename cost (M17) |
+| OD1 | The file layout: one app file for every stack, one for every stack plus one for dev (the `mailpit` case), per stack, or a directory of fragments like `gateway/app.d/`. Names | M2, M5, M7, M17 | two files (all stacks + dev): M5 showed a profile cannot keep a dev change out of production. M17 offers Compose's own `compose.override.yaml` as the dev file (optional, discovered everywhere, last); staging may add one (OD8) |
+| OD2 | How a bare `docker compose` in dev loads the layer: `COMPOSE_FILE` in `.env`, `include:` in the override, a wrapper (`./oliva compose`), or something else | M2, M13, M17 | after M13: (b′), an Oliva `compose.yaml` with one `include` path list, the only option that resolves like `-f` on every version and from subdirectories; (a) goes silent from a subdirectory on Compose ≥2.40, (b) resolves differently from `-f` on v5. M17: the rename is required for correctness (the old override would load twice, above the layer); variant (b″) adds the app's dev file as `compose.override.yaml` |
 | OD3 | QD2 in practice: modifications allowed or not; if allowed, which keys, which are forbidden (isolation) and what is announced | M3, M4 | allowed and announced, unless a key appends silently (`ports`, `env_file`) in a way the guards cannot see |
 | OD4 | Images the app builds: naming per stack (dev, prod, staging) so they never collide (X25); whether the image gate or a declared healthcheck applies to them | M6, M10 | an image name per stack, as Oliva's; no contract gate for arbitrary services, a declared healthcheck may be required |
 | OD5 | A custom backend's dev blocks (written by `init` into the override today): where they go once the override is Oliva's | M10 | the default backend's dev specifics move to an Oliva file the helper loads only for `backend=default`, so a custom app never has to cancel them (`!reset` would leak every mount Oliva adds later) |
@@ -131,6 +131,8 @@ never to skip it.
 | Dev loading (OD2) | a developer's `docker compose up` silently without the layer | a service only in the layer must be running after a bare `docker compose up` in a fresh born app, **and after one run from `backend/`** (M13: `COMPOSE_FILE` in `.env` is ignored there on Compose ≥2.40) |
 | Compose version (OD11) | a design that works on the runner's v5 and not on a host's 2.x, or the reverse (M13: `include` changed meaning in v5.0.0) | Compose below the minimum: `doctor`, `verify` and the deploys say so before `down`; the static suite run on the minimum and on the runner's version, both green |
 | Dev-only changes (M5) | a dev value on an Oliva service (`MAILER_DSN: smtp://mailpit…`) reaching production because it was written in the all-stacks layer | the case in the all-stacks layer: announced in production as a modification of `backend` (QD7), and, if M4 shows it can be seen, flagged as pointing at a service the stack does not have |
+| Stray override (M17) | a `docker-compose.override.yml` left by a sync conflict, or both override names present: Compose loads the first silently, or drops one with a mere warning | after the migration, either file present: `doctor`, `verify` and the deploys name it, with the fix |
+| Rename in the sync (M17) | the app's override edits carried silently into Oliva's renamed file by git's rename detection | a fork with edits, synced across the rename, either way git detects it: the edits end in the app's layer or the sync stops naming them |
 | Printed commands | a stack command printed for people (13 today, M13) deploying production without the layer | none of Oliva's docs or messages lists compose files by hand; a test greps for it, like the helper's drift test |
 | Missing layer | a tool erroring, or worse ignoring, when the app has no layer | an app with no layer: every tool green and silent; an app with an empty or invalid layer: a clear error naming it |
 | Merge semantics (OD3) | a modification that appends where it should replace (`ports`, `volumes`, `env_file`) | per key, the resolved `config` equals the expected one on the four stacks (M3's table becomes the test) |
@@ -211,7 +213,9 @@ and that the gateway routes to: what it needs on standalone and on shared infra 
 synced to a synthetic release where the override is owned: what `sync.sh` does today (conflict,
 drift line, silent overwrite), and whether the app's edits can be extracted mechanically (the
 diff of the app's override against Oliva's at its version) into a layer that resolves to the same
-`config`. Feeds OD6.
+`config`. M17 adds: Oliva renaming the override makes the merge's outcome depend on git's rename
+similarity (clean and silently carried into Oliva's file, or `modify/delete`); measure the extraction
+**before** the merge, from the app's pre-sync tree, and both outcomes on the copies. Feeds OD6.
 
 **M10 — custom backends.** Today `init` writes the override's backend blocks. With an Oliva-owned
 override that keeps the default backend's dev blocks (Symfony mounts, `user:`, FrankenPHP options),

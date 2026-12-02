@@ -392,7 +392,60 @@ per-machine line (`COMPOSE_PROFILES` on every developer's `.env`, never on a hos
 layer file**, loaded by the dev stack only (the helper and whatever OD2 picks), expresses both. This
 supports the leaning of OD1 (all stacks + dev).
 
-**Step 0 status (2026-12-02):** M1, M2, M3, M5 and M13 (local and runner) done. Next: M17, M4, M6–M8, M10,
+**M17 — the price of (b′): renaming Oliva's base (2026-12-02).** Static cases in
+`tests/compose-semantics-probe.sh` (run on 2.26.0, 2.30.0, 2.40.0, 5.0.0, 5.1.3, 5.8.1: identical), the
+sync on a throwaway git pair (Oliva's real base and override, a plain `git merge --no-ff` as `sync.sh
+start` does), containers with busybox on 2.26.
+
+*References.* The two names appear 94 times in 37 product files (64 + 30) and 125 times in 35 project
+files. The product's scripts and CI are mostly the hand-written lists the helper replaces anyway (step 1);
+what is left is docs (`agent-guide.md` 12, `UPGRADING.md` 10, `concepts.md` 3, `actualizaciones.md` 2),
+comments in the backend's scripts and Dockerfile, `owned-paths.txt`, `.env.example`, `.dockerignore`.
+
+*Keeping the old names is not an option, for correctness, not noise.* Compose loads, next to the main
+file it picks, **any override with a supported name, by itself**. With `compose.yaml` added next to
+`docker-compose.yml` + `docker-compose.override.yml`, the override is loaded twice: inside the include
+and again on top of it, after the layer. Measured: a key the layer sets resolves to the **override's**
+value on a bare call and to the **layer's** with the helper's `-f` list (the only sign is the generic
+"multiple config files" warning). So both of Oliva's files must take names Compose does not discover
+(`compose.yaml`, `compose.yml`, `docker-compose.yaml`, `docker-compose.yml` and their `.override.`
+forms are the discovered ones; e.g. `compose.base.yml` and `compose.dev.yml` are not).
+
+*Discovery next to `compose.yaml`* (every version):
+
+| Case | Bare call resolves | Reading |
+|---|---|---|
+| a `docker-compose.override.yml` left behind (e.g. a conflict resolved by keeping it) | **loaded, no warning** | a hidden fifth file, in dev only: a guard must name it after the migration |
+| a `compose.override.yaml` | loaded **last**: beats the included layer on the same key, `!reset` works, also from `backend/` | Compose's own optional dev file, with `-f` semantics |
+| `-f compose.yaml` (or any `-f`) | no override discovered | the helper's calls never see a stray override |
+| both override names | `compose.override.yaml` used, the other **dropped** (two warning lines) | silent loss of the old one's content |
+
+This gives OD1/OD2 a variant to weigh, **(b″)**: Oliva's `compose.yaml` includes `[base, Oliva's dev
+file, the app's layer]`, and the app's **dev-only** layer is Compose's own `compose.override.yaml`,
+optional (missing = nothing, as Compose already treats it), discovered by every bare call from any
+directory, added by the helper to the dev list only when it exists. Nothing per machine, no wrapper.
+
+*The sync of the rename* (fork with or without edits in the override; Oliva renaming it):
+
+| Fork's override | Oliva: pure rename (`git mv`) | Oliva: rename + rewrite (content below git's similarity threshold) |
+|---|---|---|
+| untouched | clean | clean |
+| edited (finanzas-ong's `mailpit` block) | **clean merge, the app's edits moved silently into Oliva's renamed file** (rename detection carries them) | conflict `modify/delete`, the old file left in the tree; kept, it is the hidden fifth file above |
+
+Which row a fork lands in depends on git's similarity heuristic, not on a rule. **Reading for OD6 / M9:**
+the migration cannot rely on what the merge does: `sync.sh` must look at the app's override **before**
+merging (the diff against Oliva's override at the app's version, as M9 frames it) and extract the edits or
+stop, so both columns end the same way.
+
+*Switching between a bare call and the helper* (busybox, 2.26): `up -d` with `-f base -f dev -f app`,
+then a bare `up -d` through `compose.yaml`, then the helper again: **no container recreated**
+(`Running` each time, same IDs), `ps` and `down` from either side see and remove the other's
+containers; the `config_files` label keeps the list of the first `up`. Not run on the runner's v5.
+
+*Habits.* A hand-typed `-f docker-compose.yml` after the rename fails loudly (`no such file`). The 13
+printed stack commands (M13) have to change in any case.
+
+**Step 0 status (2026-12-02):** M1, M2, M3, M5, M13 (local and runner) and M17 done. Next: M4, M6–M8, M10,
 M11, M16, then M9, M15, M12, M14 (runbook D, "Order").
 
 ## Phase C step 0 (2026-11-27, on 1.12.1)

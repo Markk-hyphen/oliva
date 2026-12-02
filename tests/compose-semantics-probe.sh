@@ -175,6 +175,24 @@ row "(b') from backend/, .env names project" "$(cd backend && env -u COMPOSE_FIL
 fresh k4; mkdir backend; echo COMPOSE_PROJECT_NAME=named > .env
 row "today (no layer): from backend/, .env names project" "$(cd backend && env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME docker compose config --format json 2>&1 | jq -r .name 2>/dev/null || echo ERROR)"
 
+
+echo "== M17 discovery next to compose.yaml (overrides Compose loads by itself)"
+b2p() { # an Oliva compose.yaml with an include list; base renamed
+  fresh "$1"; mv docker-compose.yml base.yml; mv docker-compose.override.yml dev.yml
+  printf 'services:\n  pdf:\n    image: busybox\n  backend:\n    environment: { X: layer }\n' > app.yml
+  printf 'include:\n  - path: [base.yml, dev.yml, app.yml]\n' > compose.yaml; }
+q2='(.services|keys|join(","))+" | X="+(.services.backend.environment.X // "-")+" | ports="+((.services.backend.ports // [])|length|tostring)'
+dc() { env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose "$@" config --format json 2>"$W/e2" | jq -r "$q2" 2>/dev/null || echo "ERROR $(head -c 120 "$W/e2")"; }
+wn() { grep -ci 'override files\|Using ' "$W/e2"; }
+b2p d1; printf 'services:\n  stale:\n    image: busybox\n' > docker-compose.override.yml
+row "leftover docker-compose.override.yml next to compose.yaml" "$(dc) [warn lines: $(wn)]"
+b2p d2; printf 'services:\n  mailpit:\n    image: busybox\n  backend:\n    environment: { X: appdev }\n    ports: !reset []\n' > compose.override.yaml
+row "compose.override.yaml (app dev): wins over include? !reset?" "$(dc) [warn lines: $(wn)]"
+mkdir backend; row "same, from backend/" "$(cd backend && dc)"
+row "same, explicit -f compose.yaml (no discovery)" "$(dc -f compose.yaml)"
+printf 'services:\n  stale:\n    image: busybox\n' > docker-compose.override.yml
+row "both override names present" "$(dc) [warn lines: $(wn)]"
+
 echo "== M3 on this Compose (layer last, one key at a time)"
 m3() { # $1 label, $2 layer yaml, $3 jq on the resolved config
   fresh "m3$RANDOM"; printf '%s\n' "$2" > app.yml
