@@ -1490,3 +1490,38 @@ Phase 2 (realtime hub, target 1.10.0) starts at the runbook's step 1 and must de
 ### Why
 - *X21:* the old order stopped the stack and then built, so any build failure (network, registry, a base image pulled away, a broken Dockerfile) left the app down; `build_guard` only covers the causes it can see statically. Building first costs a second set of images on disk for the length of the deploy, which is the price of never being down because of a build. Proven with the real `deploy.sh` in a shared-infra simulation and a Dockerfile broken on purpose (`RUN false`): the new script aborts with the stack serving, the old one (`git show main:scripts/deploy.sh`) is the control and leaves it down; recovery verified.
 - *X18/X19:* see the friction log; X19 is "mostly fixed" (an edit between the heal and the compile is still caught by `doctor`/`verify`).
+
+## [backend slot · phase C] a replaced backend, declared (1.13.0)
+**Hash:** `96cd3d3`, `2c86b42`, `41192d2`, `bb28e04`, `ec431d3`, `a08a37c`, `9d0d3aa`, `4363e91`, `51827cd`, `0b280eb`, `5176091`, `3848834`, `7f18ca8`, `37aa0b9`, `f9433ff`, `1eab39f`, `dc76adc`, `759c3b7`, `289fd7b`, `ee53d58`, `f3f7beb`, plus this commit
+**Branch:** `feat/backend-slot-c`
+**Date:** 2026-12-02
+
+### Changes
+| File | Type | Description |
+|---|---|---|
+| `scripts/oliva/init.sh`, `scripts/oliva/templates/backend-custom/*.tpl` | modified / new | `init --backend=custom` (and `--adopt` as a declaration): removes `backend/` and the PHP examples, scaffolds a one-stage Dockerfile that fails loudly until filled, the contract card, a clean `.env.backend`, and a dev override whose backend blocks explain themselves (Oliva's other blocks copied as they are). Refuses `--demo`. |
+| `scripts/lib/backend-slot.sh` | new | The slot state from `.oliva-app` (an unreadable state is never the default), the card parser, `OLIVA_BACKEND_IMAGE_SERVICES` and `oliva_service_blocks` (step 10b). |
+| `scripts/oliva/slot-paths.txt`, `scripts/oliva/sync.sh` | new / modified | The slot rule: after every merge a replaced slot's paths return to the app's pre-merge state, existence included; a file moved out of the slot comes from Oliva; actions labelled `slot:`; the override notice, only for the backend blocks. |
+| `scripts/lib/image-gate.sh`, `tests/image-gate/` | new | The gate before `down`, for any backend: every service's command present, no seed or probe in prod, `/health` with no database, the image's `HEALTHCHECK` declared and passing, `SIGTERM` honoured. |
+| `scripts/lib/bind-guard.sh`, compose files | new / modified | Bind mounts in the long syntax with `create_host_path: false`; `bind_guard` names missing sources and directories Docker already made. |
+| `scripts/lib/env-check.sh` | modified | Custom backends (Oliva's backend rows skipped, the app's manifest read whole, Doctrine URL parameters an error); the hybrid warning; step 10b: the gateway's upstreams (parser, "goes nowhere", knob that loses, staging announcements, external hub and `MERCURE_URL`). |
+| `scripts/lib/queue-guard.sh`, `scripts/lib/backend-guard.sh`, `scripts/lib/upgrade-guards.sh` | modified | The card's declarations (queues, realtime, scheduled tasks) and severities; relay without hub and hub without relay; an external hub accepted (10b); FrankenPHP guards silent under custom; `slot:` labels. |
+| `scripts/oliva/verify.sh`, `oliva`, `.github/workflows/ci.yml` | modified | Slot-aware verify and doctor (named `SKIP`s and a closing summary), steps `gate`, `mounts`, `tests` (`oliva-test`); health and mercure from the gateway container on the port it publishes (X23); CI reads `.oliva-app`; job `custom-backend`. |
+| `backend/Dockerfile`, `backend/frankenphp/{test.sh,probe.sh,probe.php,slow.php}` | modified / new | `oliva-test` (replaces `scripts/lib/test-db.sh`, deleted); probes D1/D2 in the staging and dev images only. |
+| `backend/frankenphp/{Caddyfile,consume-messages.sh,realtime-relay.sh}`, `docker-compose*.yml` | modified | `realtime-relay` with a profile of its own (QC10); the default backend's `HEALTHCHECK`; step 10b: the gateway's upstream knobs interpolated, `STAGING_GATEWAY_*`. |
+| `scripts/oliva/conformance.sh`, `scripts/oliva/conformance.compose.yml` | modified | Prod built through Compose (the image tested is the one deployed), the verdict in `.oliva/conformance-state` tied to the image ID, D1 and D2. |
+| `scripts/oliva/env.sh`, `scripts/oliva/env.manifest`, `.env.example`, `.env.staging.example` | modified | `env init` re-derives a pre-1.12.0 `DATABASE_URL`; plain staging URL; the knobs documented with their staging pair. |
+| `scripts/deploy.sh`, `scripts/deploy-staging.sh` | modified | Gate, mounts and card guards before `down`; staging runs `env check` (it never did). |
+| `scripts/oliva/project-paths.txt` | modified | `tests/` is Oliva's project, never an app's. |
+| `tests/*.sh`, `tests/custom-backend/` | new | sync-slot-rule, init-custom, bind-mounts, image-gate, custom-guards, verify-slot, probes, gateway-upstreams (+ live); the control backend (Python) with `ci.sh` and `negatives.sh`. |
+| `docs/oliva/backend-contract.md`, `agent-guide.md`, `qa-y-staging.md`, `UPGRADING.md`, `README.md` | modified | "Your own backend" and its price; "Pointing the gateway elsewhere"; `## 1.13.0`; the README of what Oliva offers today. |
+| `docs/roadmap.md`, `docs/roadmap/epics/E-official-services.md`, `E-backend-slot.md`, `E-backend-slot-runbook-c.md`, `docs/friction-log.md` | modified / new | Three tiers per role; the official-services draft; decisions, results, gate watch, step 10b; X23 fixed, X16 closed, X26 fixed, X24, X25, X27, X28 recorded. |
+
+### Why
+- *A replacement nobody can see is a silent failure.* So the state is declared once (`.oliva-app`), read by every tool, and what Oliva cannot check is said on every run (named `SKIP`s, the card's pending clauses), never skipped quietly. The price of a custom backend is written where it is chosen.
+- *The gate runs for the default too*: the checks that protect a custom backend (a `/health` that needs the database, a seed in prod, a server that ignores `SIGTERM`) are the same mistakes a default app can make, and before `down` a failure costs nothing.
+- *The slot rule instead of hoping a merge leaves `backend/` alone*: a clean merge can still write Oliva's PHP into an app's backend. Measured with a synthetic release (E6): `backend/` byte-identical after a sync.
+- *Bind mounts that never create their source*: a missing path used to become a root-owned directory hiding the image's files, only in dev, with no error.
+- *Step 10b, X26*: the gateway knobs documented since 1.9.0 never reached the gateway. Fixed with staging on knobs of its own, because a production knob can only point out of the stack (X27), and staging inheriting it would reach production's data. Three more found while fixing it: `env check` read `https://host` as a host named `https`, the realtime guards advised the external hub they then refused, an upstream gets the client's `Host` (X28).
+- *Proven, not argued*: E1–E8 by the real paths (shared-infra simulation, copies of the three apps, a synthetic 1.13.1), every suite with blow-ups on the final code, full regression after 10b. Test-harness defects found and fixed: a `cut` helper shadowing coreutils in two suites, a live cleanup failing quietly.
+- **Not done here:** the push (the maintainer's call); a real host (none): the gate stays under watch on the first real deploys, and an `https://` upstream, real DNS and the edge with a domain are recorded for then; X24 (every backend-image service receives the whole `.env`), X25, X27, X28 recorded, not fixed.

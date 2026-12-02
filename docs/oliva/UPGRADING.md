@@ -27,7 +27,7 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
-## 1.13.0 — unreleased
+## 1.13.0 — 2026-12-02
 
 > **A replaced backend, declared.** Phase C of the backend-slot epic. An app can be born with its
 > own backend (`./oliva init --backend=custom`); every tool reads that state, a sync never writes
