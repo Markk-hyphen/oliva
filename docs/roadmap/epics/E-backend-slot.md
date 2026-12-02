@@ -445,8 +445,87 @@ containers; the `config_files` label keeps the list of the first `up`. Not run o
 *Habits.* A hand-typed `-f docker-compose.yml` after the rename fails loudly (`no such file`). The 13
 printed stack commands (M13) have to change in any case.
 
-**Step 0 status (2026-12-02):** M1, M2, M3, M5, M13 (local and runner) and M17 done. Next: M4, M6–M8, M10,
-M11, M16, then M9, M15, M12, M14 (runbook D, "Order").
+**M4 — what today's guards see in a layer (2026-12-02, 2.26).** A scratch clone with the shared-infra
+production stack + `app.yml` (step 1's helper emulated by appending `-f app.yml`; for the deploys, the
+same line patched into the clone's `deploy.sh`). Static: `env_check quiet`, `queue_guard`,
+`realtime_guard`, `build_guard`, `bind_guard`, one case at a time. Live: a real `SKIP_PULL=1
+./scripts/deploy.sh` in the shared-infra simulation, for the four cases where *where* it stops matters.
+
+| Case (in the layer) | Today's guards | Live deploy | Reading |
+|---|---|---|---|
+| empty (`services: {}`) | all green, silent | — | an empty layer costs nothing |
+| adds `pdf` on `app_network` | all green, **nothing announces it** | green; `pdf` running, resolvable from the backend | the positive case works with the helper alone; QD7's announcement is new |
+| `MAILER_DSN` on `backend` | silent | — | allowed by any reading of OD3; announced per QD7 |
+| `APP_ENV: dev` on `backend` | silent | **stopped by the image gate before `down`**, old stack serving; the reason given is `GET /health answered 200 but text/html` | caught by luck of a side effect: nothing names the layer or `APP_ENV` |
+| a bind mount whose source is missing | **`bind_guard`** names it | — | covered |
+| `env_file: [.env]` on the gateway | **`env check`**: "a service receives a secret it has no use for" | — | covered (Oliva's services only: M16) |
+| `container_name: pdf` | silent | — | isolation: global to the daemon, collides with the next app that does it |
+| `build:` + a fixed `image: pdf:1.0` | silent | — | a global tag (X25's class), and see the `image` row below |
+| `ports: ["8080:80"]` on `pdf`, shared infra | silent | — | a host port next to the edge proxy, unseen |
+| `ports: ["80:80"]` on the gateway, shared infra | silent | not run | re-publishes what `shared-infra.yml` removes; on a real host the edge holds `:80` and `up` would fail **after** `down` (not measured: no edge here) |
+| `pdf` with no `networks:` (Compose's `default`) | silent | — | reachability is M8 |
+| `network_mode: host` | silent | — | out of the app's network entirely |
+| a profile-gated `pdf` | silent | — | consistent with Oliva's own profiles |
+| `MAILER_DSN: smtp://mailpit:1025` (a dev-only host, M5) | silent | — | M5's silent case is not seen either |
+| `image: alpine:3.20` on `backend` | silent | **green**. Compose did not swap the image: `backend` keeps its `build:`, so the build **was tagged `alpine:3.20`**, overwriting that tag for the whole host (every later `docker run alpine:3.20` got the backend; the tag was restored by a pull). The slot still says `default` | **the worst case found**: silent, global, and outside the app. `image:` on a service that builds is a name, not a choice of image |
+| `profiles: [never]` on `backend` | **every guard returns 0**; `env check` prints "could not resolve the configuration … not checked" | stopped at `build` before `down`, old stack serving, with "the build failed" | caught, but by accident and with a misleading reason; see below |
+| `networks: [app_network, proxy_net]` on `pdf` | silent | — | joins the edge network of every app on the host |
+| a named volume with `name: pdfdata` | silent | — | global volume (isolation rule of the guide) |
+
+*A finding that predates the layer:* every guard returns 0 when Compose cannot resolve the stack (an
+invalid project, or broken YAML): `env-check.sh:212` says "not checked" and returns 0, the others print
+nothing. Deploys stop later at `build`, before `down`, saying "the build failed". With a layer, an
+invalid layer must stop first and name the file (runbook step 2's 💥); the guards' "0 on unresolvable"
+should become an error everywhere the stack is the one about to run.
+
+**Reading for OD3/OD7/QD7:** of 18 cases, today's guards catch 2 (the missing mount, the gateway
+leak), the image gate catches 1 by a side effect, the build step 1 by accident. Silent: every isolation
+key (`container_name`, a volume's or network's `name:`, `network_mode`, published ports, `proxy_net`),
+every modification QD7 wants announced, and `image:` on a building service, which **renames a host-wide
+tag**. The new checks are static (all read the resolved `config`): a forbidden-key list for isolation, a
+rule for `image:` (only `${COMPOSE_PROJECT_NAME}-…` names, see M6), per-key announcements of
+modifications to Oliva's services, and an unresolvable stack as an error that names the files. Not run:
+the guards on the runner's v5 (the runbook asks for it; their parsing of `config` is the risk).
+
+**M6 — images the app builds (2026-12-02, 2.26, static).** A layer service `pdf` with `build: ./pdf`:
+
+| Stack | No `image:` | `image: ${COMPOSE_PROJECT_NAME}-pdf:dev` | Oliva's backend, for comparison |
+|---|---|---|---|
+| dev (directory `app`) | Compose's default `app-pdf` (`:latest`) | `app-pdf:dev` | `app-backend:dev` |
+| dev in CI (`oliva-ci`) | `oliva-ci-pdf` | `oliva-ci-pdf:dev` | `oliva-ci-backend:dev` |
+| prod (`-p app`) | `app-pdf` | `app-pdf:dev` | `app-backend:prod` |
+| prod in CI (`oliva-ci`) | `oliva-ci-pdf` | `oliva-ci-pdf:dev` | `oliva-ci-backend:prod` |
+| staging (`-p app-staging`) | `app-staging-pdf` | `app-staging-pdf:dev` | `app-staging-backend:staging` |
+
+Oliva separates its stacks by a tag **written in each overlay** (`:dev`, `:prod`, `:staging`). A single
+all-stacks layer has no such place: without `image:` the dev and production builds of the same project
+share `<project>-pdf:latest` (CI builds both under `oliva-ci`; the maintainer's tests do too), and with
+`image:` the tag is the same in every stack. **Reading for OD4:** the layer needs the stack as a
+variable (the helper exporting e.g. `OLIVA_STACK`, interpolated as `${COMPOSE_PROJECT_NAME}-pdf:${OLIVA_STACK}`),
+or the helper/guard requires that form; any other `image:` on a building service is M4's host-wide
+rename. Which guards need to know: `build_guard` and the image cleanup in tests (by name prefix, as
+today). The gate does not apply to arbitrary services (OD4's leaning stands).
+
+**M16 — the secrets of the app's services (2026-12-02, 2.26).** A layer service `pdf` with
+`PDF_API_KEY`, a row in the app's `env.manifest`, the production stack + the layer, `env_check quiet`:
+
+| Case | Result | Reading |
+|---|---|---|
+| row `PDF_API_KEY pdf secret gen:hex32`, `changeme` in `.env` | error, "placeholder → ./oliva env init" | right, but for the wrong reason (next rows) |
+| same, a good value | green; a warning that the row is not in `.env.example` | the existing manifest rule applies to the app's rows |
+| `env init` with the row and no line anywhere | generates it ("generated (was missing)") | `init` already covers a layer service's secret |
+| the row, `pdf` not in the stack | silent | absent = silent, as for Oliva's slots |
+| `.env` good, the layer gives `pdf` `PDF_API_KEY: changeme` literally | **green**; `pdf` really runs with `changeme` | **false negative**: every value is read from the **backend's** resolved environment (`RES`, `env-check.sh:218`), which has `.env` whole; what the service gets is never read |
+| the layer blanks the backend's copy, `pdf` has the good value | **error** "PDF_API_KEY is missing" | **false positive**, same cause |
+| `pdf` gets `env_file: .env` (every one of Oliva's secrets) | **green** | the leak check covers frontend, gateway and realtime only (`env-check.sh:393`) |
+
+**Reading for OD10:** the manifest and `env init` already work for the app's services; `env check` must
+read each row from **the service its slot names** when that service is the app's, and treat any
+service outside the slots of `docs/roadmap.md` as a non-owner for Oliva's secrets (a leak unless the app
+declares it, a decision for OD10).
+
+**Step 0 status (2026-12-02):** M1–M6, M13, M16 and M17 done. Next: M7, M8, M10, M11, then M9, M15, M12,
+M14 (runbook D, "Order").
 
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 

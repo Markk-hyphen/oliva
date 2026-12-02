@@ -15,7 +15,7 @@ compose file has exactly one owner. **Design is decided after measuring** (step 
 fixes the questions, the measurements and the proofs, not the answers.
 
 **State:** reviewed with the maintainer, point by point (2026-12-02): QD1–QD7 confirmed; OD1–OD10,
-M1–M16 and the steps accepted as framed. Step 0 started 2026-12-02: **M1, M2, M3, M5, M13 and M17 are done**
+M1–M16 and the steps accepted as framed. Step 0 started 2026-12-02: **M1–M6, M13, M16 and M17 are done**
 (results in the epic, "Phase D measurements"). M13 on the runner added OD11 and M17 (below). Next: the
 rest of step 0, in the order below. The static probe behind M2, M3, M5 and M13 is
 `tests/compose-semantics-probe.sh`: re-run it on any Compose version in question.
@@ -78,7 +78,7 @@ never to skip it.
 | OD1 | The file layout: one app file for every stack, one for every stack plus one for dev (the `mailpit` case), per stack, or a directory of fragments like `gateway/app.d/`. Names | M2, M5, M7, M17 | two files (all stacks + dev): M5 showed a profile cannot keep a dev change out of production. M17 offers Compose's own `compose.override.yaml` as the dev file (optional, discovered everywhere, last); staging may add one (OD8) |
 | OD2 | How a bare `docker compose` in dev loads the layer: `COMPOSE_FILE` in `.env`, `include:` in the override, a wrapper (`./oliva compose`), or something else | M2, M13, M17 | after M13: (b′), an Oliva `compose.yaml` with one `include` path list, the only option that resolves like `-f` on every version and from subdirectories; (a) goes silent from a subdirectory on Compose ≥2.40, (b) resolves differently from `-f` on v5. M17: the rename is required for correctness (the old override would load twice, above the layer); variant (b″) adds the app's dev file as `compose.override.yaml` |
 | OD3 | QD2 in practice: modifications allowed or not; if allowed, which keys, which are forbidden (isolation) and what is announced | M3, M4 | allowed and announced, unless a key appends silently (`ports`, `env_file`) in a way the guards cannot see |
-| OD4 | Images the app builds: naming per stack (dev, prod, staging) so they never collide (X25); whether the image gate or a declared healthcheck applies to them | M6, M10 | an image name per stack, as Oliva's; no contract gate for arbitrary services, a declared healthcheck may be required |
+| OD4 | Images the app builds: naming per stack (dev, prod, staging) so they never collide (X25); whether the image gate or a declared healthcheck applies to them | M6, M10 | after M6: the stack as a variable the helper exports (`${COMPOSE_PROJECT_NAME}-<svc>:${OLIVA_STACK}`), and that form required for any `image:` on a building service (M4: any other name renames a host-wide tag); no contract gate for arbitrary services, a declared healthcheck may be required |
 | OD5 | A custom backend's dev blocks (written by `init` into the override today): where they go once the override is Oliva's | M10 | the default backend's dev specifics move to an Oliva file the helper loads only for `backend=default`, so a custom app never has to cancel them (`!reset` would leak every mount Oliva adds later) |
 | OD6 | The migration of an override an app edited: automatic extraction into the layer, a labelled action plus a guard, or both | M9, M15 | both: extract when the resolved `config` is provably the same, stop and name the edits otherwise; never lose one silently |
 | OD7 | Networks of an app service per topology (standalone, shared infra: `data_net`, `proxy_net`) and its defaults | M8 | the template puts `app_network`; a layer service without it is an error; `data_net`/`proxy_net` explicit and announced |
@@ -144,6 +144,8 @@ never to skip it.
 | Owned override | an app's edits lost in the sync that makes it Oliva's | copies of the apps with edits: after the sync the edits exist in the layer (automatic) or the sync stops and names them (manual); never lost silently |
 | Custom backends | the default backend's dev mounts (Symfony source) applied to a custom backend once the override is Oliva's | a custom app's dev `config`: no PHP mount, no FrankenPHP option, on its backend-image services |
 | Staging | a layer service pointing staging at production's data | the X26 rule for anything out of the stack: staging has its own value or the default, announced |
+| `image:` on a building service (M4) | the build tagged with whatever name the layer wrote: `image: alpine:3.20` on `backend` overwrote that tag host-wide and the deploy stayed green | an `image:` not of the form `${COMPOSE_PROJECT_NAME}-…` on any service with `build:`: stops a deploy before the build, naming service and value |
+| Unresolvable stack (M4) | every guard returns 0 on a stack Compose cannot resolve; the deploy stops later at `build` saying "the build failed" | an invalid layer (broken YAML, `profiles: [never]` on `backend`): the first guard stops, naming the file, before any build |
 | Images the app builds | dev, prod and staging builds sharing one tag | build all three: three tags; a same-named copy still refused (X25 guard, if built) |
 | CI | the layer's services never built or started in CI | a born app with a layer service: CI's stack shows it running |
 | `down` scripts | a layer service surviving a deploy (profiles: the `--profile '*'` lesson) | a profile-gated layer service is gone after `down*.sh` |
