@@ -1525,3 +1525,26 @@ Phase 2 (realtime hub, target 1.10.0) starts at the runbook's step 1 and must de
 - *Step 10b, X26*: the gateway knobs documented since 1.9.0 never reached the gateway. Fixed with staging on knobs of its own, because a production knob can only point out of the stack (X27), and staging inheriting it would reach production's data. Three more found while fixing it: `env check` read `https://host` as a host named `https`, the realtime guards advised the external hub they then refused, an upstream gets the client's `Host` (X28).
 - *Proven, not argued*: E1–E8 by the real paths (shared-infra simulation, copies of the three apps, a synthetic 1.13.1), every suite with blow-ups on the final code, full regression after 10b. Test-harness defects found and fixed: a `cut` helper shadowing coreutils in two suites, a live cleanup failing quietly.
 - **Not done here:** the push (the maintainer's call); a real host (none): the gate stays under watch on the first real deploys, and an `https://` upstream, real DNS and the edge with a domain are recorded for then; X24 (every backend-image service receives the whole `.env`), X25, X27, X28 recorded, not fixed.
+
+## [backend slot · 1.13.1] the conformance verdict applies to the image verify and the deploys build, everywhere
+**Hash:** `8176eae`, `275bd92`, merge `c49be7a`, release `2cfeeb3`
+**Branch:** `fix/1.13.1-verdict-identity` (deleted after the merge)
+**Date:** 2026-12-02
+
+### Changes
+| File | Type | Description |
+|---|---|---|
+| `scripts/lib/backend-slot.sh` | modified | `oliva_image_identity`: a hash of the image's layers and config; `oliva_conformance_status` compares it, falling back to the ID for a verdict written by 1.13.0. No `cut` (a caller's function of that name ran instead). |
+| `scripts/oliva/conformance.sh` | modified | Writes `image_identity`/`staging_identity`; builds this checkout's prod image through `app_dc`, under the caller's `COMPOSE_PROJECT_NAME`, while its harness stays hermetic. |
+| `scripts/lib/env-check.sh` | modified | `oliva_is_public` without `cut`, for the same reason. |
+| `tests/image-identity.sh` | new | Both image stores: the host's and a Docker-in-Docker daemon with the containerd snapshotter; reproduces the bug (a cached rebuild gets a new ID) and proves the fix. |
+| `tests/verify-slot.sh`, `tests/bind-mounts.sh`, `tests/gateway-upstreams.sh` | modified | V11 compares identities; helpers renamed `cutapp`; S10 independent of the checkout's version. |
+| `docs/oliva/UPGRADING.md`, `docs/friction-log.md` | modified | `## 1.13.1` (no action); X29, X30 fixed. |
+
+### Why
+- *Found by 1.13.0's first CI run, not by any local test.* The job `custom-backend` failed with "verify did not find the conformance verdict for the image it built". Two independent causes, each enough to fail it; neither could show on the maintainer's machine:
+  - **X29:** GitHub's ubuntu-26.04 runner uses Docker's containerd image store, where the image ID is the digest of an index carrying a provenance attestation with timestamps, so every build, even fully cached, gets a new ID. The classic store keeps it stable. A verdict tied to the ID could never apply again on such a host: a permanent false warning that teaches to ignore it.
+  - **X30:** conformance unset `COMPOSE_PROJECT_NAME` (to keep its harness hermetic) before building the app's image; CI sets it (`oliva-ci`), so conformance tested `<dir>-backend:prod` and verify built `oliva-ci-backend:prod`. Apps inherit that CI workflow.
+- *Why layers + config and not another ID:* it is what the image is. A cached rebuild of the same code gives the same identity on both stores; changed code or a changed command gives another one (measured). The fallback keeps 1.13.0 verdicts valid on the classic store, so nobody re-runs conformance after the upgrade without a reason.
+- *Proven, not argued:* X29 reproduced locally in dind with the snapshotter turned on, the ID-only reader red there (💥); X30 reproduced with `COMPOSE_PROJECT_NAME=oliva-ci tests/custom-backend/ci.sh`, green after the fix with and without the variable; the real job green on a `workflow_dispatch` run of the branch before the cut, then on `main`.
+- *Lesson kept in the phase D runbook:* the runner differs from the maintainer's machine (image store, environment), so a release now gets a CI run on its branch first; and test helpers are never named after a system command.
