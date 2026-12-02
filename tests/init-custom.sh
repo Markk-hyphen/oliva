@@ -17,7 +17,8 @@ bad() { echo "   FAIL  $*"; FAILS=$((FAILS + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 # cut <name>: a clone of this checkout's working tree (committed), cut like `release`.
-cut() {
+# Not named `cut`: the libraries sourced in subshells call coreutils cut.
+cutapp() {
   local dir="$WORK/$1"
   git clone -q "$SRC" "$dir" || return 1
   # carry this checkout's uncommitted changes, so the test runs what is on disk
@@ -30,7 +31,7 @@ cut() {
 }
 
 echo "── B1 birth with --backend=custom"
-d="$(cut b1)"; ( cd "$d" && ./oliva init "Custom App" --backend=custom > "$d.out" 2>&1 ); rc=$?
+d="$(cutapp b1)"; ( cd "$d" && ./oliva init "Custom App" --backend=custom > "$d.out" 2>&1 ); rc=$?
 check "init rc 0" '(( rc == 0 ))'
 check "backend=custom in .oliva-app" 'grep -qx "backend=custom" "$d/.oliva-app"'
 check "backend/ holds only the scaffold (Dockerfile, CONTRACT.md)" '[[ "$(cd "$d/backend" && ls -A | sort | tr "\n" " ")" == "CONTRACT.md Dockerfile " ]]'
@@ -81,7 +82,7 @@ check "the card deleted → error that says how to restore it" '(( rc != 0 )) &&
 cp "$card.orig" "$card"; rm -f "$card.orig"
 
 echo "── B4 💥 refusals"
-d4="$(cut b4)"
+d4="$(cutapp b4)"
 ( cd "$d4" && ./oliva init x --backend=custom --demo ) > "$d4.out" 2>&1; rc=$?
 check "--demo with --backend=custom refused, saying why" '(( rc != 0 )) && grep -q "do not go together" "$d4.out" && [[ ! -f "$d4/.oliva-app" ]]'
 ( cd "$d4" && ./oliva init x --backend=python ) > "$d4.out" 2>&1; rc=$?
@@ -101,12 +102,12 @@ check "the declaration states the price too" 'grep -q "backend/ is yours" "$d4.o
 check "declaring twice: refused, nothing to do" '(( rc != 0 )) && grep -q "already declared" "$d4.out"'
 
 echo "── B7 --demo turns on the hub AND its relay (two profiles since 1.13.0, QC10)"
-d7="$(cut b7)"; ( cd "$d7" && ./oliva init "Demo App" --demo > "$d7.out" 2>&1 ); rc=$?
+d7="$(cutapp b7)"; ( cd "$d7" && ./oliva init "Demo App" --demo > "$d7.out" 2>&1 ); rc=$?
 check "rc 0, COMPOSE_PROFILES=realtime,realtime-relay in .env" '(( rc == 0 )) && grep -qx "COMPOSE_PROFILES=realtime,realtime-relay" "$d7/.env"'
 check "the stack resolves both services" '[[ "$(cd "$d7" && docker compose config --services | grep -cE "^realtime(-relay)?$")" == 2 ]]'
 
 echo "── B6 regression: a default birth is what it was"
-d6="$(cut b6)"; ( cd "$d6" && ./oliva init "Plain App" > "$d6.out" 2>&1 ); rc=$?
+d6="$(cutapp b6)"; ( cd "$d6" && ./oliva init "Plain App" > "$d6.out" 2>&1 ); rc=$?
 check "rc 0, no backend line, the default backend, JWT pair generated" '(( rc == 0 )) && ! grep -q "^backend=" "$d6/.oliva-app" && [[ -f "$d6/backend/src/Kernel.php" && -f "$d6/secrets/jwt/private.pem" ]]'
 check "APP_SECRET and JWT_PASSPHRASE generated as before" 'grep -q "APP_SECRET.*generated" "$d6.out" && grep -q "JWT_PASSPHRASE.*generated" "$d6.out"'
 check "no price text in a default birth" '! grep -q "backend/ is yours" "$d6.out"'

@@ -91,13 +91,14 @@ EOF
 # that is NOT built from backend/Dockerfile is copied as it is (one source of truth: no second copy
 # of the frontend, gateway or database blocks to drift); the backend-image services come from a
 # template that explains itself, without the default's Symfony mounts, user and FrankenPHP options.
-BACKEND_IMAGE_SERVICES=" migrate backend worker realtime-relay scheduler "
+# The list of those services is OLIVA_BACKEND_IMAGE_SERVICES (lib/backend-slot.sh), shared with
+# sync.sh's override notice.
 write_custom_override() {
   local src="docker-compose.override.yml" tmp tmpl
   tmp="$(mktemp)"; tmpl="$(mktemp)"
   render "$TPL/backend-custom/override-backend.yml.tpl" "$tmpl"
   # The template goes where the services section ends (before any later top-level key).
-  awk -v drop="$BACKEND_IMAGE_SERVICES" -v tmpl="$tmpl" '
+  awk -v drop="$OLIVA_BACKEND_IMAGE_SERVICES" -v tmpl="$tmpl" '
     function print_if(l) { if (keep) print l }
     function flushbuf() { if (keep) printf "%s", buf; buf = "" }
     function add_template(  l) { while ((getline l < tmpl) > 0) print l; added = 1 }

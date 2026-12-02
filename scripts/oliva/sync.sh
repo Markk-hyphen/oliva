@@ -142,11 +142,15 @@ apply_slot_rule() {
 # with its own backend, a change Oliva makes to the default backend's dev blocks (a new mount of a
 # PHP file, say) can merge cleanly into the app's backend blocks. Say so; bind_guard (doctor,
 # verify) then reports a mount whose source does not exist (E-backend-slot, QC8).
+# Only those blocks are compared (step 10b): a change to the gateway, the frontend or the database
+# is Oliva's to make there, and telling the app to check its backend for it was noise.
 override_notice() {
   local pre="$1" ref="$2" base
   [[ "$(oliva_slot backend 2>/dev/null)" == custom ]] || return 0
   base="$(git merge-base "$pre" "$ref")"
   git diff --quiet "$base" "$ref" -- docker-compose.override.yml && return 0
+  [[ "$(git show "$base:docker-compose.override.yml" 2>/dev/null | oliva_service_blocks "$OLIVA_BACKEND_IMAGE_SERVICES")" \
+     == "$(git show "$ref:docker-compose.override.yml" 2>/dev/null | oliva_service_blocks "$OLIVA_BACKEND_IMAGE_SERVICES")" ]] && return 0
   echo
   echo "── docker-compose.override.yml: Oliva changed it, and this app has backend=custom ──"
   echo "   Check that the backend services' blocks are still yours (migrate, backend, worker,"

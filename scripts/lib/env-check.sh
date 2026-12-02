@@ -132,8 +132,56 @@ _ec_slot_service() {
   esac
 }
 
-# The host portion of a GATEWAY_*_UPSTREAM value (`host` or `host:port`).
-_ec_upstream_host() { printf '%s' "${1%%:*}"; }
+# ── The gateway's upstreams (X26, E-backend-slot step 10b) ───────────────────────
+# _ec_upstreams <value> → one `host<TAB>port<TAB>scheme` per upstream of a GATEWAY_*_UPSTREAM value.
+# Caddy takes `host`, `host:port`, `scheme://host[:port]`, `[v6]:port`, and several of them separated
+# by spaces (load-balanced): measured with `caddy adapt`. Reading `${v%%:*}` took `https://x` for a
+# host named "https". A missing port is Caddy's: 443 for https, 80 otherwise.
+_ec_upstreams() {
+  local tok scheme host port
+  local -a toks=()
+  read -ra toks <<< "$1"
+  for tok in "${toks[@]}"; do
+    scheme=""; [[ "$tok" == *://* ]] && { scheme="${tok%%://*}"; tok="${tok#*://}"; }
+    tok="${tok%%/*}"
+    if [[ "$tok" =~ ^\[([^]]+)\](:([0-9]+))?$ ]]; then host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[3]}"
+    elif [[ "$tok" == *:* ]]; then host="${tok%:*}"; port="${tok##*:}"
+    else host="$tok"; port=""; fi
+    [[ -n "$port" ]] || { [[ "$scheme" == https ]] && port=443 || port=80; }
+    printf '%s\t%s\t%s\n' "$host" "$port" "$scheme"
+  done
+}
+
+# _ec_upstream_replaced <slot> <value> → prints the value's hosts and returns 0 when any of them is not
+# Oliva's service for that slot (the slot is REPLACED). Realtime still accepts `backend`: 1.9.0's default.
+_ec_upstream_replaced() {
+  local d h hosts="" any=1
+  case "$1" in backend) d=" backend " ;; realtime) d=" backend realtime " ;; *) d=" $1 " ;; esac
+  while IFS=$'\t' read -r h _; do
+    [[ -n "$h" ]] || continue
+    hosts+="${hosts:+ }$h"
+    [[ "$d" == *" $h "* ]] || any=0
+  done < <(_ec_upstreams "$2")
+  (( any == 0 )) && printf '%s' "$hosts"
+  return $any
+}
+
+# The stack a `config` output describes, from its gateway image tag: dev, prod or staging.
+_ec_stack_env() { _ec_service_block gateway | awk '/^    image:/ { n = split($2, a, ":"); print a[n]; exit }'; }
+
+# What each slot's route is, for messages.
+_ec_route() { case "$1" in backend) echo "/api and /health" ;; realtime) echo "/.well-known/mercure" ;; *) echo "/" ;; esac; }
+
+# _ec_realtime_hub CONFIG → prints where realtime subscribers go when it is not Oliva's hub (the
+# gateway's realtime upstream points elsewhere: an external hub, inferred like a backend outside the
+# stack). Empty and 1 otherwise. For the realtime guards (lib/queue-guard.sh).
+_ec_realtime_hub() {
+  local name val up=""
+  while IFS=$'\t' read -r name val; do
+    [[ "$name" == GATEWAY_REALTIME_UPSTREAM ]] && up="$val"
+  done < <(_ec_service_env gateway <<< "$1")
+  [[ -n "$up" ]] && _ec_upstream_replaced realtime "$up"
+}
 
 # ── The check ────────────────────────────────────────────────────────────────────
 env_check() {
@@ -184,22 +232,90 @@ env_check() {
   host="$(_ec_url_host "${RES[RABBITMQ_DSN]:-}")"
   [[ -n "$host" && "$host" != rabbitmq ]] && REPLACED[queue]="$host"
   # The gateway's "URL" per slot is GATEWAY_*_UPSTREAM resolved on the gateway
-  # service itself (not on the backend). A value whose host is not Oliva's
+  # service itself (not on the backend). A value with a host that is not Oliva's
   # default for that slot = REPLACED (the probe of E-unbundle-roles phase 3).
-  up="$(_ec_upstream_host "${GW[GATEWAY_BACKEND_UPSTREAM]:-}")"
-  [[ -n "$up" && "$up" != backend ]] && REPLACED[backend]="$up"
-  up="$(_ec_upstream_host "${GW[GATEWAY_REALTIME_UPSTREAM]:-}")"
-  # In 1.9.0 realtime still rides the backend; 1.10.0 moves this default to `realtime`.
-  [[ -n "$up" && "$up" != backend && "$up" != realtime ]] && REPLACED[realtime]="$up"
-  up="$(_ec_upstream_host "${GW[GATEWAY_FRONTEND_UPSTREAM]:-}")"
-  [[ -n "$up" && "$up" != frontend ]] && REPLACED[frontend]="$up"
+  # Staging fills those three from STAGING_GATEWAY_* (never production's knobs): every message
+  # names the variable this stack reads.
+  local stackenv knob_prefix="" gw_edge=standalone
+  stackenv="$(_ec_stack_env <<< "$cfg")"
+  [[ "$stackenv" == staging ]] && knob_prefix=STAGING_
+  _ec_service_block gateway <<< "$cfg" | grep -qE '^      proxy_net:' && gw_edge=shared
+  for slot in backend realtime frontend; do
+    up="${GW[GATEWAY_${slot^^}_UPSTREAM]:-}"
+    if up="$(_ec_upstream_replaced "$slot" "$up")"; then REPLACED[$slot]="$up"; fi
+  done
 
   # The hybrid (E-backend-slot QC1): the gateway sends the backend's traffic elsewhere, while
   # this stack still runs Oliva's own backend. It starts, and its one-shot `migrate` still applies
   # migrations to DATABASE_URL, which nothing announces. No profile can switch it off yet (that is
   # the `absent` state, later work), so a warning on every run, never an error.
   if [[ -n "${REPLACED[backend]:-}" && "$services" == *" backend "* && "$bslot" == default ]]; then
-    global_warn+=("the gateway routes the backend to \"${REPLACED[backend]}\", but this stack still runs Oliva's default backend: it starts, and its migrate still applies migrations to DATABASE_URL → intended only during a move; otherwise set GATEWAY_BACKEND_UPSTREAM back to backend:80 (or remove it)")
+    global_warn+=("the gateway routes the backend to \"${REPLACED[backend]}\", but this stack still runs Oliva's default backend: it starts, and its migrate still applies migrations to DATABASE_URL → intended only during a move; otherwise set ${knob_prefix}GATEWAY_BACKEND_UPSTREAM back to backend:80 (or remove it)")
+  fi
+
+  # Where the gateway's routes go (X26, E-backend-slot step 10b). Since 1.13.0 a knob in .env reaches
+  # the gateway, so one that sat ignored for years, or a typo, now routes traffic. And no deploy tests
+  # a route through the gateway (`up --wait` waits for the backend's own healthcheck): a broken
+  # upstream would surface as 502s after `down`. So an upstream that goes nowhere is an error (the
+  # deploys stop first), and a knob that loses to something else is a warning.
+  if [[ "$services" == *" gateway "* ]]; then
+    local knob fval gval dflt where h p pv sv
+    for slot in backend realtime frontend; do
+      knob="${knob_prefix}GATEWAY_${slot^^}_UPSTREAM"
+      gval="${GW[GATEWAY_${slot^^}_UPSTREAM]:-}"
+      fval="${FILEV[$knob]:-}"
+      # The .env line lost: a literal in a compose file of this stack, or the shell.
+      if [[ -n "$fval" && "$fval" != "$gval" ]]; then
+        if [[ -n "$gval" && "$(printenv "$knob" 2>/dev/null)" == "$gval" ]]; then
+          global_warn+=("$knob=$fval in .env does not reach the gateway (it resolves \"$gval\"): your shell exports $knob, which wins over .env → unset it")
+        else
+          global_warn+=("$knob=$fval in .env does not reach the gateway (it resolves \"$gval\"): an \`environment:\` entry in a compose file sets it (docker-compose.override.yml?) → remove that entry, or the .env line")
+        fi
+      fi
+      # Oliva's own default for this stack: nothing to judge (a missing service is other guards' call).
+      case "$slot" in
+        frontend) if [[ "$stackenv" == dev ]]; then dflt=frontend:3000; else dflt=frontend:80; fi ;;
+        *) dflt="$slot:80" ;;
+      esac
+      [[ -z "$gval" || "$gval" == "$dflt" ]] && continue
+      if [[ "$fval" == "$gval" ]]; then where="in .env"; else where="(set by a compose file)"; fi
+      while IFS=$'\t' read -r h p _; do
+        [[ -n "$h" ]] || continue
+        if [[ "$services" == *" $h "* ]]; then
+          # The one port Oliva knows changes per stack: Vite's :3000 is dev only.
+          if [[ "$h" == frontend && "$stackenv" == dev && "$p" != 3000 ]]; then
+            global_err+=("$knob $where sends / to frontend:$p, but in dev the frontend is Vite on :3000: every page would answer 502 → remove the line (the default is right)")
+            errors=1
+          elif [[ "$h" == frontend && "$stackenv" != dev && "$p" == 3000 ]]; then
+            global_err+=("$knob $where sends / to frontend:3000, Vite's dev port, but this ${stackenv:-production} frontend listens on :80: every page would answer 502 → remove the line (the default is right)")
+            errors=1
+          fi
+        elif [[ "$h" == *.* || "$h" == *:* ]]; then
+          :   # an external host or an IP: announced as REPLACED; Oliva cannot reach it from here
+        elif [[ "$gw_edge" == shared ]]; then
+          global_warn+=("$knob $where sends $(_ec_route "$slot") to \"$h\", which is not a service of this stack: on shared infra it may be another project's alias on proxy_net, which cannot be checked before the stack is up → make sure that name exists there")
+        else
+          global_err+=("$knob $where sends $(_ec_route "$slot") to \"$h\", which goes nowhere: it is not a service of this stack, and a standalone gateway reaches only this stack's network (a typo, or a test left behind?) → fix it or remove it")
+          errors=1
+        fi
+      done < <(_ec_upstreams "$gval")
+    done
+
+    # Staging never inherits production's knobs (docker-compose.staging.yml). Say what that means
+    # whenever production replaces a slot, and say it every run when staging shares production's
+    # backend or hub on purpose: staging's traffic then reaches production's data or subscribers.
+    if [[ "$stackenv" == staging ]]; then
+      for slot in backend realtime frontend; do
+        pv="${FILEV[GATEWAY_${slot^^}_UPSTREAM]:-}"; sv="${FILEV[STAGING_GATEWAY_${slot^^}_UPSTREAM]:-}"
+        [[ -n "$pv" ]] || continue
+        _ec_upstream_replaced "$slot" "$pv" >/dev/null || continue
+        if [[ -z "$sv" ]]; then
+          global_warn+=("production routes $(_ec_route "$slot") to \"$pv\" (GATEWAY_${slot^^}_UPSTREAM); staging never inherits it and uses Oliva's $slot → to mirror production on purpose, set STAGING_GATEWAY_${slot^^}_UPSTREAM in .env")
+        elif [[ "$sv" == "$pv" && "$slot" != frontend ]]; then
+          global_warn+=("staging shares production's $slot \"$pv\" (STAGING_GATEWAY_${slot^^}_UPSTREAM = GATEWAY_${slot^^}_UPSTREAM): staging's $(_ec_route "$slot") traffic reaches that service → right only if it is not production's own")
+        fi
+      done
+    fi
   fi
 
   # A URL that points at Oliva's own service while that service isn't in this stack goes
@@ -283,9 +399,21 @@ env_check() {
   # MERCURE_URL still pointing at the backend itself (the pre-1.10.0 default) makes the
   # backend publish to a path it no longer serves: updates go nowhere, silently. MERCURE_URL
   # has no credentials (scheme://host/path), so parse the host by expansion, not _ec_url_host.
-  if [[ "$services" == *" realtime "* ]]; then
-    local murl="${RES[MERCURE_URL]:-}"
-    murl="${murl#*://}"; murl="${murl%%/*}"; murl="${murl##*@}"; murl="${murl%%:*}"
+  local murl="${RES[MERCURE_URL]:-}"
+  murl="${murl#*://}"; murl="${murl%%/*}"; murl="${murl##*@}"; murl="${murl%%:*}"
+  if [[ -n "${REPLACED[realtime]:-}" ]]; then
+    # An external hub (step 10b): the gateway sends subscribers there, so the backend and the relay
+    # must publish there too. Left at Oliva's hub (or the backend itself), every update goes to a
+    # hub nobody listens to, with nothing failing. Only the default backend: a custom one names its
+    # own publish URL.
+    if [[ "$bslot" == default && "$services" == *" backend "* ]]; then
+      case "$murl" in
+        realtime|localhost|127.0.0.1|backend)
+          global_err+=("the gateway sends /.well-known/mercure to \"${REPLACED[realtime]}\", but MERCURE_URL still points at \"$murl\": subscribers would listen to one hub while the backend publishes to another → set MERCURE_URL to that hub's publish URL in .env.backend$([[ "$stackenv" == staging ]] && echo " (or .env.staging, which loads last)")")
+          errors=1 ;;
+      esac
+    fi
+  elif [[ "$services" == *" realtime "* ]]; then
     case "$murl" in
       localhost|127.0.0.1|backend)
         global_err+=("MERCURE_URL resolves to \"$murl\", but the hub is the \"realtime\" service → set MERCURE_URL to http://realtime/.well-known/mercure in .env.backend")

@@ -322,4 +322,46 @@ compose file wins over the knob; a shell export wins over `.env` (Compose's norm
 
 ### Results
 
-(filled during the step)
+Implemented 2026-12-02 as decided. Everything below was run on this code; nothing was skipped.
+
+| Suite | Result | Time | Notes |
+|---|---|---|---|
+| `tests/gateway-upstreams.sh` | 53/53 | 9 s | S1–S10 |
+| `tests/gateway-upstreams-live.sh` | 21/21 | 1.5 min warm | L1–L7; cleanup verified empty |
+| `tests/sync-slot-rule.sh` | all held | 22 s | S10 now changes a backend block; S11 new (gateway-only change: no notice) |
+| blow-ups M1–M12 | 12/12 red | 2 min | each protection removed in a scratch copy: base interpolation, the override line, staging's own knobs, the parser, the Vite-port rule, standalone "goes nowhere", the knob-loses warning, the staging announcements, the realtime guards' external hub, the `MERCURE_URL` check, the narrowed override notice, the `[host]` action |
+
+**Measured on the way.**
+- **L7:** the upstream receives the client's `Host` (`localhost:18080`, or whatever the client
+  sent), never its own name. Documented in the agent guide and `.env.example`; the per-slot option
+  is friction X28.
+- **L6:** a demo update dispatched by the app, delivered by its relay to a hub outside the stack,
+  reached a subscriber connected through the app's gateway; no local hub ran. Without the knob the
+  same deploy stops (`RELAY WITH NO HUB`), as before.
+- **L5:** `frontend:3000` in a production `.env` stopped `deploy.sh` before `down`: same containers,
+  same start times, the old stack kept answering.
+- **L1 negative control:** the 1.12.1 compose files, same `.env` line, the probe not reached (X26 as
+  it was).
+
+**Test-harness defects found and fixed** (none in the product):
+- `tests/custom-guards.sh` and `tests/init-custom.sh` defined a helper named `cut`, which shadowed
+  coreutils `cut` inside the libraries they source: `oliva_is_public` there ran `git clone` and
+  never matched, so those suites could not see a publicly known secret (none of their assertions
+  depended on it). Renamed `cutapp`; the new suites use the same name.
+- The live suite's first cleanup wrote `down … --profile '*'`; `--profile` is a global option and
+  goes before the subcommand, so every `down` failed into `/dev/null` and left the stacks up. The
+  next run refused to start (its guard against an existing `proxy_net`), which is how it surfaced.
+  Fixed, and the cleanup now prints whatever it left behind.
+
+**Only on a real host** (no VPS; for the first real deploy): an `https://` upstream to a public host
+with a valid certificate, real DNS of external hosts from the gateway, the infra edge with a real
+domain in front of `<app>-gateway`.
+
+**Regression** (once, on the final code, 2026-12-02): custom-guards (37), init-custom, sync-slot-rule,
+bind-mounts, the `env-contract` job's commands (dev and prod), `tests/custom-backend/ci.sh`,
+verify-slot (5 min), `./oliva conformance` (CONFORMANT, D1 and D2 included), probes (9 min),
+negatives (16 min, every break caught), actionlint: all green. One assertion had to change:
+custom-guards' hybrid case pointed the backend at the bare name `elsewhere`, which decision 2 now
+makes an error on a standalone stack (it goes nowhere); it points at `api.elsewhere.example` to keep
+testing the hybrid warning, and the bare name is S6 of the new suite. Shellcheck (warning level):
+nothing new in the product scripts.

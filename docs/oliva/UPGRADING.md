@@ -51,9 +51,36 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   The relay used to start with `realtime`; without the new profile it does not start, and updates
   would pile up. `verify` and the deploys stop on it ("REALTIME WITH NO RELAY") until it is there.
 - [host, guard: queue] The same in the `.env` of every host that deploys the app.
+- [host] The gateway's upstream knobs (`GATEWAY_BACKEND_UPSTREAM`, `GATEWAY_REALTIME_UPSTREAM`,
+  `GATEWAY_FRONTEND_UPSTREAM`) now take effect: until this version a line setting one in a `.env`
+  was ignored, with no error (friction X26). If this machine's `.env` sets one, that route now goes
+  there: check that it is what you want, or delete the line. One that goes nowhere (a name that is
+  not a service of a standalone stack, `frontend:3000` outside dev) stops the deploy before
+  anything is stopped. Staging reads `STAGING_GATEWAY_*` instead, never the production ones.
 
 **What changed**
 
+- **The gateway's upstream knobs work** (friction X26; design: step 10b of the backend-slot runbook
+  C). `docker-compose.yml` interpolates `GATEWAY_*_UPSTREAM` into the gateway (defaults: `backend:80`,
+  `realtime:80`, `frontend:80`; `frontend:3000` in dev), and staging interpolates its own
+  `STAGING_GATEWAY_*`, unset = Oliva's services. `env check`:
+  - errors on an upstream that goes nowhere (deploys stop before `down`), and warns on shared infra
+    for a name that may be another project's alias on `proxy_net`;
+  - warns when a knob in `.env` loses to a compose file or to the shell;
+  - on staging, announces a production knob staging does not mirror, and staging sharing
+    production's backend or hub;
+  - reads `https://host`, `[v6]:port` and several upstreams in one value (it took `https` for a host).
+  In production a knob can only point out of the stack: the deploys run Oliva's compose files only
+  (an app's own service inside the production stack is friction X27). The upstream receives the
+  client's `Host` header. The agent guide has a section on it ("Pointing the gateway elsewhere").
+- **A Mercure hub outside the stack works**: the gateway's realtime upstream pointing out of the
+  stack counts as the hub. The realtime guards let it through (they used to tell you to do exactly
+  that, then abort anyway), announce it on every run, and `env check` errors while `MERCURE_URL`
+  still points at Oliva's hub (`realtime`, `localhost`, `backend`). Keep the `realtime-relay`
+  profile; drop `realtime`.
+- `sync.sh`: in an app with `backend=custom`, the note about `docker-compose.override.yml` appears
+  only when Oliva changed the blocks of the backend services, not for a change to the gateway or the
+  frontend.
 - **The image gate**, in `deploy.sh` and `deploy-staging.sh` after `build` and before `down`,
   and in `verify` (step `gate`): the backend image about to run must have every command its
   services run, no `oliva-seed` or `oliva-probe` in prod, a `/health` answering with no database,

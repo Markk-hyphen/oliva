@@ -338,7 +338,8 @@ services:
       GATEWAY_CSP_STYLE_EXTRA: "'unsafe-inline'"
       GATEWAY_LOG_LEVEL: DEBUG
       # Vite dev-server listens on :3000 (strictPort). In prod the frontend is
-      # Caddy on :80 (its baked-in Caddyfile), hence the default is `frontend:80`.
-      GATEWAY_FRONTEND_UPSTREAM: frontend:3000
+      # Caddy on :80 (its baked-in Caddyfile), hence the base default is `frontend:80`.
+      # GATEWAY_FRONTEND_UPSTREAM in .env still wins here (X26).
+      GATEWAY_FRONTEND_UPSTREAM: ${GATEWAY_FRONTEND_UPSTREAM:-frontend:3000}
     networks:
       - app_network

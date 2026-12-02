@@ -17,7 +17,8 @@ ok()  { echo "   PASS  $*"; }
 bad() { echo "   FAIL  $*"; FAILS=$((FAILS + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
-cut() {
+# Not named `cut`: the libraries sourced in subshells call coreutils cut.
+cutapp() {
   local dir="$WORK/$1"
   git clone -q "$SRC" "$dir" || return 1
   ( cd "$SRC" && git diff HEAD --binary ) | ( cd "$dir" && git apply --whitespace=nowarn 2>/dev/null || true )
@@ -32,8 +33,8 @@ run() { ( cd "$1" && source scripts/lib/env-check.sh && source scripts/lib/queue
 decl() { sed -i "s/^$2: .*/$2: $3/" "$1/backend/CONTRACT.md"; }
 profiles() { sed -i '/^COMPOSE_PROFILES=/d' "$1/.env"; [[ -n "$2" ]] && echo "COMPOSE_PROFILES=$2" >> "$1/.env"; true; }
 
-c="$(cut custom)"; ( cd "$c" && ./oliva init "Custom App" --backend=custom >/dev/null 2>&1 )
-d="$(cut default)"; ( cd "$d" && ./oliva init "Default App" >/dev/null 2>&1 )
+c="$(cutapp custom)"; ( cd "$c" && ./oliva init "Custom App" --backend=custom >/dev/null 2>&1 )
+d="$(cutapp default)"; ( cd "$d" && ./oliva init "Default App" >/dev/null 2>&1 )
 
 echo "── env check"
 run "$c" "$WORK/e1" 'env_check full docker compose'; rc=$?
@@ -56,7 +57,7 @@ check "💥 default: still errors without the JWT pair" '(( rc != 0 )) && grep -
 mv "$d/secrets/jwt.off" "$d/secrets/jwt"
 
 echo "── the hybrid (QC1)"
-printf 'services:\n  gateway:\n    environment:\n      GATEWAY_BACKEND_UPSTREAM: elsewhere:80\n' > "$d/dc.hybrid.yml"
+printf 'services:\n  gateway:\n    environment:\n      GATEWAY_BACKEND_UPSTREAM: api.elsewhere.example:80\n' > "$d/dc.hybrid.yml"
 run "$d" "$WORK/h1" 'env_check full docker compose -f docker-compose.yml -f docker-compose.override.yml -f dc.hybrid.yml'; rc=$?
 check "default backend still in the stack, gateway upstream elsewhere: warned, not an error (rc $rc)" '(( rc == 0 )) && grep -q "still runs Oliva.s default backend" "$WORK/h1" && grep -q "migrations to DATABASE_URL" "$WORK/h1"'
 printf 'services:\n  gateway:\n    environment:\n      GATEWAY_BACKEND_UPSTREAM: backend:80\n' > "$d/dc.hybrid.yml"

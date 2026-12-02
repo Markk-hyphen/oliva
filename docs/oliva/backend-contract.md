@@ -353,7 +353,8 @@ not a declaration.
   schema. Oliva sees the image from outside and what the card declares.
 - **The probes' limits:** D1 does not run `public/index.php`; D2 is measured on staging. Both
   are warned about when they may matter.
-- **A backend outside the stack** (`GATEWAY_BACKEND_UPSTREAM` pointing elsewhere) is inferred,
+- **A backend outside the stack** (`GATEWAY_BACKEND_UPSTREAM` pointing elsewhere;
+  `STAGING_GATEWAY_BACKEND_UPSTREAM` on staging, which never inherits production's) is inferred,
   not declared, and Oliva's own backend keeps running and migrating next to it; `env check`
   warns about that on every run. Declaring it, with no backend in the stack at all, is later
   work (the `absent` state).

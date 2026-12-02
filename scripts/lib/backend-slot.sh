@@ -14,6 +14,28 @@
 OLIVA_SLOT_MARKER="${OLIVA_SLOT_MARKER:-.oliva-app}"
 OLIVA_SLOT_PATHS="${OLIVA_SLOT_PATHS:-scripts/oliva/slot-paths.txt}"
 
+# The services built from backend/Dockerfile. In an app with backend=custom their blocks of
+# docker-compose.override.yml are the app's (init.sh writes them from a template); every other
+# service there stays Oliva's, copied as it is. One list for init.sh and sync.sh.
+# shellcheck disable=SC2034  # used by the scripts that source this file
+OLIVA_BACKEND_IMAGE_SERVICES=" migrate backend worker realtime-relay scheduler "
+
+# oliva_service_blocks "<svc> …" < compose-file → the blocks of those services in its `services:`
+# section, each with the comment lines just above it (they describe that service, not the one
+# before). Lets sync.sh compare only the backend-image blocks of two versions of the override.
+oliva_service_blocks() {
+  awk -v want=" $1 " '
+    /^services:/ { insvc = 1; next }
+    !insvc { next }
+    /^[^ #]/ { insvc = 0; next }                                     # another top-level key
+    /^  [a-zA-Z0-9_-]+:[[:space:]]*$/ {                              # a service starts
+      name = $1; sub(/:$/, "", name); keep = index(want, " " name " ") > 0
+      if (keep) printf "%s", buf
+      buf = ""; if (keep) print; next }
+    /^  #/ || /^[[:space:]]*$/ { buf = buf $0 "\n"; next }          # belongs to the next service
+    { if (keep) printf "%s", buf; buf = ""; if (keep) print }'
+}
+
 oliva_slot() {
   local v
   v="$(sed -n "s/^$1=//p" "$OLIVA_SLOT_MARKER" 2>/dev/null | sed -n '$p' | tr -d '\r')"

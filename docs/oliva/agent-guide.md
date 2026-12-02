@@ -145,6 +145,44 @@ hub; a custom backend that posts straight to the hub needs the hub only.
   (the relay reads the app's own database; nothing is shared). `./oliva init --demo` turns on the
   `realtime` and `realtime-relay` profiles, since the live canvas publishes through Mercure.
 
+### Pointing the gateway elsewhere (since 1.13.0)
+
+The gateway routes `/api` and `/health` to the backend, `/.well-known/mercure` to the hub and the
+rest to the frontend. Each route is a knob in `.env`; unset or empty is Oliva's own service:
+
+| Knob (staging reads `STAGING_` + the same name) | Default |
+|---|---|
+| `GATEWAY_BACKEND_UPSTREAM` | `backend:80` |
+| `GATEWAY_REALTIME_UPSTREAM` | `realtime:80` |
+| `GATEWAY_FRONTEND_UPSTREAM` | `frontend:3000` in dev (Vite), `frontend:80` elsewhere |
+
+- **A value is what Caddy takes:** `host:port`, `https://host` (TLS), an IP, or several separated
+  by spaces (load-balanced). Setting one replaces that slot: `env check` reports it `REPLACED`.
+- **In production a knob can only point out of the stack** (an external host, an IP, or on shared
+  infra another project's alias on `proxy_net`): the deploys run Oliva's compose files only, so a
+  service of the app's own cannot run inside the production stack (friction X27). In dev, a service
+  added in `docker-compose.override.yml` or an extra `-f` file can be pointed at by name.
+- **Staging never inherits production's knobs.** It reads `STAGING_GATEWAY_*`, unset = Oliva's
+  services: a production backend outside the stack is production's data, and staging must not
+  reach it by default. To mirror production on purpose, give the staging knob the same value;
+  `env check` announces both cases on every staging deploy.
+- **The upstream receives the client's `Host` header**, not its own name. A service that routes by
+  `Host` (most shared hostings and platforms) answers 404 or a wrong site behind the gateway. There
+  is no per-slot switch yet.
+- **`env check` stops a deploy before `down`** on an upstream that goes nowhere: a name that is not
+  a service of a standalone stack, or `frontend:3000` (Vite's dev port) outside dev. On shared infra
+  a name that is not a service may be another project's alias: it is warned about, not checked. It
+  warns when a knob in `.env` loses to a compose file or to an exported shell variable.
+- **A Mercure hub outside the stack:** point the realtime knob at it, set `MERCURE_URL` in
+  `.env.backend` to its publish URL (`.env.staging` for staging), and keep the `realtime-relay`
+  profile without `realtime`: the relay publishes there, and subscribers reach it through the
+  gateway. The realtime guards announce it on every run; `env check` errors while `MERCURE_URL`
+  still points at Oliva's hub.
+- **A backend outside the stack** while Oliva's default backend still runs is the hybrid of
+  `docs/oliva/backend-contract.md` ("What Oliva does not see"): announced on every run.
+
+Before 1.13.0 these knobs never reached the gateway: a line in `.env` was ignored with no error.
+
 ### Your own backend, and what 1.13.0 changed for every backend
 
 An app can be born with its own backend: `./oliva init "My App" --backend=custom`. Read
