@@ -123,41 +123,48 @@ stays open: every later friction is a row there.
 
 The destination from the first guiding principle, made concrete.
 
-### One robust default per role, the rest by contract
+### Three tiers per role: default, official, custom
 
-Oliva makes **one** implementation of each role robust and stands behind it. It
-does not try to make every alternative robust. Most of the safety net is
-specific to the default stack. `deps.sh`, `sync.sh locks`, the
-unbound-constraints guard, `verify.sh`'s php-version/schema/phpunit steps, the
-CI jobs and `php-extensions.txt` all assume composer, PHP and Doctrine. Giving
-another stack the same net means duplicating every guard and keeping them alive
-through every deps cycle, CVE audit and sync rehearsal. One maintainer can't do
-that honestly. A guard written without real command of the stack it guards is
-worse than none, because it suggests a protection that isn't there.
+Until 1.13.0 this section said: Oliva makes **one** implementation of each role robust, and an
+alternative becomes a second default when someone owns its net, not before. The reason was sound:
+the net (`deps.sh`, `sync.sh locks`, the unbound-constraints guard, `verify`'s PHP steps, the CI
+jobs) assumed composer, PHP and Doctrine, and a guard written without real command of the stack it
+guards is worse than none, because it suggests a protection that isn't there.
 
-So for a **replaced** slot, Oliva guarantees the slot's contract and everything
-*around* it: routing, infra, deploy. What happens *inside* the replacement
-(deps, tests, schema, seeding safety), and the cost/risk trade-off of leaving
-the default, belong to whoever replaced it.
+Phase C of the backend slot changed what the net is made of. The contract and the conformance suite
+test any backend image from outside; the image gate runs before every deploy's `down` for any
+backend; the checks name what is outside the net; a control backend in another language keeps the
+replaced path alive in CI. Most of the net no longer depends on the stack. So every role now has
+**three tiers** (decided 2026-11-27, [`epics/E-official-services.md`](roadmap/epics/E-official-services.md)):
 
-**Encouraged structurally, not rhetorically.** The default asks for nothing: no
-flag, no config. A replacement has to be declared. The easy path is always the
-robust one, and leaving it is a deliberate act.
+- **Default:** the implementation Oliva stands behind with its whole net, as before.
+- **Official:** an Oliva-maintained alternative (a FastAPI backend, say). It ships with the slot's
+  contract, its own security net (dependencies, CVEs, base images, end of life, lockfile hygiene,
+  automated like the default's) and a control in CI, with fewer framework-specific guards, and it is
+  labelled as such wherever it is chosen. **An alternative becomes official when its net exists and
+  runs in CI.** Not before.
+- **Custom:** anything that honours the slot's contract (`./oliva init --backend=custom`). Oliva
+  guarantees the contract and everything *around* it: routing, infra, deploy, the image tested from
+  outside. What happens *inside* (deps, tests, schema, seeding safety) belongs to whoever chose it.
 
-**Replaced must be loud. Absent must be silent.** A replaced slot can't look
-covered: `doctor`, `verify` and CI say which slot is outside the net and which
-checks don't run for it. That is the no-silent-failures principle applied to
-Oliva's own limits. An absent slot costs nothing and prints nothing.
+**Encouraged structurally, not rhetorically.** The default asks for nothing: no flag, no config.
+Anything else has to be declared. The easy path is always the robust one, and leaving it is a
+deliberate act.
 
-**The door for contributors.** If Oliva ever opens up, someone who knows another
-stack well can contribute its guards and maintain them. An alternative becomes a
-second default when someone owns its net, not before.
+**Replaced must be loud. Absent must be silent.** A replaced slot can't look covered: `doctor`,
+`verify` and CI say which slot is outside the net and which checks don't run for it. That is the
+no-silent-failures principle applied to Oliva's own limits. An absent slot costs nothing and prints
+nothing.
+
+**The door for contributors.** Someone who knows another stack well can contribute an official kind
+and help keep its net alive; that is where outside help counts most (a framework's major versions
+are the part no automation understands).
 
 ### The slots
 
 | Role | Default | Contract | Kind | Today |
 |---|---|---|---|---|
-| Edge / gateway | Caddy, its own `gateway` service | routes `/api`, `/health` and realtime to their slots; security headers, CSP; `/gateway-health`; trusted_proxies | independent | own container since 1.9.0; `GATEWAY_*_UPSTREAM` to replace any slot behind it |
+| Edge / gateway | Caddy, its own `gateway` service | routes `/api`, `/health` and realtime to their slots; security headers, CSP; `/gateway-health`; trusted_proxies | independent | own container since 1.9.0; `GATEWAY_*_UPSTREAM` replace a slot behind it since 1.13.0 (staging: `STAGING_GATEWAY_*`), in production only with something outside the stack: an app's own service inside the production stack is friction X27 |
 | Frontend | Vite build, served by Caddy | static assets behind the gateway, same-origin API | independent | plain upstream of the gateway (no routing, no CSP) since 1.9.0 |
 | Backend / API | Symfony on FrankenPHP | HTTP `:80`, `/api`, a real `GET /health`, `migrate` and `seed` hooks | anchor | the realtime hub left in 1.10.0; since 1.11.0 migrations are a one-shot `migrate` service and `/health` is the healthcheck. since 1.12.0 the contract is [`docs/oliva/backend-contract.md`](oliva/backend-contract.md), tested from outside by `./oliva conformance` (CI). Replacement: [`epics/E-backend-slot.md`](roadmap/epics/E-backend-slot.md) |
 | Realtime | Mercure hub | HTTP publish with a JWT, SSE subscribe | independent | own `realtime` service (profile `realtime`) since 1.10.0; backend publishes through the bus + `realtime-relay` |
@@ -210,7 +217,7 @@ never replace anything: each piece becomes individually optional too.
 In progress: [`epics/E-backend-slot.md`](roadmap/epics/E-backend-slot.md). Phase A (the
 default honouring its own contract) shipped in 1.11.0; phase B (the contract written,
 [`docs/oliva/backend-contract.md`](oliva/backend-contract.md), and the conformance suite that
-tests any backend image against it) in 1.12.0. Phase C makes a replaced backend declared. Beyond the unbundling, these coupling points are implicit today and the
+tests any backend image against it) in 1.12.0. Phase C (1.13.0, on its branch until released) makes a replaced backend declared: `./oliva init --backend=custom`, the contract card, the slot rule of `sync.sh`, the image gate on every deploy, slot-aware checks, probes for the declared clauses and a control backend in CI. Beyond the unbundling, these coupling points are implicit today and the
 contract has to make them explicit:
 
 - **Network:** HTTP on `:80` (no TLS), and a real health check (until 1.11.0 the

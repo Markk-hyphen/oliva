@@ -72,13 +72,106 @@ apply_identity_rule() {
   return 0
 }
 
+# The slot rule (docs/roadmap/epics/E-backend-slot.md, phase C, QC4). Applied after EVERY merge
+# of Oliva, like the identity rule. A slot the app replaced (`<slot>=custom` in .oliva-app) owns
+# the paths scripts/oliva/slot-paths.txt lists for it: they go back exactly as they were before
+# the merge, existence included. Why: a custom backend kept receiving the default's files. Measured
+# (epic, M1): 5 conflicts on a patch release, and a NEW Oliva file landing in the app's backend/
+# with no conflict at all. The list is read from the version being merged (a path Oliva hands to
+# a slot from now on is honoured at once), falling back to this checkout's.
+SLOT_REF=""
+slot_paths_custom() {   # <slot>\t<path>, for every slot this app replaced
+  local slot path
+  while read -r slot path; do
+    [[ -z "$slot" || "$slot" == \#* ]] && continue
+    [[ "$(oliva_slot "$slot")" == custom ]] && printf '%s\t%s\n' "$slot" "$path"
+  done < <( { [[ -n "$SLOT_REF" ]] && git show "$SLOT_REF:$OLIVA_SLOT_PATHS" 2>/dev/null; } || cat "$OLIVA_SLOT_PATHS" 2>/dev/null)
+}
+in_custom_slot() {      # in_custom_slot <file> → 0 when a replaced slot owns it
+  local slot path
+  while IFS=$'\t' read -r slot path; do
+    [[ "$1" == "$path"* ]] && return 0
+  done < <(slot_paths_custom)
+  return 1
+}
+apply_slot_rule() {
+  local pre="$1" ref="$2" base slot path f added changed shown=0 rows
+  SLOT_REF="$ref"
+  oliva_slot_states >/dev/null || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
+  rows="$(slot_paths_custom)"
+  [[ -n "$rows" ]] || return 0
+  base="$(git merge-base "$pre" "$ref")"
+  while IFS=$'\t' read -r slot path; do
+    changed="$(git diff --name-status "$base" "$ref" -- "$path")"
+    # Remove from the work tree ONLY what the merge brought and the app did not have: the index
+    # after the merge minus the pre-merge tree. Never `git ls-files --others`: it lists ignored
+    # files too, and a local .env under the slot would go.
+    added="$(comm -13 <(git ls-tree -r --name-only "$pre" -- "$path" | sort) <(git ls-files -- "$path" | sort -u))"
+    git rm -rq --cached --ignore-unmatch -- "$path" >/dev/null
+    while IFS= read -r f; do
+      [[ -n "$f" ]] || continue
+      rm -f -- "$f"
+      rmdir -p --ignore-fail-on-non-empty -- "$(dirname -- "$f")" 2>/dev/null || true
+    done <<< "$added"
+    if git cat-file -e "$pre:${path%/}" 2>/dev/null; then git checkout -q "$pre" -- "$path"; fi
+    if [[ -n "$changed" ]]; then
+      (( shown )) || { echo; echo "── Replaced slots: these paths are this app's; Oliva's changes there were NOT applied ──"; shown=1; }
+      echo "   [$slot=custom]  $path  ($(wc -l <<< "$changed") file(s) changed upstream):"
+      sed -n '1,15p' <<< "$changed" | sed 's/^/      /'
+      (( $(wc -l <<< "$changed") > 15 )) && echo "      … (git diff --name-status $base $ref -- $path)"
+      echo "      Your $slot is yours: if one of these is a contract change, docs/oliva/UPGRADING.md says what it must do."
+    fi
+  done <<< "$rows"
+  # A file Oliva MOVED out of a replaced slot (phase B moved the public-secrets list from
+  # backend/frankenphp/ to scripts/oliva/): the app had deleted the source, so git reports a
+  # rename/delete conflict at the destination, outside the slot. The app never had that file:
+  # nothing of its own to keep, take Oliva's. Measured on 1.10.0 → 1.12.1 (epic, M5).
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    in_custom_slot "$f" && continue
+    git cat-file -e "$pre:$f" 2>/dev/null && continue
+    git cat-file -e "$ref:$f" 2>/dev/null || continue
+    git checkout -q "$ref" -- "$f" && git add -- "$f"
+    (( shown )) || { echo; echo "── Replaced slots ──"; shown=1; }
+    echo "   [moved out of a replaced slot]  $f  → taken from Oliva (this app never had it)"
+  done < <(git diff --name-only --diff-filter=U)
+  return 0
+}
+
+# docker-compose.override.yml is SHARED: a merge combines Oliva's changes with the app's. In an app
+# with its own backend, a change Oliva makes to the default backend's dev blocks (a new mount of a
+# PHP file, say) can merge cleanly into the app's backend blocks. Say so; bind_guard (doctor,
+# verify) then reports a mount whose source does not exist (E-backend-slot, QC8).
+# Only those blocks are compared (step 10b): a change to the gateway, the frontend or the database
+# is Oliva's to make there, and telling the app to check its backend for it was noise.
+override_notice() {
+  local pre="$1" ref="$2" base
+  [[ "$(oliva_slot backend 2>/dev/null)" == custom ]] || return 0
+  base="$(git merge-base "$pre" "$ref")"
+  git diff --quiet "$base" "$ref" -- docker-compose.override.yml && return 0
+  [[ "$(git show "$base:docker-compose.override.yml" 2>/dev/null | oliva_service_blocks "$OLIVA_BACKEND_IMAGE_SERVICES")" \
+     == "$(git show "$ref:docker-compose.override.yml" 2>/dev/null | oliva_service_blocks "$OLIVA_BACKEND_IMAGE_SERVICES")" ]] && return 0
+  echo
+  echo "── docker-compose.override.yml: Oliva changed it, and this app has backend=custom ──"
+  echo "   Check that the backend services' blocks are still yours (migrate, backend, worker,"
+  echo "   realtime-relay, scheduler): Oliva's changes there are for its default backend."
+  echo "   ./oliva doctor reports a bind mount whose source does not exist. What Oliva changed:"
+  echo "   git diff $base $ref -- docker-compose.override.yml"
+}
+
 upstream_version() { git show "${1:-$UP}:OLIVA_VERSION" 2>/dev/null || echo "0.0.0"; }
 
 # Imprime las secciones de docs/oliva/UPGRADING.md de <ref> más nuevas que <versión local>.
+# An action labelled for another slot state (`slot: backend=default` in a custom app) is marked,
+# never hidden: the app sees what changed and that it is not for it.
 upgrade_notes() {
   local ref="$1" since="$2"
-  git show "$ref:docs/oliva/UPGRADING.md" 2>/dev/null | awk -v since="$since" '
+  git show "$ref:docs/oliva/UPGRADING.md" 2>/dev/null | awk -v since="$since" -v slots=" $(oliva_slot_states 2>/dev/null) " '
     /^## [0-9]+\.[0-9]+\.[0-9]+/ { ver=$2; printing = (ver != since); if (ver == since) exit }
+    printing && /^- \[[^]]*slot: *[a-z-]+=[a-z]+/ {
+      sl = $0; sub(/^.*slot: */, "", sl); sub(/[],].*$/, "", sl)
+      if (!index(slots, " " sl " ")) { print $0 "   ← only for " sl " apps: not this one"; next }
+    }
     printing' | sed 's/^/   /'
 }
 
@@ -119,6 +212,9 @@ cmd_start() {
   ensure_remote
   [[ ! -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] || die "ya hay un merge en curso. Terminalo (o git merge --abort)."
   require_clean_tree
+  # Before anything is merged: a slot state Oliva cannot read would leave the slot rule unable to
+  # tell what is the app's, halfway through a merge.
+  oliva_slot_states >/dev/null || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
   fetch_upstream
   local ref="${1:-$UP}" mine theirs branch pre
   mine="$(local_oliva_version)"; theirs="$(upstream_version "$ref")"
@@ -147,6 +243,8 @@ cmd_start() {
   msg="merge: sync Oliva ${theirs} into $(basename "$PWD")"
   git merge --no-ff --no-edit -m "$msg" "$ref" && merged=1
   apply_identity_rule "$pre" "$ref"
+  apply_slot_rule "$pre" "$ref"
+  override_notice "$pre" "$ref"
   if (( merged )); then
     # The rule may have changed files after a clean merge: they belong in the merge commit.
     git diff --quiet HEAD && git diff --cached --quiet HEAD || git commit -q --amend --no-edit
@@ -154,7 +252,7 @@ cmd_start() {
   elif [[ -z "$(git diff --name-only --diff-filter=U)" ]]; then
     # Only identity paths (or docs/oliva/) conflicted, and the rule settled them.
     git commit -q --no-edit
-    info "merge completo: los únicos conflictos eran de identidad y se resolvieron por regla."
+    info "merge complete: the only conflicts were in identity paths or replaced slots, settled by rule."
   else
     echo
     echo "── Conflictos ──"
@@ -195,7 +293,7 @@ cmd_start() {
   OWNED_REF="$ref"
   # Solo cuenta si además difiere de Oliva: un cambio idéntico en los dos lados no es drift.
   while IFS= read -r f; do
-    is_owned "$f" && ! git diff --quiet "$fork_head" "$ref" -- "$f" && drift+=("$f")
+    ! in_custom_slot "$f" && is_owned "$f" && ! git diff --quiet "$fork_head" "$ref" -- "$f" && drift+=("$f")
   done < <(git diff --name-only "$base" "$fork_head")
   if (( ${#drift[@]} )); then
     echo
@@ -205,7 +303,8 @@ cmd_start() {
   fi
 
   local changed_manifests
-  changed_manifests="$(git diff --name-only "$base" "$ref" -- backend/composer.json frontend/package.json backend/composer.lock frontend/yarn.lock | tr '\n' ' ')"
+  changed_manifests="$(git diff --name-only "$base" "$ref" -- backend/composer.json frontend/package.json backend/composer.lock frontend/yarn.lock \
+    | while IFS= read -r f; do in_custom_slot "$f" || echo "$f"; done | tr '\n' ' ')"
   if [[ -n "$changed_manifests" ]]; then
     echo
     info "Oliva cambió dependencias ($changed_manifests) → corré scripts/oliva/sync.sh locks"
@@ -229,13 +328,19 @@ cmd_locks() {
   fi
   base="$(git merge-base "$ours" "$theirs")"
 
+  local php=1 bstate
+  bstate="$(oliva_slot backend)" || die "fix .oliva-app first."
+  [[ "$bstate" == custom ]] && php=0
   for manifest in backend/composer.json frontend/package.json; do
+    [[ -f "$manifest" ]] || continue
     grep -qE '^(<<<<<<<|>>>>>>>)' "$manifest" && die "$manifest tiene marcadores de conflicto: resolvelo primero."
   done
-  require_bounded_constraints
+  (( php )) && require_bounded_constraints
 
   # composer
-  if ! git diff --quiet "$base" "$theirs" -- backend/composer.lock backend/composer.json \
+  if (( ! php )); then
+    info "SKIP composer (backend=custom: backend/ is this app's, its dependencies are its own)"
+  elif ! git diff --quiet "$base" "$theirs" -- backend/composer.lock backend/composer.json \
      || grep -qE '^(<<<<<<<|>>>>>>>)' backend/composer.lock; then
     local pkgs
     pkgs="$(comm -13 <(composer_lock_versions "$base") <(composer_lock_versions "$theirs") | awk '{print $1}' | sort -u | tr '\n' ' ')"

@@ -215,6 +215,12 @@ COPY --link frankenphp/dev-cache-heal.php $PHP_INI_DIR/app.conf.d/
 COPY --link frankenphp/worker.dev.Caddyfile /etc/caddy/worker.dev.Caddyfile
 # The Seed hook, in dev and staging ONLY (never in base or prod: see backend/frankenphp/seed.sh).
 COPY --link --chmod=755 frankenphp/seed.sh /usr/local/bin/oliva-seed
+# The Tests hook (recommended clause), in dev only: the dev image has PHPUnit (since 1.13.0).
+COPY --link --chmod=755 frankenphp/test.sh /usr/local/bin/oliva-test
+# The contract's probes (D1 trusted proxies, D2 draining), in dev and staging ONLY (since 1.13.0).
+COPY --link --chmod=755 frankenphp/probe.sh /usr/local/bin/oliva-probe
+COPY --link frankenphp/probe.php /usr/local/share/oliva/probe.php
+COPY --link frankenphp/slow.php /app/public/_oliva/slow.php
 
 # T5 — manifiesto de los inputs de build que se HORNEAN pero NO se bind-mountean en dev:
 # editarlos en el host no surte efecto hasta rebuildear, porque cambiarlos pide
@@ -270,6 +276,10 @@ ENV APP_ENV=staging
 # The Seed hook (backend contract). Here and in `dev`, never in `prod`, which this stage
 # inherits from: the production image cannot seed by construction.
 COPY --link --chmod=755 frankenphp/seed.sh /usr/local/bin/oliva-seed
+# The contract's probes (D1, D2): staging and dev only, like the seed (since 1.13.0).
+COPY --link --chmod=755 frankenphp/probe.sh /usr/local/bin/oliva-probe
+COPY --link frankenphp/probe.php /usr/local/share/oliva/probe.php
+COPY --link frankenphp/slow.php /app/public/_oliva/slow.php
 
 # prod horneó .env.local.php con APP_ENV=prod compilado (composer
 # dump-env prod) — heredarlo pisaría el ENV de arriba. Hay que borrarlo antes

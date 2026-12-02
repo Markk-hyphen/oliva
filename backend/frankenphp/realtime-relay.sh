@@ -10,7 +10,7 @@
 # without LISTEN and the worker sleeps the full --sleep (measured, runbook G1-G3).
 set -e
 
-# The table lives only where this service runs: an app without the `realtime` profile never
+# The table lives only where this service runs: an app without the `realtime-relay` profile never
 # gets it, and its doctrine:schema:validate stays green (a schema_filter hides the table).
 # The relay creates it on start; it is idempotent.
 php bin/console messenger:setup-transports realtime

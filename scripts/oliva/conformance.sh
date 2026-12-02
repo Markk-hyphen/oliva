@@ -36,8 +36,15 @@
 #   K10 mandatory    Oliva's gateway: a forged X-Forwarded-For is dropped with the trust a
 #                    standalone production stack ships, and kept with the shared-infra one
 #                    (the edge proxy's client address). Read from the compose files, not copied
-#   D1, D2           declared: trusted proxies (backend half) and in-flight draining.
-#                    Printed on every run as declared, never as passed
+#   D1  declared     trusted proxies, backend half: `oliva-probe client-ip <peer> <xff>` in the
+#                    staging image (since 1.13.0) must answer the header's address for a private
+#                    peer and the peer's own for a public one. No probe: "declared, not tested"
+#   D2  declared     draining: GET /_oliva/slow?ms=5000 on the staging image as a server, SIGTERM
+#                    1 s later: the request completes. No endpoint: "declared, not tested"
+#                    A probe that is offered and fails counts as a mandatory failure. Two warnings
+#                    (never silent): public/index.php setting trusted proxies itself (D1 does not
+#                    run it), and prod and staging starting different commands (D2 is measured on
+#                    staging)
 #
 # Output: one line per assertion (PASS, FAIL with the reason, WARN for a recommended one,
 # SKIP, DECLARED). Exit 0 all mandatory passed; 1 a mandatory failed; 2 none failed but a
@@ -138,6 +145,7 @@ fi
 # ── Results ──────────────────────────────────────────────────────────────────────
 MANDATORY_FAIL=0
 MANDATORY_SKIP=0
+VERDICT_LINES=""   # "<id> <status>" per assertion, for .oliva/conformance-state
 # result <PASS|FAIL|SKIP|DECLARED> <id> <mandatory|recommended|declared> <message>
 result() {
   local status="$1" id="$2" kind="$3" msg="$4"
@@ -145,6 +153,7 @@ result() {
   [[ "$kind" == mandatory && "$status" == FAIL ]] && MANDATORY_FAIL=1
   [[ "$kind" == mandatory && "$status" == SKIP ]] && MANDATORY_SKIP=1
   printf '   %-9s %-4s %s\n' "$status" "$id" "$msg"
+  VERDICT_LINES+="$id=$status"$'\n'
 }
 # The last lines of a log, indented, for a FAIL that needs its evidence.
 tail_of() { tail -n "${2:-6}" "$1" 2>/dev/null | sed 's/^/                    | /'; }
@@ -163,8 +172,14 @@ GATEWAY_IMAGE="$P-gateway:conformance"
 build() { docker buildx build --load -q "$@" >/dev/null; }
 if [[ -z "$IMAGE" ]]; then
   info "building this checkout's backend (prod, staging): cached layers are reused, a cold build takes minutes"
-  IMAGE="$P-backend:prod"; STAGING="$P-backend:staging"
-  build --build-context oliva=scripts/oliva --target prod -t "$IMAGE" backend
+  # prod through Compose, so the image tested IS the image `verify` and the deploys build: Compose
+  # labels its images, and the labels change the ID, so a plain `docker build` of the same target
+  # was another image, and the verdict never applied to the one deployed (measured, phase C step 6).
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml build -q backend >/dev/null \
+    || die "the prod backend does not build (docker compose -f docker-compose.yml -f docker-compose.prod.yml build backend)"
+  IMAGE="$(docker compose -f docker-compose.yml -f docker-compose.prod.yml config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
+  [[ -n "$IMAGE" ]] || die "cannot tell the prod backend's image name from the compose files"
+  STAGING="$P-backend:staging"
   build --build-context oliva=scripts/oliva --target staging -t "$STAGING" backend
 fi
 # Every image must exist (locally or pullable) before anything is judged: a missing one made
@@ -523,16 +538,96 @@ else
   result FAIL K8 recommended "unknown: K3 failed with a plain URL. If the backend needs URL parameters, rerun with --db-url-suffix to test the rest"
 fi
 
-# ── Declared clauses ──────────────────────────────────────────────────────────────
-result DECLARED D1 declared "trusted proxies, backend half: declared, not tested here (verified for the default at release)"
-result DECLARED D2 declared "in-flight draining on SIGTERM: declared, not tested here (verified for the default at release)"
+# ── D1: trusted proxies, backend half, through the staging image's probe (since 1.13.0) ─────
+# An exec, not a request: inside a Docker network no peer has a public address. The probe boots
+# the backend with its real configuration and says which client address it resolves.
+if [[ -z "$STAGING" ]]; then
+  result DECLARED D1 declared "trusted proxies: declared, not tested (no --staging image: the probe lives there)"
+else
+  d1a=0; d1_priv="$(dc run --rm --no-deps -T --entrypoint oliva-probe seed client-ip 172.19.0.5 6.6.6.6 2>"$TMP/d1.err")" || d1a=$?
+  if (( d1a != 0 )) && grep -qF 'executable file not found' "$TMP/d1.err"; then
+    result DECLARED D1 declared "trusted proxies: declared, not tested (the staging image has no oliva-probe; recommended: docs/oliva/backend-contract.md)"
+  else
+    d1b=0; d1_pub="$(dc run --rm --no-deps -T --entrypoint oliva-probe seed client-ip 8.8.8.8 6.6.6.6 2>>"$TMP/d1.err")" || d1b=$?
+    d1_priv="$(tr -d '\r' <<< "$d1_priv" | sed -n '$p')"; d1_pub="$(tr -d '\r' <<< "$d1_pub" | sed -n '$p')"
+    if (( d1a || d1b )); then
+      result FAIL D1 mandatory "trusted proxies: oliva-probe exited $d1a / $d1b"; tail_of "$TMP/d1.err" 4
+    elif [[ "$d1_priv" != 6.6.6.6 ]]; then
+      result FAIL D1 mandatory "trusted proxies: a request from the gateway's network (172.19.0.5) carrying X-Forwarded-For 6.6.6.6 resolves to '$d1_priv': the gateway is not trusted, every client looks like the gateway"
+    elif [[ "$d1_pub" != 8.8.8.8 ]]; then
+      result FAIL D1 mandatory "trusted proxies: a request from a PUBLIC peer (8.8.8.8) forging X-Forwarded-For 6.6.6.6 resolves to '$d1_pub': anyone can choose their IP (login throttling)"
+    else
+      result PASS D1 mandatory "trusted proxies: from the gateway's network the header is trusted (6.6.6.6); from a public peer the forgery is dropped (8.8.8.8)"
+    fi
+  fi
+  if [[ -f backend/public/index.php ]] && grep -q 'setTrustedProxies' backend/public/index.php; then
+    result FAIL D1x recommended "public/index.php sets trusted proxies itself: D1 boots the kernel and does not run that code, so it cannot vouch for it"
+  fi
+fi
+
+# ── D2: draining, the staging image as a server (since 1.13.0) ──────────────────────────
+if [[ -z "$STAGING" ]]; then
+  result DECLARED D2 declared "draining: declared, not tested (no --staging image)"
+else
+  dc --profile probes up -d --no-deps staging-server probe > "$TMP/d2-up.log" 2>&1 || true
+  deadline=$((SECONDS + HEALTH_WAIT))
+  while :; do
+    fetch http://staging-server:80/health
+    [[ "$F_CODE" == 200 ]] && break
+    (( SECONDS >= deadline )) && break
+    sleep 1
+  done
+  fetch "http://staging-server:80/_oliva/slow?ms=1"
+  if [[ "$F_CODE" != 200 ]]; then
+    result DECLARED D2 declared "draining: declared, not tested (the staging image does not serve /_oliva/slow: ${F_CODE:-no answer}; recommended)"
+  else
+    ( probe curl -sS -m 25 -w '\n%{http_code}\n' "http://staging-server:80/_oliva/slow?ms=5000" > "$TMP/d2.out" 2>&1 ) &
+    d2pid=$!
+    sleep 1
+    t0="$(now_ms)"; dc --profile probes stop -t "$GRACE" staging-server >/dev/null 2>&1; t1="$(now_ms)"
+    wait "$d2pid" || true
+    d2ex="$(docker inspect -f '{{.State.ExitCode}}' "$(dc --profile probes ps -aq staging-server)" 2>/dev/null)"
+    d2code="$(sed '/^$/d' "$TMP/d2.out" | sed -n '$p')"
+    if [[ "$d2code" == 200 ]] && grep -q 'slept' "$TMP/d2.out" && [[ "$d2ex" != 137 ]]; then
+      result PASS D2 mandatory "draining: a 5 s request in flight when SIGTERM arrived completed (200); the server stopped in $(( t1 - t0 )) ms, exit $d2ex"
+    else
+      result FAIL D2 mandatory "draining: SIGTERM 1 s into a 5 s request: the request got '${d2code:-nothing}' (expected 200 after 5 s), the server exit $d2ex in $(( t1 - t0 )) ms. Every deploy would cut requests in flight"
+      tail_of "$TMP/d2.out" 3
+    fi
+  fi
+  ep_p="$(docker image inspect -f '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' "$IMAGE" 2>/dev/null)"
+  ep_s="$(docker image inspect -f '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' "$STAGING" 2>/dev/null)"
+  if [[ "$ep_p" != "$ep_s" ]]; then
+    result FAIL D2x recommended "prod and staging start different commands ($ep_p vs $ep_s): D2 is measured on staging and may not hold in prod"
+  fi
+fi
+
+# The verdict, kept for `./oliva verify` and `doctor` (since 1.13.0): tied to the image's ID, not its
+# tag, so a rebuilt image is never taken for a tested one. Gitignored machine state (.oliva/), like
+# audit-state. Only a run that reached its verdict writes it (an interrupted run leaves the old one).
+write_verdict() {
+  local verdict="$1" dir=".oliva"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  {
+    echo "verdict=$verdict"
+    echo "date=$(date -u +%FT%TZ)"
+    echo "image=$IMAGE"
+    echo "image_id=$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)"
+    echo "staging=${STAGING:-}"
+    echo "staging_id=$( [[ -n "${STAGING:-}" ]] && docker image inspect -f '{{.Id}}' "$STAGING" 2>/dev/null)"
+    printf '%s' "$VERDICT_LINES"
+  } > "$dir/conformance-state.tmp" && mv "$dir/conformance-state.tmp" "$dir/conformance-state"
+}
 
 echo
 if (( MANDATORY_FAIL )); then
+  write_verdict NOT_CONFORMANT
   echo "   NOT CONFORMANT: a mandatory clause failed. The contract: docs/oliva/backend-contract.md"
   exit 1
 elif (( MANDATORY_SKIP )); then
+  write_verdict INCOMPLETE
   echo "   INCOMPLETE: no mandatory clause failed, but at least one was not tested (SKIP above)."
   exit 2
 fi
+write_verdict CONFORMANT
 echo "   CONFORMANT: every mandatory clause passed. The contract: docs/oliva/backend-contract.md"

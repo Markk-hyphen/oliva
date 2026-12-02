@@ -14,27 +14,40 @@
 #   [queue]       messages routed to an asynchronous transport have a worker to consume them
 #                 (profile `queues`), or OLIVA_QUEUE_CONSUMER=external says they are consumed
 #                 elsewhere (scripts/lib/queue-guard.sh). Not to be confused with prod-worker.
-#   [backend]     static, before `up`: the app answers GET /health (since 1.11.0 the backend's
-#                 healthcheck; without the route `up --wait` can never pass), and every service
-#                 builds a target its Dockerfile has, with the `oliva` context it needs (1.12.0).
-#                 Same guards as the deploys (scripts/lib/backend-guard.sh)
+#   [backend]     static, before `up`: every service builds a target its Dockerfile has, with the
+#                 `oliva` context it needs (1.12.0). Same guard as the deploys (scripts/lib/backend-guard.sh)
+#   [mounts]      static, before `up`: every bind-mount source of the dev and prod stacks exists, and
+#                 none is an empty root-owned directory Docker made (since 1.13.0, scripts/lib/bind-guard.sh)
 #   [up]          docker compose up -d --build --wait (respeta COMPOSE_PROFILES del .env)
 #   [php-version] el PHP que CORRE coincide con el pin de backend/Dockerfile
-#   [health]      GET /health
+#   [health]      GET /health on the backend, from the gateway container (since 1.13.0: no tool needed
+#                 in the backend's image, the same for any backend)
 #   [worker-mode] the DEV backend runs FrankenPHP workers (since 1.11.0, like production): the
 #                 running config has a worker block. An empty FRANKENPHP_CONFIG in .env turns
 #                 it off silently; this makes that red
 #   [dev-cache]   no compiled Symfony cache older than a file it tracks within the same second
 #                 (Symfony checks in whole seconds; scripts/lib/backend-guard.sh)
 #   [mercure]     publish con JWT + suscriptor CON token recibe el update privado y
-#                 suscriptor anónimo NO (la regresión real de FrankenPHP 1.13.1)
-#   [migrations]  no hay migraciones pendientes
+#                 suscriptor anónimo NO (la regresión real de FrankenPHP 1.13.1). Since 1.13.0 the
+#                 publish leaves from the gateway container to the backend's MERCURE_URL, with the
+#                 hub's own key: the same for any backend
+#   [migrations]  no hay migraciones pendientes (default); custom: the last `migrate` run exited 0
 #   [app]         the repo is an initialized app (marker .oliva-app, AGENTS.md imports the
-#                 framework guide), or Oliva itself
+#                 framework guide), or Oliva itself. With backend=custom (1.13.0): its contract card
+#                 reads, and what it declares (scheduled tasks) matches this stack
 #   [schema]      doctrine:schema:validate (CMP lo saltea: drift conocido de pgvector)
-#   [phpunit]     suite completa (antes: scripts/lib/test-db.sh crea y migra la base de test
-#                 si algún test usa el kernel; sin esos tests no hace nada)
+#   [tests]       `oliva-test` in the dev backend (the contract's Tests hook, since 1.13.0; the
+#                 default's runs PHPUnit, preparing the test database when a test boots the kernel).
+#                 Absent: WARN "no tests declared". Was `phpunit`: OLIVA_VERIFY_SKIP=phpunit still skips it
+#   [conformance] backend=custom only (1.13.0): the ./oliva conformance verdict for the prod image just
+#                 built. PASS conformant, FAIL a mandatory clause failed, WARN not tested for this image
+#
+# Results: PASS, FAIL, SKIP, WARN (says something, fails nothing). Under backend=custom the steps that
+# read PHP say `SKIP <step> (backend=custom: outside Oliva's net)`, and a closing line names them.
 #   [prod-build]  buildea las imágenes de prod (composer --no-dev, dump-env, vite build)
+#   [gate]        the image gate on the prod image just built (since 1.13.0, scripts/lib/image-gate.sh):
+#                 every command its services run exists, no oliva-seed/probe in prod, GET /health
+#                 answers with no database, SIGTERM stops it. The deploys run the same before `down`
 #   [prod-worker] worker mode de FrankenPHP prendido en prod: la imagen hornea
 #                 FRANKENPHP_CONFIG y el .env de este checkout no lo pisa a vacío.
 #   [ci-build]    rebuildea el backend con el driver buildx del CI (docker-container). SOLO
@@ -50,18 +63,35 @@ source "$(dirname "$0")/../lib/upgrade-guards.sh"
 source "$(dirname "$0")/../lib/env-check.sh"
 source "$(dirname "$0")/../lib/queue-guard.sh"
 source "$(dirname "$0")/../lib/backend-guard.sh"
+source "$(dirname "$0")/../lib/bind-guard.sh"
 require_repo_root
 [[ -f .env ]] || die "falta .env → ./oliva env init"
 
 SKIP=" ${OLIVA_VERIFY_SKIP:-} "
+[[ "$SKIP" == *" phpunit "* ]] && SKIP+="tests "     # the step's name before 1.13.0
 RESULTS=()
 FAILED=0
+BACKEND_SLOT="$(oliva_slot backend)" || die "fix .oliva-app first."
+CUSTOM_OWN=()
 
+# step <name> <function>: PASS, FAIL, or WARN when the function set STEP_WARN (an exit code cannot
+# say it: PHPUnit exits 2 on errors, which must stay a FAIL).
+STEP_WARN=0
 step() {
   local name="$1"; shift
   if [[ "$SKIP" == *" $name "* ]]; then RESULTS+=("SKIP  $name"); return 0; fi
   info "[$name]"
-  if "$@"; then RESULTS+=("PASS  $name"); else RESULTS+=("FAIL  $name"); FAILED=1; fi
+  STEP_WARN=0
+  if "$@"; then
+    if (( STEP_WARN )); then RESULTS+=("WARN  $name"); else RESULTS+=("PASS  $name"); fi
+  else RESULTS+=("FAIL  $name"); FAILED=1; fi
+}
+# A step that reads the default backend (PHP, Symfony, FrankenPHP): skipped, out loud, under a custom one.
+step_default() {
+  if [[ "$BACKEND_SLOT" == custom ]]; then
+    RESULTS+=("SKIP  $1 (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=("$1"); return 0
+  fi
+  step "$@"
 }
 
 be() { docker compose exec -T backend "$@"; }
@@ -86,6 +116,10 @@ do_app() {
     done
     [[ "$(head -1 AGENTS.md 2>/dev/null)" == "@docs/oliva/agent-guide.md" ]] \
       || { warn "AGENTS.md does not import the framework guide: its first line must be @docs/oliva/agent-guide.md"; return 1; }
+    if [[ "$(oliva_slot backend)" == custom ]]; then
+      echo "backend=custom (backend/CONTRACT.md)"
+      backend_card_guard docker compose || return 1
+    fi
   elif [[ -e docs/roadmap.md ]]; then
     echo "Oliva itself"
   else
@@ -96,21 +130,45 @@ do_app() {
 # Plus the builds of the dev and prod stacks: every target exists, every `oliva` context is
 # passed (build_guard). The deploys run the same checks before `down`.
 do_backend() {
-  backend_health_guard || return 1
   build_guard docker compose || return 1
   build_guard docker compose -f docker-compose.yml -f docker-compose.prod.yml || return 1
-  echo "GET /health route present; every build target and build context resolves (dev, prod)"
+  echo "every build target and build context resolves (dev, prod)"
+}
+do_mounts() {
+  bind_guard docker compose || return 1
+  bind_guard docker compose -f docker-compose.yml -f docker-compose.prod.yml || return 1
+  echo "every bind-mount source exists (dev, prod)"
 }
 do_up()         { docker compose up -d --build --wait; }
-do_health()     { be curl -fsS http://localhost/health && echo; }
+# From the gateway container (busybox wget in Oliva's own image): no curl, no shell needed in the
+# backend's image, the same for any backend. Host: localhost, as the healthcheck sends it.
+do_health() {
+  local tmp body code ct
+  tmp="$(mktemp)"
+  body="$(docker compose exec -T gateway wget -S -q -O - -T 5 --header 'Host: localhost' http://backend/health 2>"$tmp")" || true
+  code="$(sed -n 's/^ *HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p' "$tmp" | sed -n '$p')"
+  ct="$(sed -n 's/^ *[Cc]ontent-[Tt]ype: *//p' "$tmp" | sed -n '$p' | tr -d '\r')"
+  rm -f "$tmp"
+  if [[ "$code" == 200 && "$ct" == application/json* ]]; then echo "$body"; return 0; fi
+  warn "GET /health on the backend (from the gateway) = ${code:-no answer} ${ct} (expected 200 application/json)"
+  return 1
+}
 # From the host, through the gateway: proves the three routes the gateway owns
 # end up at the right place with the right content type. /gateway-health is
 # answered locally (the healthcheck relies on it); /health comes back as JSON
 # (frontend answering HTML there was the bug 1.9.0 fixes); the CSP header must
-# be present so a missing policy in prod is loud. GATEWAY_PORT lets a second app
-# publish on a different port in dev.
+# be present so a missing policy in prod is loud. The port is the one THIS stack's gateway
+# publishes, asked to Compose (friction X23: `${GATEWAY_PORT:-80}` of the calling shell ignored a
+# GATEWAY_PORT set in .env, so a second app's verify tested the first app's gateway on :80).
+gw_base() {
+  local hp
+  hp="$(docker compose port gateway 80 2>/dev/null | sed -n 1p)"
+  [[ -n "$hp" ]] || { warn "this stack's gateway publishes no port for 80 (is it up?)"; return 1; }
+  echo "http://localhost:${hp##*:}"
+}
 do_gateway() {
-  local base="http://localhost:${GATEWAY_PORT:-80}" code ct body hdr
+  local base code ct body hdr
+  base="$(gw_base)" || return 1
   # /gateway-health
   read -r code ct < <(curl -s -o /tmp/v-gw.out -w '%{http_code} %{content_type}' "$base/gateway-health")
   body="$(cat /tmp/v-gw.out)"
@@ -126,7 +184,7 @@ do_gateway() {
   # CSP header present (missing = the gateway stopped owning the policy).
   hdr="$(curl -sI "$base/" | tr -d '\r' | grep -i '^content-security-policy:' | sed -n 1p)"
   [[ -n "$hdr" ]] || { warn "no Content-Security-Policy header through the gateway"; return 1; }
-  echo "/gateway-health ok; /health JSON; / HTML; CSP present"
+  echo "/gateway-health ok; /health JSON; / HTML; CSP present (this stack's gateway, $base)"
 }
 do_worker_mode() {
   be curl -fsS http://localhost:2019/config/apps/frankenphp | grep -q '"workers":\[{' \
@@ -134,10 +192,49 @@ do_worker_mode() {
   echo "FrankenPHP worker mode on (dev, like production)"
 }
 do_dev_cache() { dev_cache_stale_check || return 1; echo "Symfony caches fresh"; }
-do_migrations() { be bin/console doctrine:migrations:up-to-date; }
+do_migrations() {
+  if [[ "$BACKEND_SLOT" == default ]]; then be bin/console doctrine:migrations:up-to-date; return; fi
+  # A custom backend: Oliva cannot read its migrations; the contract's proof is migrate's exit.
+  local cid code
+  cid="$(docker compose ps -aq migrate 2>/dev/null)"
+  [[ -n "$cid" ]] || { warn "migrate has not run in this stack"; return 1; }
+  code="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+  [[ "$code" == 0 ]] || { warn "the last migrate run exited $code: docker compose logs migrate"; return 1; }
+  echo "the last migrate run exited 0 (whether migrations are pending is your backend's to check)"
+}
 do_schema() { be bin/console doctrine:schema:validate; }
-do_phpunit()    { scripts/lib/test-db.sh && be php vendor/bin/phpunit; }
+# The contract's Tests hook. Whether it exists is told by the runtime's own message, not by the exit
+# code: an oliva-test that exists and fails with 127 inside is a failure, not "no tests declared".
+do_tests() {
+  local tmp rc=0
+  tmp="$(mktemp)"
+  be oliva-test 2>&1 | tee "$tmp" || rc=${PIPESTATUS[0]}
+  if (( rc != 0 )) && grep -qF "executable file not found in \$PATH" "$tmp"; then
+    rm -f "$tmp"
+    echo "no tests declared: the dev image has no oliva-test (recommended clause, docs/oliva/backend-contract.md)"
+    STEP_WARN=1; return 0
+  fi
+  rm -f "$tmp"
+  return $rc
+}
+# Under backend=custom: the ./oliva conformance verdict for the prod image just built.
+do_conformance() {
+  local img out rc=0
+  img="$(docker compose -f docker-compose.yml -f docker-compose.prod.yml config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
+  [[ -n "$img" ]] || { warn "cannot tell which image is the prod backend's"; return 1; }
+  out="$(oliva_conformance_status "$img")" || rc=$?
+  echo "$out"
+  case $rc in 0) return 0 ;; 2) STEP_WARN=1; return 0 ;; *) return 1 ;; esac
+}
 do_prod_build() { docker compose -f docker-compose.yml -f docker-compose.prod.yml build backend frontend gateway; }
+# The default: every profile, since its image carries every command a backend-image service can
+# run. A custom backend: the profiles this checkout turns on, like the deploys, since its image only
+# needs the commands of the services it uses (what the card declares; the guards check they match).
+do_gate() {
+  local prof=(--profile '*')
+  [[ "$BACKEND_SLOT" == custom ]] && prof=()
+  "$(dirname "$0")/../lib/image-gate.sh" docker compose -f docker-compose.yml -f docker-compose.prod.yml "${prof[@]}"
+}
 
 # Tras el prod-build: worker mode tiene que quedar prendido en prod. Dos mitades, las dos
 # guards de lib/upgrade-guards.sh (deploy*.sh corre las mismas en el host):
@@ -197,21 +294,26 @@ jwt() {
 }
 
 do_mercure() {
-  local key pub sub marker gw
-  gw="http://localhost:${GATEWAY_PORT:-80}/.well-known/mercure"
-  key="$(be printenv MERCURE_JWT_SECRET | tr -d '\r')"
-  [[ -n "$key" ]] || { warn "MERCURE_JWT_SECRET vacía en el backend"; return 1; }
+  local key pub sub marker gw url
+  gw="$(gw_base)/.well-known/mercure" || return 1
+  # The hub's own key (it signs and checks), and the URL the backend publishes to, as Compose resolves it.
+  key="$(docker compose exec -T realtime printenv MERCURE_PUBLISHER_JWT_KEY | tr -d '\r')"
+  [[ -n "$key" ]] || { warn "MERCURE_PUBLISHER_JWT_KEY is empty in the realtime hub"; return 1; }
+  url="$(docker compose config 2>/dev/null | _ec_service_env backend | awk -F'\t' '$1 == "MERCURE_URL" { print $2 }')"
+  url="${url:-http://realtime/.well-known/mercure}"
   pub="$(jwt "$key" '{"mercure":{"publish":["*"]}}')"
   sub="$(jwt "$key" '{"mercure":{"subscribe":["*"]}}')"
   marker="oliva-verify-$RANDOM$RANDOM"
-  # Subscribe THROUGH THE GATEWAY from the host (browser → gateway → hub). Publish straight
-  # to the hub from inside the backend (backend → hub, the relay's own path). Two subscribers
-  # (token / anonymous); a PRIVATE update must reach only the token holder.
+  # Subscribe THROUGH THE GATEWAY from the host (browser → gateway → hub). Publish from the gateway
+  # container to the backend's MERCURE_URL (the same URL, from the same network, as the backend's
+  # own publish; since 1.13.0 not from inside the backend, whose image may have no curl or shell).
+  # Two subscribers (token / anonymous); a PRIVATE update must reach only the token holder.
   curl -sN --max-time 5 -H "Authorization: Bearer $sub" "$gw?topic=oliva/verify" > /tmp/v-auth.out &
   curl -sN --max-time 5 "$gw?topic=oliva/verify" > /tmp/v-anon.out &
   sleep 1
-  be sh -c 'curl -fsS -X POST -H "Authorization: Bearer $1" -d topic=oliva/verify -d "data=$2" -d private=on \
-              "${MERCURE_URL:-http://realtime/.well-known/mercure}" >/dev/null' _ "$pub" "$marker" || { wait; warn "el hub rechazó el publish (publisher_jwt / MERCURE_URL)"; return 1; }
+  docker compose exec -T gateway wget -q -O /dev/null -T 5 --header "Authorization: Bearer $pub" \
+    --post-data "topic=oliva/verify&data=$marker&private=on" "$url" \
+    || { wait; warn "the hub refused the publish, or $url did not answer (MERCURE_URL / the hub's key)"; return 1; }
   wait
   if ! grep -q "$marker" /tmp/v-auth.out; then warn "el suscriptor con token NO recibió el update privado (por el gateway)"; return 1; fi
   if grep -q "$marker" /tmp/v-anon.out; then warn "un suscriptor ANÓNIMO recibió un update privado"; return 1; fi
@@ -222,24 +324,31 @@ step env         do_env
 step app         do_app
 step queue       do_queue
 step backend     do_backend
+step mounts      do_mounts
 step up          do_up
-step php-version do_php_version
+step_default php-version do_php_version
 step health      do_health
-step worker-mode do_worker_mode
-step dev-cache   do_dev_cache
+step_default worker-mode do_worker_mode
+step_default dev-cache   do_dev_cache
 step gateway     do_gateway
 # The hub is its own service (profile `realtime`). No hub in this stack, nothing to test.
-if docker compose ps --services 2>/dev/null | grep -qx realtime; then step mercure do_mercure
+if grep -qx realtime <<< "$(docker compose ps --services 2>/dev/null)"; then step mercure do_mercure
 else RESULTS+=("SKIP  mercure (realtime profile off)"); fi
 step migrations  do_migrations
-step schema      do_schema
-step phpunit     do_phpunit
+step_default schema do_schema
+step tests       do_tests
 step prod-build  do_prod_build
-step prod-worker do_prod_worker
-if fork_has_extensions; then step ci-build do_ci_build
+step gate        do_gate
+step_default prod-worker do_prod_worker
+if [[ "$BACKEND_SLOT" == custom ]]; then RESULTS+=("SKIP  ci-build (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
+elif fork_has_extensions; then step ci-build do_ci_build
 else RESULTS+=("SKIP  ci-build (php-extensions.txt vacío)"); fi
+[[ "$BACKEND_SLOT" == custom ]] && step conformance do_conformance
 
 echo
 echo "── verify: $(basename "$PWD") ──"
 printf '   %s\n' "${RESULTS[@]}"
+if (( ${#CUSTOM_OWN[@]} )); then
+  echo "   backend=custom: ${#CUSTOM_OWN[@]} checks are your backend's own, outside Oliva's net: ${CUSTOM_OWN[*]}"
+fi
 exit $FAILED

@@ -52,6 +52,14 @@ services:
 
   # The server, with the image's own default command. No restart policy: a backend that
   # dies is a result, and a restart would hide it.
+  # The staging image as a server, for the draining probe (D2, since 1.13.0): only started for it.
+  staging-server:
+    image: ${OLIVA_CF_STAGING_IMAGE:?set by conformance.sh}
+    <<: *backend-env
+    environment:
+      APP_ENV: staging
+    restart: "no"
+    profiles: ["probes"]
   backend:
     image: ${OLIVA_CF_IMAGE:?set by conformance.sh}
     <<: *backend-env

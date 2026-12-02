@@ -4,7 +4,7 @@
 > [`E-backend-slot-runbook.md`](E-backend-slot-runbook.md)). Phase B ✅ released in **1.12.0**
 > (2026-11-20, CI green on the branch, run 44810961331; decisions QB1–QB4, runbook
 > [`E-backend-slot-runbook-b.md`](E-backend-slot-runbook-b.md)). Phase C: step 0 done (inventory,
-> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions QC1–QC9 taken (2026-11-27), runbook [`E-backend-slot-runbook-c.md`](E-backend-slot-runbook-c.md) ·
+> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions QC1–QC10 taken (2026-11-27; QC10 from step 6), runbook [`E-backend-slot-runbook-c.md`](E-backend-slot-runbook-c.md) ·
 > Branch `feat/backend-slot` · **Origin:** roadmap item 2, "The backend: the
 > hardest slot", and friction X16 (the phase-3 probe of `E-unbundle-roles.md`). Written
 > 2026-11-20 against `main` at `6230607` (1.10.0), after reading the code, measuring the
@@ -335,6 +335,7 @@ Each one is to be decided with the maintainer, point by point. "Found" is the ev
 | QC7 | The C3 probe: an exec or an HTTP route, and how a replacement offers it | The exec form works for the trusted-proxy clause with zero surface (spike). SIGTERM in flight needs HTTP | **decided**, see "Decisions for phase C" |
 | QC8 | The backend-tied family under a replacement (Q2 in detail): Oliva-owned overlays with PHP-shaped values (I13) and the dev override (I12) | prod and staging set `APP_ENV`, mount `/app/config/jwt`, run `supercronic` | **decided**, see "Decisions for phase C" |
 | QC9 | The proof, and the release | Phase B's positive control (a Python backend) was scratch and is gone. Q5 asks to re-run the phase-3 probe at the end | **decided**, see "Decisions for phase C" |
+| QC10 | The realtime relay under a custom backend (found in step 6, C6-F4) | The `realtime` profile starts the hub and `realtime-relay`, which runs `oliva-relay` from the backend image and waits for a healthy backend. A custom backend that publishes straight to `MERCURE_URL` (no queue) has no `oliva-relay`: with `realtime` on, the relay never starts (measured: `up --wait` fails); the gate catches it before `down` | **decided (b)**, see "Decisions for phase C" |
 
 ### Decisions for phase C (the maintainer's)
 
@@ -349,6 +350,7 @@ Each one is to be decided with the maintainer, point by point. "Found" is the ev
 | QC7 (2026-11-27) | The probe for the two declared clauses | **The probes live where the seed lives**: in the staging and dev images, **absent from prod by construction** (no environment switch; the QC5 gate checks they are absent from prod, like `oliva-seed`). **D1** (the backend trusts `X-Forwarded-For` only from the gateway's private network): an executable `oliva-probe client-ip <peer> <xff>` printing the client address the framework resolves; an exec, because no request inside a Docker network can come from a public address. **D2** (SIGTERM lets a request in flight finish): `GET /_oliva/slow?ms=N`, answered by the real server after N ms; the gateway never routes `/_oliva` to the backend. For the default both are Oliva's files under `backend/frankenphp/`, copied only into the staging and dev stages, never the app's `src/` or `public/` in the repository. For a replacement, **recommended**: present, the clause is tested; absent, "declared, not tested" on every run. Conformance runs them against the `--staging` image it already takes, and they become PASS/FAIL instead of DECLARED. Measured: D1 spike (step 0) and D2-1/D2-2. **Two warnings so neither limit is silent:** (a) D1 boots the kernel and skips `public/index.php`; the default's tools warn when `public/index.php` calls `setTrustedProxies` itself ("D1 does not see that code"), and the contract says a probe tests only the path it exercises. (b) D2 is measured on staging and assumes the same server as prod (true for the default, whose staging is built from prod, and for the QC3 scaffold, whose stages are aliases of `app`); conformance compares the `ENTRYPOINT`/`CMD` of the prod and staging images and, when they differ, says on every run that D2 may not hold in prod |
 | QC8 (2026-11-27) | Oliva's overlays and the dev override under a custom backend | **(1) `init --backend=custom` writes a clean dev override** for the backend-image services: no PHP bind mounts, no `user:`, no FrankenPHP variables, `target: dev` kept, and **explanations in the file itself**: why the PHP mounts are gone, how to mount the app's own source for hot reload, and what is lost without it. A rule for the whole phase: everything `init` writes explains itself (the override, the Dockerfile, the card). **(2) Two layers against broken bind mounts.** (a) Structural: every bind mount in Oliva's compose files (the dev override, prod, staging) is written in the long syntax with `bind: create_host_path: false`, so even a plain `docker compose up`, outside every Oliva script, fails loudly instead of creating a root-owned directory (B14–B16); the implementation proves a fresh clone + `env init` + `up` still works (no mount may rely on Docker creating its source). (b) A slot-neutral guard, `bind_guard`, in `doctor`, `verify` and the deploys: a missing source of an active service, or one that is a root-owned directory with no file at any depth (Docker-made), is an error with its cause and fix. It catches what (a) cannot: short-syntax mounts the app adds itself, and damage already done. It protects default apps too. `sync.sh` also says so when a merge touches the backend blocks of a custom app's override. Proven B0–B13. **(3) Prod and staging overlays stay** (O4/O5: harmless); the contract states what every backend-image service receives: `APP_ENV`, the JWT keys read-only at `/app/config/jwt` (so a custom image keeps nothing there), `supercronic` under `cron`. Moving the JWT mount would break default apps for an unmeasured risk. **(4) Every service receiving the whole `.env`** (the custom backend gets Symfony secrets it does not use; the default has the same shape) goes to the friction log, not this phase |
 | QC9 (2026-11-27) | The proof and the release | **A control backend that is not lost**: `tests/custom-backend/` in Oliva's repository, a project path (in `project-paths.txt`, never reaches an app): a Python backend honouring the whole contract (`/health`, `/api`, a real idempotent and concurrency-safe `oliva-migrate` against Postgres, `oliva-seed` and `oliva-test` in staging/dev, `oliva-probe client-ip`, `/_oliva/slow`, draining on SIGTERM, a filled card). **A new CI job, `custom-backend`**: on every push, an app born with `init --backend=custom` gets the control backend and runs `verify` and `conformance` (none of the maintainer's apps uses a custom backend: without it the support rots unnoticed). **End to end, by the real path**: E1 birth, E2 fill, E3 `verify`/`doctor`, E4 `conformance`, E5 prod and staging deploys in the shared-infra simulation (the real `deploy.sh`, the gate before `down`, the staging seed), E6 sync from a later simulated Oliva that changes the backend and moves a file out of it, E7 a default app unchanged, **E8 rehearsal on throwaway copies of the three apps** (sync to 1.13.0 + `verify`: `create_host_path: false`, `bind_guard` and the gate can hit an app's own mounts). Plus every new guard's negative controls on the final code, the phase-3 probe re-run (Q5), the whole battery repeated with the final version after each round of fixes, and the QC5 gate watch reviewed before release. **Release 1.13.0** (minor): labelled actions expected for default apps (`[merge]` the override in long syntax; `[local, guard: bind-mounts]`); `verify`'s `phpunit` becomes `tests`, and `OLIVA_VERIFY_SKIP`/`OLIVA_CI_SKIP` keep accepting `phpunit`. **Order**: branch `feat/backend-slot-c`, one commit per step, each with its proof: state + card + `init`; slot rule; gate + `bind_guard` + `env check` + declarations; slot-aware `verify`/`doctor`/CI + `oliva-test`; probes; override; contract and docs; the proof, then the release. Runbook: `E-backend-slot-runbook-c.md` |
+| QC10 (2026-11-27) | The realtime relay under a custom backend (found in step 6) | **(b): the relay gets a profile of its own, `realtime-relay`**; `realtime` is the hub alone. Why not (a), a no-op `oliva-relay` in custom images: it would be a stopgap written into the contract and copied into every custom Dockerfile, to be taken out again by the `absent` work; the split is what `absent` needs anyway (a hub with no relay, or neither), so it is not done twice. Cost, stated: one line of compose, the realtime guard (a default app publishing through the bus needs both profiles; a relay with no hub is an error for any backend), `init --demo` and CI turn on both, and default apps that use realtime get **a labelled upgrade action with a guard** (without the guard their relay would stop in silence and updates pile up) |
 
 ### QC4 measurements (2026-11-27)
 
@@ -458,6 +460,290 @@ was checked against `jq` on the same config first.
 | B14 | **structural**: long syntax with `bind: create_host_path: false`, source missing | `up` fails, nothing created | `invalid mount config … bind source path does not exist`, rc 1, nothing on the host |
 | B15 | control: the short syntax used today, source missing | — | `up` rc 0, **a root-owned directory created**, no word |
 | B16 | long syntax `false`, source present | up | rc 0 |
+
+## Phase C results
+
+**Step 0 (2026-11-27).** Branch `feat/backend-slot-c`. PF1 (four stacks pass after `env init`), PF3
+(birth after the cut) and PF5 (lint rejects a `slot:` part) re-run: unchanged. `./oliva verify`
+baseline: 16 PASS, `ci-build` SKIP (no extensions).
+
+**Step 1 — the state, the card, the birth (2026-11-27).** `./oliva init --backend=default|custom`
+(`scripts/oliva/init.sh`): a custom birth removes `backend/` and `docs/examples/*.php.example`, writes
+`backend/Dockerfile` (one `app` stage that fails until filled, aliases `prod`/`staging`/`dev`) and
+`backend/CONTRACT.md` from `scripts/oliva/templates/backend-custom/`, a `.env.backend` without the
+FrankenPHP/Caddy variables, `backend=custom` in the marker, and prints the price. `env init` under
+custom leaves out Oliva's `backend` manifest rows (`OLIVA_MANIFEST_SKIP_SLOTS`, the app's own manifest
+read whole) and the JWT pair, and creates the empty `secrets/jwt/` (PF2, confirmed). The card parser
+`oliva_card_read` (`scripts/lib/backend-slot.sh`): 14 clauses (5 mandatory, 6 recommended, 3
+declared) and 3 declarations, strict, CRLF tolerated. `--adopt --backend=custom` declares only.
+Test: `tests/init-custom.sh` (project path), births in clones of this checkout cut like `release`:
+**33 assertions, all PASS, 5 s**.
+
+| # | Case | Result |
+|---|---|---|
+| C1-1 | custom birth | `backend/` = scaffold only, no PHP/composer file outside `scripts/`, `.env.backend` clean, `secrets/jwt/` empty, no JWT pair, `APP_SECRET`/`JWT_PASSPHRASE` not generated while realtime and database secrets are, the price and the next steps printed, all committed, the card reads 14 + 3 pending, the unfilled build fails with the scaffold's message |
+| C1-2 | only `app` filled (busybox control) | `prod` has `oliva-migrate` and no `oliva-seed`; `staging` and `dev` both (QC3 measured again on the real template) |
+| C1-3 | 💥 card: `Status: finished`, a heading renamed, a declaration `maybe`, a declaration line deleted, the card deleted | each an error naming the line or the clause; the missing card says how to restore it |
+| C1-4 | card with CRLF / a clause marked done | read / read as done |
+| C1-5 | 💥 `--demo --backend=custom`, `--backend=python`, declaring custom on a default backend | refused, saying why, nothing written |
+| C1-6 | `--backend=default` and a plain birth | as before 1.13.0: the default backend, the JWT pair, generated secrets, no price text |
+| C1-7 | `--adopt --backend=custom` on a backend replaced by hand; again | declared (marker line, card, nothing deleted, committed, price shown); the second time "already declared". **First run failed:** the declaration ran before `render` was defined, and wrote the marker line before the card, so the crash left a half-declaration. Moved after the helpers, card first and marker line last |
+
+Regressions: `tests/sync-slot-rule.sh` 44/44 again; `./oliva env check` on Oliva unchanged; CI's
+`shell-pipes` check passes.
+
+**Step 2 — the slot rule (2026-11-27).** `scripts/oliva/slot-paths.txt`; `scripts/lib/backend-slot.sh`
+(self-contained: `oliva_slot`, `oliva_slot_states`, `oliva_slot_names`; any value other than
+`custom`/none is an error, never the default); `sync.sh` (`apply_slot_rule` after the identity rule,
+"moved out of a replaced slot", drift and the dependencies line leave the slot out, `locks` skips
+composer, the state is validated **before** the merge); `upgrade-guards.sh` (`slot: <slot>=default|custom`
+in labels: lint, pending filter); the notes `sync` shows mark an action for another state. Test:
+`tests/sync-slot-rule.sh` (project path), apps born from the release tags with this checkout's sync
+machinery copied in, the real `sync.sh start`: **43 assertions, all PASS, 17 s** (S1–S8: 39, S9: 4; the step's commit message says 44, a miscount of the `check` calls in the source, some of which run in a loop; S10 added in step 3 makes 45).
+
+| # | Scenario | Result |
+|---|---|---|
+| C2-1 | negative control, 1.12.0's `sync.sh` (M1) | conflicts in `backend/`, `dev-cache-heal.php` added in silence: reproduced |
+| C2-2 | custom 1.12.0 → 1.12.1 (M2) | 13 checks PASS: no conflict, `backend/` identical, ignored file and own code survive, the rest equals 1.12.1, block, message, drift, dependencies line, `locks` (SKIP composer, no "sin cambios" after it) |
+| C2-3 | clean merge, Oliva only adds a backend file (M3) | PASS ×6, the merge commit amended clean |
+| C2-4 | default app (M4) | PASS ×4: the rule does not fire. **First run: one FAIL that was the test's** (init removes the live demo, so a default app always differs from `release` on `LiveController.php`); the assertion now excludes that file |
+| C2-5 | custom 1.10.0 → 1.12.1 (M5) | PASS ×4, the moved file taken from Oliva |
+| C2-6 | 💥 add/add in `backend/` | the app keeps its own file |
+| C2-7 | 💥 `backend=python` in `.oliva-app` | refused before merging, the line named. **Found while writing the test:** the first version validated the state after the merge, which would have left the repository mid-merge; the check moved before it |
+| C2-8 | labels: lint accepts `slot: backend=default\|custom`; 💥 `backend=bogus` and 💥 an unknown slot rejected; pending: a default-only action is not pending in a custom app and is in a default one, and vice versa | PASS ×6 |
+| C2-9 | the notes: a default-only step shown **and marked** in a custom app, unmarked in a default app; a general step unmarked in both | PASS ×4 |
+
+Regressions: CI's `shell-pipes` check passes; in Oliva's repository `oliva_slot_states` is
+`backend=default`, `sync.sh pending` and `doctor` unchanged.
+
+**Step 5 — env check, declarations, card severities (2026-11-27).** `env check` under custom: Oliva's
+`backend` manifest rows left out, the backend announced as `custom` in full and quiet mode, the
+Symfony checks (JWT pair, trusted hosts, trusted headers) only for the default; the app's own
+`env.manifest` still checked. The QC1 hybrid warning. `queue_guard`/`realtime_guard` read the card's
+declarations under custom (`Uses queues: yes` becomes one asynchronous transport on the backend's
+`RABBITMQ_DSN`, so the existing checks apply unchanged: no worker, shared vhost, staging on
+production's queues). `backend_card_guard` (`scripts/lib/backend-slot.sh`): an unreadable card is an
+error, pending clauses warn (mandatory named, recommended and declared summarised), and
+`Runs scheduled tasks`. Wired into `verify` (step `app`), `doctor` (app section) and both deploys
+(before `build`). **As decided in QC5, `Runs scheduled tasks: yes` with `cron` off is an error**,
+while the default's crontab-with-cron-off stays a warning (`cron-guard.sh`): the default infers
+from a file, the custom backend declared it. Test: `tests/custom-guards.sh` (project path):
+**31 assertions, all PASS, 7 s**.
+
+| # | Case | Result |
+|---|---|---|
+| C5-1 | `env check`, custom: Oliva's placeholders left in `.env`, `secrets/jwt/` empty | rc 0, the backend announced (full and quiet), no JWT error |
+| C5-2 | 💥 a placeholder in the app's OWN backend secret (`env.manifest`); then `env init` | error naming it; generated, then passes |
+| C5-3 | default: unchanged; 💥 no JWT pair | passes; still the error |
+| C5-4 | hybrid: gateway upstream elsewhere with the default backend in the stack / upstream `backend:80` | warning naming the migrations, rc 0 / nothing |
+| C5-5 | queues: pending / 💥 yes + profile off / yes + on / 💥 yes on the external broker's default vhost (shared infra) / no + on | warns / QUEUES WITH NO CONSUMER naming the card / passes / SHARED VHOST / inconsistency warned |
+| C5-6 | realtime: pending / 💥 yes + off / yes + on / no + on | warns / REALTIME DECLARED WITH NO HUB / passes / warned |
+| C5-7 | scheduled tasks: pending / 💥 yes + `cron` off / yes + on / no + on; every mandatory clause done | warns / SCHEDULED TASKS DECLARED WITH NO SCHEDULER / passes / warned; no mandatory warning |
+| C5-8 | 💥 the card deleted: the three guards; `verify` (only `app`); `doctor` | all error; `app` FAIL; doctor shows `backend=custom` and the reader's error |
+| C5-9 | 💥 a real `deploy.sh` with the card deleted | aborted before `build`, **because of the card**. **First version of this assertion passed for any abort**: hardened to demand the card's message, it showed the abort came from the queue guard with a vague "cannot be read"; the queue and realtime guards now print the reader's own error (missing, and how to restore it) |
+| C5-10 | regressions: a default app's three guards; Oliva itself (the demo) with `realtime` off | silent; REALTIME USED WITH NO HUB, as before |
+
+Regressions: `sync-slot-rule` 45, `init-custom` 35, `bind-mounts` 34, `image-gate` 21, all PASS;
+`./oliva verify` on Oliva 18 PASS; `shell-pipes` passes.
+
+**Step 6 — slot-aware verify, doctor, CI; `oliva-test`; the verdict (2026-11-27).** `verify`: a `WARN`
+result (set by the step, never inferred from an exit code: PHPUnit exits 2 on errors), PHP steps
+`SKIP <step> (backend=custom: outside Oliva's net)` with a closing line naming them, `health` and
+`mercure` from the gateway container (the hub's own key, the backend's resolved `MERCURE_URL`),
+`migrations` per backend, `tests` running `oliva-test` (absent: WARN; the runtime's "executable file
+not found" message decides, so an `oliva-test` that exists and fails with 127 is a FAIL),
+`OLIVA_VERIFY_SKIP=phpunit` still skipping it, a `conformance` step for custom. The default's
+`oliva-test` (`backend/frankenphp/test.sh`, dev stage) replaces `scripts/lib/test-db.sh`.
+`conformance.sh` writes `.oliva/conformance-state` (verdict, image ID, one line per assertion),
+read by `oliva_conformance_status` (`backend-slot.sh`) in `verify` and `doctor`. `doctor`: SKIPs for
+custom, the UID from `/proc/<pid>` for both, the verdict line. `ci.yml`: a `Backend slot` step in
+four jobs (an unknown value fails the job), PHP steps for the default only, a notice listing what a
+custom run skipped, `oliva-test` for both, hadolint non-blocking on a custom `backend/Dockerfile`.
+Test: `tests/verify-slot.sh` (project path), full `verify` runs on a default and a custom app:
+**72 assertions, all PASS, 272 s**; actionlint clean.
+
+**What this step's tests found, beyond the plan:**
+
+| # | Finding | What was done |
+|---|---|---|
+| C6-F1 | **The verdict could never apply to the deployed image.** `./oliva conformance` (no argument) built prod with `docker buildx build`, `verify` and the deploys with `docker compose build`; Compose labels its images and the labels change the ID (measured: different IDs, same Dockerfile and target). `verify` would have said "not tested for this image" forever | conformance builds prod through Compose: same ID, measured (V11) |
+| C6-F2 | `verify`'s gate with `--profile '*'` demanded `oliva-consume`, `oliva-relay`, `supercronic` of a custom image that uses none of them | custom: the profiles this checkout turns on, like the deploys; the default keeps `'*'` (its image carries them all) |
+| C6-F3 | **A custom image without `HEALTHCHECK` fails after `down`**: `worker` and `realtime-relay` wait for `service_healthy`; `up` failed with "has no healthcheck configured" (measured). The gate did not look | the gate requires a `HEALTHCHECK` on the backend image and **runs it once** inside the container (catches one that calls a tool the image lacks); the scaffold and the card say so. It enforces the Server clause ("`/health` is the backend's healthcheck"). G21 (none), G22 (calls `curl`, absent) |
+| C6-F4 | **The relay under a custom backend**: the `realtime` profile starts the hub AND `realtime-relay`, which runs `oliva-relay` from the backend image; a custom backend that publishes straight to `MERCURE_URL` has none, and the card said it was needed only "if it publishes through a queue" | QC10, decided (b): step 6b |
+| C6-F5 | The CI slot step read `backend=python` as the default, silently (the scripts refuse it) | an unknown value fails the job, naming `.oliva-app` |
+| C6-F6 | Pre-existing (1.9.0): `verify` reads `GATEWAY_PORT` from the shell, not `.env` | friction X23, **fixed in this phase at the maintainer's request**: `gw_base` asks Compose (`docker compose port gateway 80`). Negative control: the old `verify` (from `main`) PASSED `gateway` with the app's own gateway stopped (it tested the other app on `:80`); the new one FAILS, and PASSES on `localhost:18110` once the gateway is back; twice in a row |
+
+| # | Case | Result |
+|---|---|---|
+| C6-1 | V1 default app, full `verify` (realtime on) | every step PASS (`tests` = PHPUnit through `oliva-test`, `mercure` published from the gateway), `ci-build` SKIP for its usual reason, no `phpunit` step, no conformance step, no custom line |
+| C6-2 | V2 💥 a failing test / a test that errors (PHPUnit 2) / `OLIVA_VERIFY_SKIP=phpunit` | FAIL / FAIL (not WARN) / SKIP |
+| C6-3 | V3 💥 backend stopped (health) / wrong `MERCURE_URL` / hub stopped; then the hub back | FAIL "no answer" / FAIL naming the URL / not PASS; PASS again (not flaky) |
+| C6-4 | V11 `./oliva conformance` on the default | CONFORMANT; state written (verdict, `image_id`, `K3=PASS`, `D1=DECLARED`); the same image ID as `verify`'s |
+| C6-5 | V5 custom app, full `verify` | rc 0; 11 steps PASS, 6 SKIP with the custom reason, `mercure` SKIP (realtime off), `tests` WARN, `conformance` WARN; the closing line names the 6 |
+| C6-6 | V6 custom `oliva-test` passes / 💥 fails / 💥 exists and exits 127 inside | PASS / FAIL / FAIL, not "no tests declared" |
+| C6-7 | V7 custom with the hub / 💥 hub stopped | `mercure` PASS from the gateway / not PASS |
+| C6-8 | V9 custom 💥 no `/health` | FAIL, the 404 named |
+| C6-9 | V8 the verdict: conformant / 💥 not conformant (K3) / 💥 conformant on another image / incomplete / 💥 unreadable | PASS / FAIL naming K3 / WARN / WARN / WARN, never PASS |
+| C6-10 | V10 doctor, custom | `backend=custom`, pending clauses, the verdict line; 4 SKIPs; UID from `/proc` with the custom note, no `HOST_UID` advice |
+| C6-11 | V12 doctor, default | "backend corre como tu UID (1000)" from `/proc`; Doctrine status; no custom line |
+| C6-12 | CI slot step, emulated: no marker / `custom` / `default` / 💥 `python` | false / true / false / the job fails, naming the file |
+| C6-13 | regressions: `image-gate` 23 cases (G21, G22 new), `sync-slot-rule` 45, `init-custom` 35, `bind-mounts` 34, `custom-guards` 31; `verify` and `doctor` on Oliva; `shell-pipes`; actionlint | all PASS |
+
+**Step 6b — the relay's own profile (QC10, 2026-11-27).** `realtime-relay` behind the profile
+`realtime-relay` (`docker-compose.yml`); `realtime_guard`: a default app publishing through the bus
+with the hub but no relay → REALTIME WITH NO RELAY (the upgrade guard), a relay with no hub → RELAY
+WITH NO HUB (any backend), a custom backend with `Publishes realtime: yes` needs the hub only;
+`init --demo` adds both profiles (each one if missing); CI's tests job and prod-config turn on both;
+the card, the custom override template and comments updated. Test additions: `custom-guards` 37
+(+6), `init-custom` 37 (+2).
+
+| # | Case | Result |
+|---|---|---|
+| C6b-1 | **Oliva's own checkout as an app being upgraded**: `.env` with `COMPOSE_PROFILES=realtime` (the demo publishes through the bus) | `realtime_guard` rc 1, REALTIME WITH NO RELAY, the fix named; after the upgrade action (`realtime,realtime-relay` in the local `.env`) rc 0, both services resolve |
+| C6b-2 | Oliva (demo): no profile / hub only / both / 💥 relay only; `realtime` alone no longer resolves the relay | NO HUB / NO RELAY / passes / RELAY WITH NO HUB; 0 and 1 relay services |
+| C6b-3 | custom: `Publishes realtime: yes` with the hub only / 💥 relay without hub | passes, no relay asked, none resolved / RELAY WITH NO HUB |
+| C6b-4 | `init --demo` | `COMPOSE_PROFILES=realtime,realtime-relay`, both services resolve |
+| C6b-5 | `tests/verify-slot.sh` (the default app on both profiles, the custom on the hub only), `./oliva verify` on Oliva (hub and relay running), `bind-mounts`, `sync-slot-rule` | 72, 18 PASS, 34, 45: all PASS; actionlint clean |
+
+**Step 7 — the probes D1 and D2 (2026-11-27).** The default: `backend/frankenphp/probe.php` + `probe.sh`
+(`oliva-probe client-ip <peer> <xff>`: boots `App\Kernel`, prints the client address Symfony
+resolves) and `slow.php` (`GET /_oliva/slow?ms=N`), copied into the `dev` and `staging` stages only;
+the backend Caddyfile maps `/_oliva/slow` to that file (in prod the file does not exist and Symfony
+answers 404, which the image gate checks). `conformance.sh`: D1 runs the probe with the staging image
+(private peer → the header's address, public peer → the peer's own), D2 starts the staging image as a
+server (`staging-server`, profile `probes` in the harness), sends a 5 s request and SIGTERMs it 1 s
+later; a probe that is offered and fails is a mandatory failure, an absent one is "declared, not
+tested"; the two warnings `D1x` (`public/index.php` sets trusted proxies itself) and `D2x` (prod and
+staging start different commands). Test: `tests/probes.sh` (project path): **14 assertions, all PASS,
+537 s**.
+
+| # | Case | Result |
+|---|---|---|
+| C7-0 | measured before wiring: D1 in the default staging image / prod; D2 route | `6.6.6.6` from the private peer, `8.8.8.8` from the public one; absent from prod (127). **`/_oliva/slow` answered 404**: the backend Caddyfile rewrites every non-file path to Symfony's `index.php`, and a directory is not a file. Fixed with an explicit `rewrite /_oliva/slow /_oliva/slow.php`: staging 200 after the wait, prod 404, `/health` unchanged in both |
+| C7-1 | P1 the default, no argument | CONFORMANT, D1 PASS, D2 PASS (the 5 s request completed across SIGTERM), no warning; the state carries `D1=PASS`, `D2=PASS` |
+| C7-2 | P2/P3 💥 the default's staging with `SYMFONY_TRUSTED_PROXIES=0.0.0.0/0` / `127.0.0.1/32` | D1 FAIL "PUBLIC peer … anyone can choose their IP", NOT CONFORMANT / D1 FAIL "the gateway is not trusted" |
+| C7-3 | P4 💥 `setTrustedProxies` added to `public/index.php` | WARN D1x |
+| C7-4 | P5 a Python replacement with correct probes | D1 PASS, D2 PASS. **First run: D2 FAILED, and it was right**: the "good" fixture did not drain (Python 3.7+'s `ThreadingHTTPServer` uses daemon threads, the process died with the request); the fixture now stops accepting and joins its request threads |
+| C7-5 | P6 💥 a server that exits at once on SIGTERM / P7 💥 a probe that always believes the header | D2 FAIL, the request cut / D1 FAIL, public forgery |
+| C7-6 | P8 no probe, no endpoint | D1 and D2 DECLARED "not tested", never PASS |
+| C7-7 | P9 💥 staging starting another command | WARN D2x. **First run: the warning was printed glued to the previous line** (the failed request's output had no trailing newline), so it was hard to read and the assertion missed it; the output now ends its lines |
+
+Regressions: `image-gate` 23 (the fixture now drains on SIGTERM), `verify-slot` 72 (its V11 now expects
+`D1=PASS`, `D2=PASS` in the default's verdict), `shell-pipes`: all PASS. CI's conformance job gives the
+staging image, so D1 and D2 run there for the default on every push.
+
+**Step 8 — the control backend and its CI job (2026-11-27).** `tests/custom-backend/backend/`: Python and
+`psql`, no framework, the whole contract (a real `oliva-migrate` under an advisory lock that fails at
+once on bad credentials, `oliva-seed` that replaces, `oliva-test`, `oliva-probe`, `/_oliva/slow` only
+where a file the staging and dev images carry exists, draining, `HEALTHCHECK`, request logs, the error
+envelope, a trusted-hosts check), its card filled (14 done, 3 `no`). `tests/custom-backend/ci.sh`: the
+path as CI runs it and as a person runs it (an app born from the checkout cut like `release`,
+`init --backend=custom`, the fixture copied **from the original checkout** with a guard for PF3's
+trap, `conformance`, then `verify` whose conformance step must PASS). CI job `custom-backend` runs that
+script, and says "not Oliva's own repository" in an app. `tests/custom-backend/negatives.sh`: the
+control broken one clause at a time.
+
+| # | Case | Result |
+|---|---|---|
+| C8-1 | the path, locally, as CI runs it | rc 0, 114 s: CONFORMANT, every K and D1, D2 PASS (K5: unreachable 61 s, wrong password 0 s); `verify`: 13 PASS, 7 SKIP with their reason, `conformance` PASS for the image it built. **First run stopped at the PF3 guard**, rightly so: it demanded an executable `oliva-migrate`, and the fixture's was not (`COPY --chmod` makes it so in the image): the guard now demands the file, the scripts got their bit |
+| C8-2 | 💥 nine breaks: `/health` renamed, migrate not idempotent, seed that adds, seed in prod, SIGTERM ignored, a server that drops requests on SIGTERM, a probe that believes every header, no `HEALTHCHECK`, a failing test; and the fixture missing (PF3) | each caught where expected (conformance for the contract's clauses, verify for the gate and the tests; the missing fixture before either). **First run: "migrate not idempotent" was NOT caught** — the control's own `oliva-migrate` ran `psql` under `set -u` without `-e`, so a failing second run printed "schema current" and exited 0: a silent failure in the control itself, which its negative control exposed. Fixed (`psql … || exit 1`); caught by K3 ("exited 0, then 1 on the second run"). **The full battery repeated on the final control: all ten caught where expected** |
+| C8-3 | a shallow clone (what `actions/checkout` makes) cloned again | works: no `fetch-depth: 0` needed |
+
+**A limit the suite keeps, now with an example:** a migrate that swallows its own errors and leaves the
+database unchanged passes K3 and K4 (it looks idempotent). The suite cannot put a failing migration into
+an image it did not build; the contract asks for "non-zero on any failure", and only the backend can
+honour it.
+
+**Step 9 — the contract and the docs (2026-11-27).** `docs/oliva/backend-contract.md`: the clauses
+table (the `HEALTHCHECK` in Server, the image gate as a check, the seed with nothing to seed, Tests and
+Probes as recommended clauses, D1 and D2 as the checks of the two declared clauses), what the overlays
+give every backend-image service, D1's and D2's limits, the queue/scheduler/realtime declarations, the
+relay's own profile, the combinations table, the suite's verdict and Compose-built prod image, and two
+new sections: "Your own backend" (the price, the path, `--adopt` as a declaration) and "What Oliva does
+not see". `docs/oliva/agent-guide.md` (custom backend and what 1.13.0 changed for every backend; realtime's
+two profiles; CI), `docs/oliva/qa-y-staging.md` (verify's steps), `docs/oliva/UPGRADING.md` `## 1.13.0 —
+unreleased` with four labelled actions (lint passes), `docs/roadmap.md`, `README.md`, friction X24 (every
+backend-image service receives the whole `.env`). A custom birth's README shows its own commands instead
+of `bin/console` (`init-custom` 38).
+
+**Step 3 — bind mounts (2026-11-27).** Every bind mount of Oliva's compose files (37 in the dev
+override, 4 in prod) in the long syntax with `bind: { create_host_path: false }`. `bind_guard`
+(`scripts/lib/bind-guard.sh`, self-contained) in `verify` (step `mounts`, static, before `up`),
+`doctor` ("bind mounts (dev)") and both deploys (before `build`, aborts). A custom birth writes its
+own dev override: every service not built from `backend/Dockerfile` copied from Oliva's override as
+it is, and the backend-image services from `scripts/oliva/templates/backend-custom/override-backend.yml.tpl`,
+which explains itself (no PHP mounts, no `user:`, `target: dev`, how to mount the source for hot
+reload in the long syntax and why). **A departure from the runbook, with its reason:** the runbook
+asked to derive the custom blocks by deleting lines from the default's; they would have kept
+comments about Symfony, so the backend blocks come from a template, and the one-source-of-truth
+concern (the frontend, gateway, database blocks drifting) is met by copying those verbatim at birth.
+`sync.sh` prints a notice when a merge changes the override in a custom app. Test:
+`tests/bind-mounts.sh` (project path): **34 assertions, all PASS, 15 s**.
+
+| # | Case | Result |
+|---|---|---|
+| C3-1 | the conversion: resolved config before and after, four stacks, every profile | the only change is `create_host_path` true → false on exactly the converted mounts (37/4/4/4). **First run of the staging stack compared two empty configs** (the harness touched `.env.staging.step3`, not `.env.staging`): redone against `HEAD` in a worktree |
+| C3-2 | B0 parser vs `jq`; every bind with `create_host_path: false`; `bind_guard` on the four default stacks | equal counts (37, 4, 4, 4), all false, PASS ×4 |
+| C3-3 | 💥 `phpunit.dist.xml` deleted / prod without `secrets/jwt` / a missing source with spaces, then created / control: root-owned directory with a file | exactly that one / reported / reported, then PASS / not reported |
+| C3-4 | 💥 the real override: `gateway/app.d` moved away, `up -d gateway` | `bind source path does not exist`, nothing created on the host, no container running |
+| C3-5 | custom birth: the override it writes | resolves; database, rabbitmq, realtime, frontend, gateway the same lines as Oliva's; backend-image services without bind mounts or `user:`, on `dev`; the explanations present; `bind_guard` passes on the four custom stacks (prod/staging thanks to PF2's empty `secrets/jwt/`) |
+| C3-6 | 💥 a custom app given Oliva's PHP override back; then the directories Docker would make | every missing source reported (17 = an independent `jq` oracle's 17); every Docker-made directory reported as such, nested `config/` included (17 = 17) |
+| C3-7 | S10 in `tests/sync-slot-rule.sh`: Oliva changes the override | notice in a custom app, none in a default one |
+| C3-8 | `./oliva verify` on Oliva | every step PASS, `mounts` new; the dev stack comes up with the long syntax |
+| C3-9 | prod stack really up with the long syntax (`up -d --build --wait`) | rc 0 in 26 s, `/health` answers |
+| C3-10 | a custom app born with `--backend=custom`, `app` filled with a Python server, its generated override, `up -d --build --wait` | rc 0 in 14 s, `migrate` exit 0, `/health` through the gateway; **0 root-owned files in `backend/`** (QC8 measured 14 with Oliva's override) |
+
+**The tests themselves had four defects, all found and fixed in this step:** (1) comparing resolved
+configs compared each app's generated secrets (now the override's lines); (2) a fixed "15" taken from
+QC8, where that app had `backend/src` (now an independent oracle); (3) an extracted block kept a
+trailing blank line; (4) **`cmd | grep -q` under `pipefail`**: `grep -q` closes the pipe at the first
+match, the writer gets SIGPIPE, the pipeline fails, and under `!` that is a **false PASS**. Every
+such assertion in the three phase-C tests now reads the whole output first; the product had one
+(`release.sh`'s label lint), fixed. Also: a broken test edit (`true || echo … && exit 1` exits 1).
+
+**Step 4 — the image gate (2026-11-27).** `scripts/lib/image-gate.sh`, an executable (its traps
+must not replace the deploys'), two modes: compose (what `verify` and the deploys call: every image
+built from the backend's Dockerfile, each service's resolved `command`/`entrypoint`, the backend's
+environment as Compose resolves it, the stack's gateway image as probe) and direct (`--image`, for
+tests). Wired into `deploy.sh` and `deploy-staging.sh` after `build`, before `down`, and into
+`verify` (step `gate`, every profile, after `prod-build`); `backend_health_guard` removed. Test:
+`tests/image-gate.sh` (project path, fixtures in `tests/image-gate/`): **21 cases, all as expected,
+139 s**.
+
+| # | Case | Result |
+|---|---|---|
+| C4-1 | G1–G12 of QC5 on the final code, plus G16 (`oliva-probe` in prod), G17 (prod serving `/_oliva/slow`) | as expected. **First run, one wrong expectation of the test:** G4 (`/health` needing the database) does not answer 500, it hangs resolving `database` past the probe's 3 s; the gate fails with "never answered … does /health wait for the database?", which names the real cause. The expectation now accepts either message |
+| C4-2 | G18 direct / G20 compose: a stack `command` that does not serve `/health` while the image's `CMD` would | fails: the resolved command is what gets started |
+| C4-3 | G19: SIGINT and SIGTERM mid-gate | stopped, "image gate interrupted", 0 containers and 0 networks left. **First run measured nothing:** a `cmd &` job of a non-interactive shell starts with SIGINT ignored, so the signal never arrived; now `timeout -s INT\|TERM` (a foreground process, like Ctrl-C) |
+| C4-4 | G13 / G13b: the default prod image through compose, no profile / every profile | PASS, 3 s; every profile checks `oliva-migrate`, `oliva-consume`, `oliva-relay`, `supercronic` |
+| C4-5 | G15: the default prod image with no environment | fails: "the server exited while starting", its refusal of empty secrets shown |
+| C4-6 | `./oliva verify` on Oliva | the same 16 steps as the baseline, every one PASS, plus `gate` PASS (2 s); no new SKIP |
+| C4-7 | real `deploy.sh` in the shared-infra simulation (default, `realtime` profile) | deploy OK, 29 s; gate 3 s before `down` (`oliva-migrate`, `oliva-relay`) |
+| C4-8 | 💥 the same, `/health` route renamed in the code (the build still succeeds) | **gate FAIL "answered 404: no /health route", deploy aborted before `down`; the old stack still answers `/health` through the gateway, the same backend container (same `StartedAt`); nothing of the gate left** |
+| C4-9 | real `deploy-staging.sh` in the simulation | OK, 29 s; gate 1 s (`oliva-seed` present), then the staging seed ran |
+
+**Step 10 — the proof, end to end (2026-11-27, first part: E1–E8).** On the step-9 code, by the real
+paths, every app a throwaway copy. Six defects found, five fixed in this step (the sixth is a friction
+entry); every fix proven with its positive case and its 💥.
+
+| # | Case | Result |
+|---|---|---|
+| E1–E4 | `tests/custom-backend/ci.sh` (birth `--backend=custom`, the control backend, `conformance`, `verify`), then `doctor` on the app | CONFORMANT; `verify` PASS with the six SKIPs named; gate 3 s; `doctor` names the slot, the verdict, SKIPs the PHP checks |
+| E5-1 | real `deploy.sh`, custom prod, shared-infra simulation | OK; gate 4 s before `down`; `/health` through the gateway. **Defect 1:** the post-deploy guard `worker-image` (FrankenPHP's) warned on every custom deploy. Fixed: `worker-image` and `worker-env` say nothing under custom (control: the same image with the marker removed still warns) |
+| E5-2 | real `deploy-staging.sh`, custom staging, `DATABASE_URL` copied from `.env.staging.example` | **Defect 2:** `migrate` failed, `invalid URI query parameter: "serverVersion"` (libpq): the example still carried Doctrine's parameters, and `~/infra`'s `provision-postgres.sh` prints that form. In prod the same failure comes **after `down`**. **Defect 3:** `deploy-staging.sh` never ran `env check`. Fixed: the example is a plain URL; under custom, `env check` errors on `?serverVersion=`/`charset=` in `DATABASE_URL`; `deploy-staging.sh` runs `env check` before `down`. 💥 prod `.env` with the parameter: aborted before `down`, the old stack serving; 💥 `.env.staging` with it: aborted; a default app with the parameter: still rc 0 |
+| E5-3 | custom staging, plain URL | OK; gate 3 s; `oliva-seed` ran; `/health` through the gateway |
+| E5-4 | 💥 custom prod with `/health` renamed | gate FAIL in 6 s naming the route, deploy aborted before `down`, the old stack answers |
+| E5-5 | default app born from this checkout: real `deploy.sh` (`realtime,realtime-relay`) and `deploy-staging.sh` | both OK; gate 3 s and 2 s; staging seeded; no FrankenPHP guard noise |
+| E6 | upstream `release` cut at 1.13.0, a custom app born there, then a synthetic 1.13.1: `backend/Dockerfile` changed, a backend file added, `dev-cache-heal.php` moved to `scripts/oliva/`, a gateway line | `sync.sh start`: the two conflicts (content, rename/delete) settled by the rule; `backend/` byte-identical; the ignored `backend/dev.local` survived; the moved file taken from Oliva; the gateway change in; `sync.sh verify` PASS, `conformance` WARN (no verdict for the new image, as designed) |
+| E7 | a default app unchanged | by `tests/verify-slot.sh` V1/V12 and `tests/sync-slot-rule.sh` S4 (in the battery) and E5-5 |
+| E8-viri | copy of the third app, 1.10.0 → 1.13.0 | conflicts: `composer.lock` (`sync.sh locks`) and the override where the app mounts `./plan/fixtures`, as PF4 predicted; resolved by the `[merge]` note (Oliva's blocks + the mount in long syntax). After `env init` (the 1.11.0 action, the pair moved from `backend/config/jwt`): `verify` all PASS, gate 3 s |
+| E8-fong | copy of finanzas-ong, 1.5.1 → 1.13.0, through the 1.7.0 crossing as documented (tooling first, `sync start`, `init --adopt`) | conflicts in `.env.example` and the override (the app's mailpit, `MAILER_DSN`, a scheduler healthcheck), all the app's own lines. **Defect 4:** `env init` rotated the public `POSTGRES_PASSWORD` and left `DATABASE_URL` on the old one (`env check` red): every `.env` written before 1.12.0 has the URL with `?serverVersion=15&charset=utf8`, which `env init` took for a URL pointed elsewhere. Fixed: the derived form plus a `?…` tail counts as derived. 💥 an external URL with parameters, and the derived form with another password: both left alone. Then the realtime guard asked for `realtime,realtime-relay` (the app publishes): `verify` all PASS, gate 2 s |
+| E8-crypto | copy of crypto-pulse, 1.5.1 → 1.13.0, same crossing, `queues,cron,realtime,realtime-relay` | conflicts in `.env.backend` (the pre-1.6.0 credentials and `MERCURE_URL=http://backend/…`), `.env.example`, `doctrine.yaml` (its `vector` mapping), `messenger.yaml` (its routes): Oliva's side plus the app's. Defect 4 again, fixed by the same change. `verify`: every step PASS but `schema`, the app's own known pgvector/HNSW drift (it runs with `OLIVA_VERIFY_SKIP=schema`); gate 3 s |
+| E8-all | **Defect 5:** PHPUnit warned on every run in all three apps (`.phpunit.result.cache`: permission denied). Dev runs as the host's user, `/app` is root's, so `cacheDirectory` could not be created and PHPUnit fell back to `/app`. Since 1.8.0, unseen | fixed in `oliva-test`: the cache goes to `var/cache/phpunit` (the user's bind mount) when `/app` is not writable; measured in the crypto copy: no warning, 18/18, the file on the host; the old script still warns |
+| E8-name | **Defect 6** (friction X25): a copy named like the app (`git clone ~/viri-engine <scratch>/viri-engine`) has the same project name: its build **overwrote the real app's `viri-engine-backend:dev/prod` and `-frontend:prod` tags**, and its `up` attached the real `viri-engine_db_data` volume. Nothing was written: `up` failed at create (no container started), the three tags were removed so the real app rebuilds from its own source on its next `up`; the copies were renamed `e8*`. `project-guard` only sees running containers | not fixed in this step |
+| battery | every suite again on the final code (`dc76adc`) | sync-slot-rule 45, init-custom 38, bind-mounts 34, custom-guards 37, image-gate 23, verify-slot 72, probes P1–P9, `ci.sh`, negatives 10/10, `./oliva verify` on Oliva: all PASS |
+| Q5 | the phase-3 probe of E-unbundle-roles re-run: an app born `--backend=custom` with the control backend, the frontend replaced by an nginx of the app's own | `/` from nginx, `/health` from the Python backend, `env check` shows `backend custom` and `frontend REPLACED`, `verify` PASS (named SKIPs), no Oliva file edited. X16 closed. **Finding X26 (open, since 1.9.0):** the `GATEWAY_*_UPSTREAM` knobs `.env.example` documents never reach the gateway; they work only in a compose file of the app's own, which is what the probe used |
+| X26 (step 10b) | the gateway's upstream knobs, fixed before the cut (decisions and tests: runbook C, step 10b) | the knobs reach the gateway in every stack and staging reads its own; `env check` stops a deploy on an upstream that goes nowhere; an external Mercure hub works end to end through the app's gateway. Three more found on the way: `env check` read `https://host` as a host named `https` (fixed), the realtime guards told the reader to point the knob at an external hub and then aborted anyway (fixed), and an upstream receives the client's `Host` (measured, documented: X28). X27 (no app service inside the production stack) recorded. Static suite 53/53, live suite 21/21, 12 blow-ups red |
 
 ## Phase B results
 

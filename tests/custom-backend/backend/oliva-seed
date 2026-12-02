@@ -1,0 +1,12 @@
+#!/bin/sh
+# oliva-seed for the control backend (staging and dev images only): replaces the data with three known
+# notes. Seeding twice leaves the same data.
+set -eu
+: "${DATABASE_URL:?DATABASE_URL is not set}"
+echo "oliva-seed: replacing the data with the control fixtures"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
+BEGIN;
+TRUNCATE notes RESTART IDENTITY;
+INSERT INTO notes (body) VALUES ('one'), ('two'), ('three');
+COMMIT;
+SQL

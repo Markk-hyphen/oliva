@@ -107,3 +107,14 @@ services:
   # (context, Dockerfile) is inherited from prod.yml.
   gateway:
     image: ${COMPOSE_PROJECT_NAME}-gateway:staging
+    # Staging's own upstream knobs, never production's (E-backend-slot step 10b). Staging and
+    # production read the same .env, and a production knob can only point out of the stack (an
+    # external host, another project's alias on proxy_net): inherited, it would send staging's
+    # traffic to production's backend and data, or subscribers to production's hub. Unset =
+    # Oliva's services. To mirror production on purpose, give the STAGING_ knob in .env the same
+    # value; `env check`
+    # announces both cases on every staging deploy.
+    environment:
+      GATEWAY_BACKEND_UPSTREAM: ${STAGING_GATEWAY_BACKEND_UPSTREAM:-backend:80}
+      GATEWAY_REALTIME_UPSTREAM: ${STAGING_GATEWAY_REALTIME_UPSTREAM:-realtime:80}
+      GATEWAY_FRONTEND_UPSTREAM: ${STAGING_GATEWAY_FRONTEND_UPSTREAM:-frontend:80}

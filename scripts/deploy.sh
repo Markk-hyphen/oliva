@@ -19,6 +19,7 @@ source "$(dirname "$0")/lib/upgrade-guards.sh"
 source "$(dirname "$0")/lib/env-check.sh"
 source "$(dirname "$0")/lib/queue-guard.sh"
 source "$(dirname "$0")/lib/backend-guard.sh"
+source "$(dirname "$0")/lib/bind-guard.sh"
 assert_not_staging_name "$APP_NAME"
 assert_project_owned_here "$APP_NAME"
 
@@ -80,16 +81,22 @@ if ! realtime_guard "${COMPOSE[@]}"; then
   exit 1
 fi
 
-# Backend (lib/backend-guard.sh): the healthcheck is the app's GET /health and the `up` below
-# waits for it. Without the route the backend never becomes healthy and the deploy would
-# fail after `down`; stop here instead, with the old stack serving.
-if ! backend_health_guard; then
+# A custom backend's card (lib/backend-slot.sh, since 1.13.0): unreadable, Oliva cannot tell what
+# the backend needs; declaring scheduled tasks with no scheduler, they would never run. What is
+# still pending only warns.
+if ! backend_card_guard "${COMPOSE[@]}"; then
   echo "!! DEPLOY ABORTED (see above). Nothing was stopped: the current stack is still running." >&2
   exit 1
 fi
 # Builds (lib/backend-guard.sh): a target the Dockerfile does not have, or a missing `oliva`
 # build context, fails the `up --build` below, after `down`. Static: stop here instead.
 if ! build_guard "${COMPOSE[@]}"; then
+  echo "!! DEPLOY ABORTED (see above). Nothing was stopped: the current stack is still running." >&2
+  exit 1
+fi
+# Bind mounts (lib/bind-guard.sh, since 1.13.0): a missing source fails the `up` below, after
+# `down` (long syntax), or becomes a root-owned directory hiding the image's files (short syntax).
+if ! bind_guard "${COMPOSE[@]}"; then
   echo "!! DEPLOY ABORTED (see above). Nothing was stopped: the current stack is still running." >&2
   exit 1
 fi
@@ -108,6 +115,18 @@ rm -rf docs/
 echo ">> build"
 if ! "${COMPOSE[@]}" build; then
   echo "!! DEPLOY ABORTED: the build failed. Nothing was stopped: the current stack is still running." >&2
+  echo "!! After the fix: SKIP_PULL=1 ./scripts/deploy.sh" >&2
+  exit 1
+fi
+
+# The image gate (lib/image-gate.sh, since 1.13.0), on the image just built, before `down`: every
+# command its services run exists, no seed in production, GET /health answers with no database,
+# SIGTERM stops it. Any of them failing would surface only after `down` (a service that never
+# starts, a backend never healthy) or never (a production image that can seed). Same for the
+# default backend and a custom one. It replaces 1.11.0's grep for a Symfony /health route.
+echo ">> image gate"
+if ! "$(dirname "$0")/lib/image-gate.sh" "${COMPOSE[@]}"; then
+  echo "!! DEPLOY ABORTED: the image about to be deployed fails the gate (above). Nothing was stopped: the current stack is still running." >&2
   echo "!! After the fix: SKIP_PULL=1 ./scripts/deploy.sh" >&2
   exit 1
 fi

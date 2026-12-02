@@ -30,15 +30,23 @@ scripts/oliva/verify.sh
 | `env` | el entorno que Compose **resuelve** es sano: ningún secreto faltante, placeholder o públicamente conocido, ninguno en un archivo trackeado ni en el frontend, y la clave JWT abre con su passphrase. Fix habitual: `./oliva env init` |
 | `up` | `docker compose up -d --build --wait` — todos los servicios llegan a healthy |
 | `php-version` | el PHP que **corre** coincide con el pin del `Dockerfile`, y el tag pinea un patch exacto |
-| `health` | `GET /health` devuelve OK |
-| `mercure` | el hub responde y `MERCURE_PUBLISHER_JWT_KEY` no está vacía |
+| `mounts` | (1.13.0) toda fuente de bind mount del stack existe, y ninguna es un directorio vacío de root que creó Docker |
+| `health` | `GET /health` devuelve 200 JSON, pedido desde el contenedor del gateway (sin herramientas en la imagen del backend) |
+| `mercure` | un update privado publicado al hub llega al suscriptor con token y no al anónimo |
 | `migrations` | `doctrine:migrations:up-to-date` — no quedan migraciones pendientes |
 | `schema` | `doctrine:schema:validate` — el schema real coincide con el mapeo |
-| `phpunit` | la suite de tests |
+| `tests` | (1.13.0, antes `phpunit`) `oliva-test` en el backend de dev: en el default prepara la base de test y corre PHPUnit. Sin `oliva-test`: WARN "no tests declared" |
 | `prod-build` | las imágenes de **producción** buildean (no solo las de dev) |
+| `gate` | (1.13.0) el gate de imagen sobre la imagen de prod recién construida: comandos presentes, sin seed ni sondas en prod, `/health` sin base, `HEALTHCHECK` que pasa, SIGTERM respetado. Los deploys corren el mismo antes de `down` |
 | `prod-worker` | worker mode de FrankenPHP queda prendido en prod (la imagen lo hornea y el `.env` no lo pisa) |
 | `queue` | messages routed to an asynchronous transport have a queue worker to consume them (not FrankenPHP's worker mode: that is `prod-worker`) |
 | `ci-build` | solo si `backend/php-extensions.txt` tiene extensiones: rebuild con el driver buildx del CI |
+| `conformance` | (1.13.0) solo con `backend=custom`: el veredicto de `./oliva conformance` para la imagen de prod actual. PASS / FAIL / WARN si no se probó esa imagen |
+
+Con `backend=custom` (1.13.0) los steps que leen el PHP del backend default (`php-version`,
+`worker-mode`, `dev-cache`, `schema`, `prod-worker`, `ci-build`) dicen
+`SKIP <step> (backend=custom: outside Oliva's net)`, y una línea final los nombra. Resultados
+posibles: PASS, FAIL, SKIP y WARN (avisa sin fallar).
 
 **Cada step es un incidente pasado convertido en assertion.** Eso explica por qué hay dos
 que parecen redundantes:
@@ -89,7 +97,7 @@ Es una **variable de repositorio** de GitHub, no un secret:
 gh variable set OLIVA_CI_SKIP --body schema
 ```
 
-Acepta `schema` y `phpunit`, con el mismo criterio que `OLIVA_VERIFY_SKIP`: la excepción
+Acepta `schema` y `tests` (o `phpunit`, su nombre anterior), con el mismo criterio que `OLIVA_VERIFY_SKIP`: la excepción
 se declara una vez y queda visible, en vez de que alguien conviva con un CI rojo.
 
 ---

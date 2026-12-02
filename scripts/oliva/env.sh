@@ -219,9 +219,14 @@ volume_of() { case "$1" in database) echo db_data ;; queue) echo rabbitmq_data ;
 
 # ── init ─────────────────────────────────────────────────────────────────────────
 cmd_init() {
-  local rows name slot kind rule why vol volrc target computed failed=0
+  local rows name slot kind rule why vol volrc target computed failed=0 bslot
   command -v openssl >/dev/null || die "openssl is required."
   command -v sha256sum >/dev/null || die "sha256sum is required."
+  # A custom backend (phase C): the default backend's variables (APP_SECRET, JWT_PASSPHRASE,
+  # SYMFONY_TRUSTED_HOSTS) and its JWT key pair are not the replacement's. Its own variables are
+  # declared in the app's env.manifest, and those are generated as usual.
+  bslot="$(oliva_slot backend)" || die "fix .oliva-app first."
+  [[ "$bslot" == custom ]] && export OLIVA_MANIFEST_SKIP_SLOTS="backend"
   rows="$(oliva_manifest_rows)" || die "fix the manifest and run again."
 
   FRESH=0
@@ -288,7 +293,10 @@ cmd_init() {
       src="${BASH_REMATCH[1]}"; t="${BASH_REMATCH[2]}"
       [[ -n "${CHANGED[$src]:-}" ]] && touched=1
     done
-    if [[ "$touched" == 1 && "${ENVV[$name]:-}" != "$(expand "$rule" OLDV)" ]]; then touched=0; fi
+    # A `?…` tail counts as derived too: every .env written before 1.12.0 has DATABASE_URL with
+    # Doctrine's `?serverVersion=15&charset=utf8` (E8: the password rotated, the URL kept the old one).
+    if [[ "$touched" == 1 && "${ENVV[$name]:-}" != "$(expand "$rule" OLDV)" \
+          && "${ENVV[$name]%%\?*}" != "$(expand "$rule" OLDV)" ]]; then touched=0; fi
     if [[ "$FRESH" == 1 || "$touched" == 1 || -z "${ENVV[$name]:-}" ]]; then
       computed="$(expand "$rule")"
       [[ "${ENVV[$name]:-}" == "$computed" ]] && continue
@@ -298,8 +306,14 @@ cmd_init() {
 
   if (( ${#CHANGED[@]} )); then write_env; fi
 
-  # 4. The JWT key pair, once the passphrase is final (it encrypts the private key).
-  (( failed )) || provision_jwt_keys
+  # 4. The JWT key pair, once the passphrase is final (it encrypts the private key). A custom
+  #    backend gets the directory only, empty: the prod and staging overlays mount it read-only
+  #    into every backend-image service, and a missing source makes `up` fail (E-backend-slot PF2).
+  if [[ "$bslot" == custom ]]; then
+    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=custom: the default's JWT keys are not yours; the overlays mount this directory)"; fi
+  else
+    (( failed )) || provision_jwt_keys
+  fi
 
   if (( ${#REPORT[@]} )); then
     printf '%s\n' "${REPORT[@]}"

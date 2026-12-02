@@ -24,6 +24,7 @@
 # ./env.manifest (the app's). Needs bash, awk, sha256sum and docker compose: it runs on
 # the host, where there is no jq.
 
+source "$(dirname "${BASH_SOURCE[0]}")/backend-slot.sh"
 OLIVA_MANIFESTS=(scripts/oliva/env.manifest env.manifest)
 OLIVA_PUBLIC_LIST="scripts/oliva/known-public-secrets.sha256"
 # Where the JWT private key can be. Since 1.11.0: ./secrets/jwt in every environment, made
@@ -33,16 +34,21 @@ OLIVA_JWT_KEYS=(secrets/jwt/private.pem backend/config/jwt/private.pem)
 # ── Manifests ────────────────────────────────────────────────────────────────────
 # Prints NAME<TAB>SLOT<TAB>KIND<TAB>VALUE for every variable; 1 (with the errors on
 # stderr) on a malformed line.
+# OLIVA_MANIFEST_SKIP_SLOTS="backend …": rows of OLIVA'S manifest in those slots are left out (a
+# replaced slot: the default's variables are not the replacement's). The app's own manifest is
+# always read whole: its variables are its replacement's.
 oliva_manifest_rows() {
-  local f rc=0
+  local f rc=0 skip
   for f in "${OLIVA_MANIFESTS[@]}"; do
     [[ -f "$f" ]] || continue
-    awk -v f="$f" '
+    skip=" "; [[ "$f" == "${OLIVA_MANIFESTS[0]}" ]] && skip=" ${OLIVA_MANIFEST_SKIP_SLOTS:-} "
+    awk -v f="$f" -v skip="$skip" '
       /^[[:space:]]*(#|$)/ { next }
       { sub(/[[:space:]]+#.*$/, "") }
       NF < 4 { printf "ERROR: %s:%d: expected NAME SLOT KIND VALUE\n", f, NR > "/dev/stderr"; bad = 1; next }
       $3 !~ /^(secret|stateful|derived|plain)$/ {
         printf "ERROR: %s:%d: unknown kind \"%s\" (secret, stateful, derived, plain)\n", f, NR, $3 > "/dev/stderr"; bad = 1; next }
+      index(skip, " " $2 " ") { next }
       { print $1 "\t" $2 "\t" $3 "\t" $4 }
       END { exit bad }' "$f" || rc=1
   done
@@ -126,8 +132,56 @@ _ec_slot_service() {
   esac
 }
 
-# The host portion of a GATEWAY_*_UPSTREAM value (`host` or `host:port`).
-_ec_upstream_host() { printf '%s' "${1%%:*}"; }
+# ── The gateway's upstreams (X26, E-backend-slot step 10b) ───────────────────────
+# _ec_upstreams <value> → one `host<TAB>port<TAB>scheme` per upstream of a GATEWAY_*_UPSTREAM value.
+# Caddy takes `host`, `host:port`, `scheme://host[:port]`, `[v6]:port`, and several of them separated
+# by spaces (load-balanced): measured with `caddy adapt`. Reading `${v%%:*}` took `https://x` for a
+# host named "https". A missing port is Caddy's: 443 for https, 80 otherwise.
+_ec_upstreams() {
+  local tok scheme host port
+  local -a toks=()
+  read -ra toks <<< "$1"
+  for tok in "${toks[@]}"; do
+    scheme=""; [[ "$tok" == *://* ]] && { scheme="${tok%%://*}"; tok="${tok#*://}"; }
+    tok="${tok%%/*}"
+    if [[ "$tok" =~ ^\[([^]]+)\](:([0-9]+))?$ ]]; then host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[3]}"
+    elif [[ "$tok" == *:* ]]; then host="${tok%:*}"; port="${tok##*:}"
+    else host="$tok"; port=""; fi
+    [[ -n "$port" ]] || { [[ "$scheme" == https ]] && port=443 || port=80; }
+    printf '%s\t%s\t%s\n' "$host" "$port" "$scheme"
+  done
+}
+
+# _ec_upstream_replaced <slot> <value> → prints the value's hosts and returns 0 when any of them is not
+# Oliva's service for that slot (the slot is REPLACED). Realtime still accepts `backend`: 1.9.0's default.
+_ec_upstream_replaced() {
+  local d h hosts="" any=1
+  case "$1" in backend) d=" backend " ;; realtime) d=" backend realtime " ;; *) d=" $1 " ;; esac
+  while IFS=$'\t' read -r h _; do
+    [[ -n "$h" ]] || continue
+    hosts+="${hosts:+ }$h"
+    [[ "$d" == *" $h "* ]] || any=0
+  done < <(_ec_upstreams "$2")
+  (( any == 0 )) && printf '%s' "$hosts"
+  return $any
+}
+
+# The stack a `config` output describes, from its gateway image tag: dev, prod or staging.
+_ec_stack_env() { _ec_service_block gateway | awk '/^    image:/ { n = split($2, a, ":"); print a[n]; exit }'; }
+
+# What each slot's route is, for messages.
+_ec_route() { case "$1" in backend) echo "/api and /health" ;; realtime) echo "/.well-known/mercure" ;; *) echo "/" ;; esac; }
+
+# _ec_realtime_hub CONFIG → prints where realtime subscribers go when it is not Oliva's hub (the
+# gateway's realtime upstream points elsewhere: an external hub, inferred like a backend outside the
+# stack). Empty and 1 otherwise. For the realtime guards (lib/queue-guard.sh).
+_ec_realtime_hub() {
+  local name val up=""
+  while IFS=$'\t' read -r name val; do
+    [[ "$name" == GATEWAY_REALTIME_UPSTREAM ]] && up="$val"
+  done < <(_ec_service_env gateway <<< "$1")
+  [[ -n "$up" ]] && _ec_upstream_replaced realtime "$up"
+}
 
 # ── The check ────────────────────────────────────────────────────────────────────
 env_check() {
@@ -135,7 +189,7 @@ env_check() {
   local cfg rows services name slot kind rule val why src t host svc line f up
   local -A RES=() FE=() GW=() RT=() FILEV=() SLOT_ERR=() SLOT_WARN=() SLOT_SEEN=()
   local -a slot_order=() global_err=() global_warn=()
-  local errors=0 leaked=""
+  local errors=0 leaked="" bslot
 
   _err()  { SLOT_ERR[$1]+="$2"$'\n'; errors=1; }
   _warn() { SLOT_WARN[$1]+="$2"$'\n'; }
@@ -144,7 +198,15 @@ env_check() {
     echo "!! env: there is no .env in $(basename "$PWD") → ./oliva env init" >&2
     return 1
   fi
-  rows="$(oliva_manifest_rows)" || { echo "!! env: fix the manifest errors above and run again." >&2; return 1; }
+  # A custom backend (phase C): Oliva's `backend` rows (APP_SECRET, JWT_PASSPHRASE,
+  # SYMFONY_TRUSTED_HOSTS) are the default backend's, not the replacement's. The app's own
+  # env.manifest is read whole: its backend variables are its replacement's.
+  bslot="$(oliva_slot backend)" || { echo "!! env: fix .oliva-app first." >&2; return 1; }
+  if [[ "$bslot" == custom ]]; then
+    rows="$(OLIVA_MANIFEST_SKIP_SLOTS=backend oliva_manifest_rows)" || { echo "!! env: fix the manifest errors above and run again." >&2; return 1; }
+  else
+    rows="$(oliva_manifest_rows)" || { echo "!! env: fix the manifest errors above and run again." >&2; return 1; }
+  fi
   # If Compose can't resolve the configuration there is nothing reliable to assert.
   if ! cfg="$("$@" config 2>/dev/null)"; then
     echo "!! env: could not resolve the configuration ($* config failed): not checked." >&2
@@ -170,21 +232,105 @@ env_check() {
   host="$(_ec_url_host "${RES[RABBITMQ_DSN]:-}")"
   [[ -n "$host" && "$host" != rabbitmq ]] && REPLACED[queue]="$host"
   # The gateway's "URL" per slot is GATEWAY_*_UPSTREAM resolved on the gateway
-  # service itself (not on the backend). A value whose host is not Oliva's
+  # service itself (not on the backend). A value with a host that is not Oliva's
   # default for that slot = REPLACED (the probe of E-unbundle-roles phase 3).
-  up="$(_ec_upstream_host "${GW[GATEWAY_BACKEND_UPSTREAM]:-}")"
-  [[ -n "$up" && "$up" != backend ]] && REPLACED[backend]="$up"
-  up="$(_ec_upstream_host "${GW[GATEWAY_REALTIME_UPSTREAM]:-}")"
-  # In 1.9.0 realtime still rides the backend; 1.10.0 moves this default to `realtime`.
-  [[ -n "$up" && "$up" != backend && "$up" != realtime ]] && REPLACED[realtime]="$up"
-  up="$(_ec_upstream_host "${GW[GATEWAY_FRONTEND_UPSTREAM]:-}")"
-  [[ -n "$up" && "$up" != frontend ]] && REPLACED[frontend]="$up"
+  # Staging fills those three from STAGING_GATEWAY_* (never production's knobs): every message
+  # names the variable this stack reads.
+  local stackenv knob_prefix="" gw_edge=standalone
+  stackenv="$(_ec_stack_env <<< "$cfg")"
+  [[ "$stackenv" == staging ]] && knob_prefix=STAGING_
+  _ec_service_block gateway <<< "$cfg" | grep -qE '^      proxy_net:' && gw_edge=shared
+  for slot in backend realtime frontend; do
+    up="${GW[GATEWAY_${slot^^}_UPSTREAM]:-}"
+    if up="$(_ec_upstream_replaced "$slot" "$up")"; then REPLACED[$slot]="$up"; fi
+  done
+
+  # The hybrid (E-backend-slot QC1): the gateway sends the backend's traffic elsewhere, while
+  # this stack still runs Oliva's own backend. It starts, and its one-shot `migrate` still applies
+  # migrations to DATABASE_URL, which nothing announces. No profile can switch it off yet (that is
+  # the `absent` state, later work), so a warning on every run, never an error.
+  if [[ -n "${REPLACED[backend]:-}" && "$services" == *" backend "* && "$bslot" == default ]]; then
+    global_warn+=("the gateway routes the backend to \"${REPLACED[backend]}\", but this stack still runs Oliva's default backend: it starts, and its migrate still applies migrations to DATABASE_URL → intended only during a move; otherwise set ${knob_prefix}GATEWAY_BACKEND_UPSTREAM back to backend:80 (or remove it)")
+  fi
+
+  # Where the gateway's routes go (X26, E-backend-slot step 10b). Since 1.13.0 a knob in .env reaches
+  # the gateway, so one that sat ignored for years, or a typo, now routes traffic. And no deploy tests
+  # a route through the gateway (`up --wait` waits for the backend's own healthcheck): a broken
+  # upstream would surface as 502s after `down`. So an upstream that goes nowhere is an error (the
+  # deploys stop first), and a knob that loses to something else is a warning.
+  if [[ "$services" == *" gateway "* ]]; then
+    local knob fval gval dflt where h p pv sv
+    for slot in backend realtime frontend; do
+      knob="${knob_prefix}GATEWAY_${slot^^}_UPSTREAM"
+      gval="${GW[GATEWAY_${slot^^}_UPSTREAM]:-}"
+      fval="${FILEV[$knob]:-}"
+      # The .env line lost: a literal in a compose file of this stack, or the shell.
+      if [[ -n "$fval" && "$fval" != "$gval" ]]; then
+        if [[ -n "$gval" && "$(printenv "$knob" 2>/dev/null)" == "$gval" ]]; then
+          global_warn+=("$knob=$fval in .env does not reach the gateway (it resolves \"$gval\"): your shell exports $knob, which wins over .env → unset it")
+        else
+          global_warn+=("$knob=$fval in .env does not reach the gateway (it resolves \"$gval\"): an \`environment:\` entry in a compose file sets it (docker-compose.override.yml?) → remove that entry, or the .env line")
+        fi
+      fi
+      # Oliva's own default for this stack: nothing to judge (a missing service is other guards' call).
+      case "$slot" in
+        frontend) if [[ "$stackenv" == dev ]]; then dflt=frontend:3000; else dflt=frontend:80; fi ;;
+        *) dflt="$slot:80" ;;
+      esac
+      [[ -z "$gval" || "$gval" == "$dflt" ]] && continue
+      if [[ "$fval" == "$gval" ]]; then where="in .env"; else where="(set by a compose file)"; fi
+      while IFS=$'\t' read -r h p _; do
+        [[ -n "$h" ]] || continue
+        if [[ "$services" == *" $h "* ]]; then
+          # The one port Oliva knows changes per stack: Vite's :3000 is dev only.
+          if [[ "$h" == frontend && "$stackenv" == dev && "$p" != 3000 ]]; then
+            global_err+=("$knob $where sends / to frontend:$p, but in dev the frontend is Vite on :3000: every page would answer 502 → remove the line (the default is right)")
+            errors=1
+          elif [[ "$h" == frontend && "$stackenv" != dev && "$p" == 3000 ]]; then
+            global_err+=("$knob $where sends / to frontend:3000, Vite's dev port, but this ${stackenv:-production} frontend listens on :80: every page would answer 502 → remove the line (the default is right)")
+            errors=1
+          fi
+        elif [[ "$h" == *.* || "$h" == *:* ]]; then
+          :   # an external host or an IP: announced as REPLACED; Oliva cannot reach it from here
+        elif [[ "$gw_edge" == shared ]]; then
+          global_warn+=("$knob $where sends $(_ec_route "$slot") to \"$h\", which is not a service of this stack: on shared infra it may be another project's alias on proxy_net, which cannot be checked before the stack is up → make sure that name exists there")
+        else
+          global_err+=("$knob $where sends $(_ec_route "$slot") to \"$h\", which goes nowhere: it is not a service of this stack, and a standalone gateway reaches only this stack's network (a typo, or a test left behind?) → fix it or remove it")
+          errors=1
+        fi
+      done < <(_ec_upstreams "$gval")
+    done
+
+    # Staging never inherits production's knobs (docker-compose.staging.yml). Say what that means
+    # whenever production replaces a slot, and say it every run when staging shares production's
+    # backend or hub on purpose: staging's traffic then reaches production's data or subscribers.
+    if [[ "$stackenv" == staging ]]; then
+      for slot in backend realtime frontend; do
+        pv="${FILEV[GATEWAY_${slot^^}_UPSTREAM]:-}"; sv="${FILEV[STAGING_GATEWAY_${slot^^}_UPSTREAM]:-}"
+        [[ -n "$pv" ]] || continue
+        _ec_upstream_replaced "$slot" "$pv" >/dev/null || continue
+        if [[ -z "$sv" ]]; then
+          global_warn+=("production routes $(_ec_route "$slot") to \"$pv\" (GATEWAY_${slot^^}_UPSTREAM); staging never inherits it and uses Oliva's $slot → to mirror production on purpose, set STAGING_GATEWAY_${slot^^}_UPSTREAM in .env")
+        elif [[ "$sv" == "$pv" && "$slot" != frontend ]]; then
+          global_warn+=("staging shares production's $slot \"$pv\" (STAGING_GATEWAY_${slot^^}_UPSTREAM = GATEWAY_${slot^^}_UPSTREAM): staging's $(_ec_route "$slot") traffic reaches that service → right only if it is not production's own")
+        fi
+      done
+    fi
+  fi
 
   # A URL that points at Oliva's own service while that service isn't in this stack goes
   # nowhere (shared infra with the standalone DATABASE_URL still in .env). The backend
   # would only find out at boot, after the old stack is down.
   if [[ "$(_ec_url_host "${RES[DATABASE_URL]:-}")" == database && "$services" != *" database "* ]]; then
     global_err+=("DATABASE_URL points at the local \"database\" service, but this stack doesn't run it (shared infra?) → set DATABASE_URL in .env to the external database")
+    errors=1
+  fi
+
+  # Doctrine's URL parameters under a custom backend (E5, 1.13.0): libpq and most non-PHP drivers
+  # refuse `?serverVersion=…`/`charset=…`, so `migrate` fails, and in a deploy that is after
+  # `down`. ~/infra's provision-postgres.sh still prints that form, so it is easy to paste.
+  if [[ "$bslot" == custom && "${RES[DATABASE_URL]:-}" =~ [?\&](serverVersion|charset)= ]]; then
+    global_err+=("DATABASE_URL carries Doctrine's ?${BASH_REMATCH[1]}=… parameter, which libpq and most non-PHP drivers refuse (your migrate would fail) → drop everything after the database name (postgresql://user:pass@host:5432/db)")
     errors=1
   fi
 
@@ -253,9 +399,21 @@ env_check() {
   # MERCURE_URL still pointing at the backend itself (the pre-1.10.0 default) makes the
   # backend publish to a path it no longer serves: updates go nowhere, silently. MERCURE_URL
   # has no credentials (scheme://host/path), so parse the host by expansion, not _ec_url_host.
-  if [[ "$services" == *" realtime "* ]]; then
-    local murl="${RES[MERCURE_URL]:-}"
-    murl="${murl#*://}"; murl="${murl%%/*}"; murl="${murl##*@}"; murl="${murl%%:*}"
+  local murl="${RES[MERCURE_URL]:-}"
+  murl="${murl#*://}"; murl="${murl%%/*}"; murl="${murl##*@}"; murl="${murl%%:*}"
+  if [[ -n "${REPLACED[realtime]:-}" ]]; then
+    # An external hub (step 10b): the gateway sends subscribers there, so the backend and the relay
+    # must publish there too. Left at Oliva's hub (or the backend itself), every update goes to a
+    # hub nobody listens to, with nothing failing. Only the default backend: a custom one names its
+    # own publish URL.
+    if [[ "$bslot" == default && "$services" == *" backend "* ]]; then
+      case "$murl" in
+        realtime|localhost|127.0.0.1|backend)
+          global_err+=("the gateway sends /.well-known/mercure to \"${REPLACED[realtime]}\", but MERCURE_URL still points at \"$murl\": subscribers would listen to one hub while the backend publishes to another → set MERCURE_URL to that hub's publish URL in .env.backend$([[ "$stackenv" == staging ]] && echo " (or .env.staging, which loads last)")")
+          errors=1 ;;
+      esac
+    fi
+  elif [[ "$services" == *" realtime "* ]]; then
     case "$murl" in
       localhost|127.0.0.1|backend)
         global_err+=("MERCURE_URL resolves to \"$murl\", but the hub is the \"realtime\" service → set MERCURE_URL to http://realtime/.well-known/mercure in .env.backend")
@@ -266,7 +424,7 @@ env_check() {
   # SYMFONY_TRUSTED_PROXIES=PRIVATE_SUBNETS is baked into the backend image.
   # SYMFONY_TRUSTED_HEADERS is left unset on purpose (= `for, port, proto`); an
   # EMPTY value makes Symfony throw at boot with no useful message. Flag it.
-  if [[ -n "${RES[SYMFONY_TRUSTED_HEADERS]+x}" && -z "${RES[SYMFONY_TRUSTED_HEADERS]:-}" ]]; then
+  if [[ "$bslot" == default && -n "${RES[SYMFONY_TRUSTED_HEADERS]+x}" && -z "${RES[SYMFONY_TRUSTED_HEADERS]:-}" ]]; then
     global_err+=("SYMFONY_TRUSTED_HEADERS is set to an empty value: Symfony throws at boot → remove the line (unset = the default: for, port, proto)")
     errors=1
   fi
@@ -276,7 +434,7 @@ env_check() {
   # production absolute URLs (password-reset links, redirects) are built from that header, so
   # a forged Host ends up in them. A warning, never an error: setting it wrong answers 400 to
   # every request, and only the app knows its domain.
-  if [[ "${RES[APP_ENV]:-}" == prod && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" \
+  if [[ "$bslot" == default && "${RES[APP_ENV]:-}" == prod && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" \
         && -z "${RES[SYMFONY_TRUSTED_HOSTS]:-}" ]]; then
     global_warn+=("SYMFONY_TRUSTED_HOSTS is empty in production: any Host header is accepted, and absolute URLs are built from it → set it in .env to your domain as a regex that also accepts localhost, e.g. SYMFONY_TRUSTED_HOSTS='^(localhost|example\\.org)\$'")
   fi
@@ -285,7 +443,7 @@ env_check() {
   # healthy, and a deploy (`up --wait`) fails AFTER `down`. An error, so the deploys stop first.
   # Bash ERE, case-insensitive, per comma-separated pattern (Symfony anchors each as {…}i);
   # a pattern bash cannot parse (PCRE-only syntax) is reported, not guessed.
-  if [[ -n "${RES[SYMFONY_TRUSTED_HOSTS]:-}" && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" ]]; then
+  if [[ "$bslot" == default && -n "${RES[SYMFONY_TRUSTED_HOSTS]:-}" && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" ]]; then
     local th_ok=0 th_unparsed=0 th_pat th_rc
     local -a th_pats=()
     IFS=',' read -ra th_pats <<< "${RES[SYMFONY_TRUSTED_HOSTS]}"
@@ -341,7 +499,7 @@ env_check() {
 
   # The key pair must exist: since 1.11.0 nothing generates it at boot, and without it the
   # backend starts fine and every login fails. Only where the default backend runs.
-  if [[ -n "${RES[JWT_PASSPHRASE]:-}" && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" \
+  if [[ "$bslot" == default && -n "${RES[JWT_PASSPHRASE]:-}" && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" \
         && ! -e "${OLIVA_JWT_KEYS[0]}" ]]; then
     if [[ -e "${OLIVA_JWT_KEYS[1]}" ]]; then
       global_err+=("the JWT key pair is still in ${OLIVA_JWT_KEYS[1]%/*}, where the backend no longer reads it (since Oliva 1.11.0) → ./oliva env init (it moves it, same keys)")
@@ -355,7 +513,7 @@ env_check() {
   # (`user:` in the override), and a root-owned 0600 key, left by a production stack before
   # 1.11.0, cannot be read: the backend starts and every login fails. The passphrase check
   # below would still pass, since it reaches a root-owned key through a root container.
-  if [[ -e "${OLIVA_JWT_KEYS[0]}" && ! -r "${OLIVA_JWT_KEYS[0]}" && "$services" == *" backend "* ]]; then
+  if [[ "$bslot" == default && -e "${OLIVA_JWT_KEYS[0]}" && ! -r "${OLIVA_JWT_KEYS[0]}" && "$services" == *" backend "* ]]; then
     if _ec_service_block backend <<< "$cfg" | grep -qE '^    user: "?[1-9]'; then
       global_err+=("${OLIVA_JWT_KEYS[0]} is not readable by you, and this stack's backend runs as you: every login would fail → ./oliva env init (it gives the directory back to you)")
       errors=1
@@ -369,7 +527,7 @@ env_check() {
   fi
 
   # The JWT private key must open with the passphrase the backend will get.
-  if [[ -n "${RES[JWT_PASSPHRASE]:-}" ]]; then
+  if [[ "$bslot" == default && -n "${RES[JWT_PASSPHRASE]:-}" ]]; then
     for f in "${OLIVA_JWT_KEYS[@]}"; do
       [[ -e "$f" ]] || continue
       if [[ ! -r "$f" ]] && ! docker version >/dev/null 2>&1; then
@@ -394,11 +552,17 @@ env_check() {
   for slot in "${!REPLACED[@]}"; do
     [[ -n "${SLOT_SEEN[$slot]:-}" ]] || { SLOT_SEEN[$slot]=1; slot_order+=("$slot"); }
   done
+  # A custom backend is announced even with no variables of its own: replaced must be loud.
+  if [[ "$bslot" == custom && "$services" == *" backend "* && -z "${SLOT_SEEN[backend]:-}" ]]; then
+    SLOT_SEEN[backend]=1; slot_order=(backend "${slot_order[@]}")
+  fi
 
   # ── Output ──
   local printed=0 state
   for slot in "${slot_order[@]}"; do
-    if [[ -n "${REPLACED[$slot]:-}" ]]; then
+    if [[ "$slot" == backend && "$bslot" == custom ]]; then
+      state="custom (your own backend): Oliva's backend variables (APP_SECRET, JWT_PASSPHRASE, SYMFONY_TRUSTED_HOSTS) and JWT keys are the default backend's, not checked; your backend's own come from env.manifest"
+    elif [[ -n "${REPLACED[$slot]:-}" ]]; then
       state="REPLACED (points at \"${REPLACED[$slot]}\", not Oliva's $(_ec_slot_service "$slot") service): its credentials and data are not checked by Oliva"
     elif [[ -n "${SLOT_ERR[$slot]:-}${SLOT_WARN[$slot]:-}" ]]; then state="default"
     else

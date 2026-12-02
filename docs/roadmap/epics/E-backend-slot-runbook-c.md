@@ -17,7 +17,7 @@ say out loud what is outside Oliva's net, the two declared clauses get probes, a
 in Oliva's repository keeps all of it from rotting. **An app that keeps the default** gets the image
 gate and the bind-mount checks (both measured on the default), and labelled upgrade actions.
 
-**State:** not started. Decisions taken and pre-flight done on 2026-11-27, on `main` at 1.12.1 (not
+**State:** implementation done: steps 0–9 and 6b (2026-11-27, results in the epic, "Phase C results"). Step 10 (the proof E1–E8, the three apps' rehearsal, the gate watch review, the release) waits for the maintainer. Decisions taken and pre-flight done on 2026-11-27, on `main` at 1.12.1 (not
 pushed at that time). Branch to create: `feat/backend-slot-c`.
 
 ## Decisions already taken (do not reopen)
@@ -44,7 +44,7 @@ to change, what happens if it is left as is, where the contract is. Informative,
 | # | Question | Result |
 |---|---|---|
 | PF1 | With `create_host_path: false`, does any of Oliva's mounts rely on Docker creating its source? | Fresh clone, all four stacks, every profile: **only `secrets/jwt`**, which `env init` creates. After `env init`, all four pass. Safe for the default |
-| PF2 | QC5 says `env init` makes no JWT pair for custom; QC8 makes the prod/staging JWT mount strict | **They collide**: a custom app's `up` would fail on the missing `secrets/jwt`. **Resolution (to confirm with the maintainer at step 1): under custom, `env init` creates the empty directory `secrets/jwt/`, no keys.** `bind_guard` accepts an empty directory the user owns (B12) |
+| PF2 | QC5 says `env init` makes no JWT pair for custom; QC8 makes the prod/staging JWT mount strict | **They collide**: a custom app's `up` would fail on the missing `secrets/jwt`. **Resolution, confirmed by the maintainer (2026-11-27): under custom, `env init` creates the empty directory `secrets/jwt/`, no keys.** `bind_guard` accepts an empty directory the user owns (B12) |
 | PF3 | Can CI give birth to an app from a checkout of `main`? | `init` refuses on a clone of `main` (correct). It works after cutting the project paths and committing, like `release.sh` does. **⚠ `tests/custom-backend/` will be a project path: the cut deletes it. The CI job copies it from the original checkout, never from the cut clone** |
 | PF4 | Do the three apps mount things of their own? | finanzas-ong, crypto-pulse: no. **viri-engine: `./plan/fixtures:/app/plan/fixtures:ro`** in the override's backend block (source tracked, so `bind_guard` passes), right where 1.13.0 rewrites the block in long syntax: expect a merge conflict there (E8) and name the case in the `[merge]` note |
 | PF5 | Does `release.sh` accept a new label part? | No: `etiqueta 'slot: backend=default' no reconocida`, rc 1. Loud, as it should be; step 2 extends it |
@@ -55,7 +55,9 @@ to change, what happens if it is left as is, where the contract is. Informative,
 2. Build it, prove the positive case, then **every 💥 of the step**, each one alone, restored after.
    A 💥 that does not turn red is a bug in the step, not in the test.
 3. Results go to the epic, a new section "Phase C results", one table per step (ids `C1-…`).
-4. **Never touch the real apps.** Throwaway copies under the session's scratch directory.
+4. **Never touch the real apps.** Throwaway copies under the session's scratch directory, **named
+   differently from the app**: the project name is the directory's, and a same-named copy retags the
+   app's images and attaches its volumes (friction X25).
 5. Whatever a step teaches about a QC goes back into the epic's QC rows.
 6. A prototype exists for steps 2, 3, 4 (sync rule, `bind_guard`, gate): it lived in a scratch
    directory and is gone. The epic has its specification and the implementation notes; rebuild
@@ -107,8 +109,7 @@ the scaffold; the refusals; the price.
   writes from `scripts/oliva/templates/backend-custom/`: `backend/Dockerfile` (one stage `app` that
   fails with "backend/Dockerfile is not filled yet…", aliases `prod`, `staging` (seed and probes go
   there), `dev`), `backend/CONTRACT.md`, `.env.backend` without FrankenPHP/Caddy variables, the marker
-  line. `env init` under custom: no JWT pair, **the empty `secrets/jwt/` directory** (PF2; confirm
-  with the maintainer first). Refuses `--demo`. `--adopt --backend=custom`: declares only (marker +
+  line. `env init` under custom: no JWT pair, **the empty `secrets/jwt/` directory** (PF2, confirmed). Refuses `--demo`. `--adopt --backend=custom`: declares only (marker +
   card if missing), refuses when `backend/Dockerfile` still has `frankenphp_upstream`.
 - The card: one section per clause, mandatory first, each with a `Status: pending|done` line and what
   the clause means in plain words; then the declarations (`Uses queues:`, `Publishes realtime:`,
@@ -232,7 +233,10 @@ recommended clauses (`oliva-test`, the probes), the seed with nothing to seed, w
 every backend-image service, the two probe limits, the image gate. `docs/oliva/agent-guide.md`,
 the README template, `docs/roadmap.md`, `docs/oliva/UPGRADING.md` `## 1.13.0` with labelled actions
 (`[merge]` the override in long syntax, naming an app's own mounts in that block; `[local, guard:
-bind-mounts]`), the friction log (every service receives the whole `.env`: QC8 (4)).
+bind-mounts]`; **QC10: `[local]`/`[host]`, guard `queue`: an app using realtime adds `realtime-relay`
+to `COMPOSE_PROFILES`**; `phpunit` → `tests` in `OLIVA_VERIFY_SKIP`/`OLIVA_CI_SKIP`, the old name still
+accepted; `scripts/lib/test-db.sh` gone, inside `oliva-test`), the friction log (every service
+receives the whole `.env`: QC8 (4)), and the agent guide's realtime section (two profiles).
 
 ## Step 10 — the proof, then the release
 
@@ -244,8 +248,120 @@ maintainer's call.
 
 | Where | Image | Gate time | Result | Notes |
 |---|---|---|---|---|
-| step 4, dev machine | default prod | | | |
-| E5 simulation | default prod | | | |
-| E5 simulation | custom prod | | | |
-| E5 simulation | custom staging | | | |
-| E8 copies | each app | | | |
+| step 4, dev machine (`verify`) | default prod, every profile | 2 s | PASS | 2026-11-27 |
+| step 4, dev machine (test) | default prod, compose | 3 s | PASS | |
+| step 4, simulation `deploy.sh` | default prod, `realtime` | 3 s | PASS | |
+| step 4, simulation 💥 | default prod, `/health` renamed | 6 s | FAIL as it should, old stack kept serving | |
+| step 4, simulation `deploy-staging.sh` | default staging | 1 s | PASS | |
+| E1 `ci.sh` (`verify`) | custom prod (control backend) | 3 s | PASS | |
+| E5 simulation | default prod | 3 s | PASS | `realtime,realtime-relay` |
+| E5 simulation | default staging | 2 s | PASS | then seeded |
+| E5 simulation | custom prod | 4 s | PASS | |
+| E5 simulation | custom staging | 3 s | PASS | then seeded |
+| E5 simulation 💥 | custom prod, `/health` renamed | 6 s | FAIL as it should, old stack kept serving | |
+| E6 (`sync.sh verify`) | custom prod after a synthetic 1.13.1 | 3 s | PASS | |
+| E8 copies | viri-engine / finanzas-ong / crypto-pulse | 3 s / 2 s / 3 s | PASS ×3 | one fong run failed for the right reason: `.env` with a public `JWT_PASSPHRASE` (my own test state), the image refused to start, the gate showed the refusal in 1 s |
+
+**Reviewed with the maintainer, 2026-11-27: approved as it is for 1.13.0**; it stays under watch on the
+first real deploys. Also decided before the cut: X26 (the `GATEWAY_*_UPSTREAM` knobs) is fixed in 1.13.0,
+with its tests and 💥, and phase C gets its `agent-commits.md` entry with the release.
+
+## Step 10b — X26: the gateway's upstream knobs (decided 2026-12-02)
+
+X26 (friction log): `GATEWAY_{BACKEND,REALTIME,FRONTEND}_UPSTREAM`, documented in `.env.example`
+since 1.9.0, never reach the gateway: it has no `env_file` (no secrets, on purpose) and no compose
+file interpolates them. Measured again with a prototype on a scratch copy before deciding.
+
+**What frames every decision below.** The deploys use a fixed list of `-f` files and the four
+production overlays are Oliva's (`owned-paths.txt`); the only compose file an app edits is
+`docker-compose.override.yml`, dev only. So in production the knob is the *only* way to replace a
+slot, and it can only point **out of the stack**: an external host, an IP, or, on shared infra,
+another project's alias on `proxy_net`. Running a service of the app's own *inside* the production
+stack (what the Q5 probe did in dev) is a separate, larger gap: friction X27, not in 1.13.0.
+
+The prototype (`${GATEWAY_*_UPSTREAM:-<default>}` in the base file, the dev frontend in the override)
+works in all four stacks; an empty value falls back to the default (`:-`); a literal in a later
+compose file wins over the knob; a shell export wins over `.env` (Compose's normal order).
+
+### Decisions
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | Staging interpolates the production `.env`: it would inherit an out-of-stack backend (staging on production's data, the incident the queues already had), hub or frontend | **Staging has its own knobs**, `STAGING_GATEWAY_{BACKEND,REALTIME,FRONTEND}_UPSTREAM`, interpolated in `docker-compose.staging.yml` with Oliva's defaults: safe by default, mirroring production is an explicit value. `.env.staging` cannot feed the gateway (it carries `DATABASE_URL`) |
+| 2 | A knob that sat ignored in a `.env` starts to take effect on upgrade; the deploy would not notice a broken one (`up --wait` waits for the backend's own healthcheck, never through the gateway) | **C:** `env check` errors when an upstream goes nowhere (deploys stop before `down`): a bare name that is not a service of a standalone stack; `frontend:3000` outside dev, `frontend:80` in dev. On shared infra a bare name may be another project's alias: warned, not checked. A dotted host or an IP is announced as `REPLACED`. Values equal to the stack's default are silent. **B:** a `[host]` action in `UPGRADING.md` for the one-time transition (a knob that worked by mistake now routes traffic) |
+| 3 | A knob in `.env` can still lose to a literal (an app's override, an extra `-f` in dev) or to a shell export | `env check` **warns** when the gateway resolves something else than the `.env` value, naming the cause (shell export, or an `environment:` entry). The point-1 announcement lives here too: on the staging stack (gateway image `-gateway:staging`), a `GATEWAY_*` knob with no `STAGING_` pair is announced ("staging routes X to <default>, production to Y"), and staging deliberately sharing production's out-of-stack backend or hub is announced on every run. Messages name the `STAGING_` variable on staging (the hybrid warning included) |
+| 4 | Custom apps and existing forks | Nothing in the template: `init --backend=custom` copies Oliva's gateway block as it is, and custom apps are born with the fix. A 3-way merge of a real fork's override (base v1.10.0) takes the line cleanly; its one conflict exists without the fix (long-syntax mounts). **Also fixed:** `sync.sh`'s `override_notice` compares only the blocks of the backend-image services, so a gateway-only change no longer tells a custom app to check its backend. `BACKEND_IMAGE_SERVICES` moves to `scripts/lib/backend-slot.sh`, one list for `init.sh` and `sync.sh` |
+| 5a | `realtime_guard` tells the reader to "point GATEWAY_REALTIME_UPSTREAM at" an external hub, but never reads that knob; `_rt_relay_without_hub` also refuses a relay without a local hub | **An external hub works:** an upstream for realtime that is not Oliva's counts as the hub (`REPLACED`, inferred like a backend outside the stack); both guards accept it and announce it on every run. `env check` then errors when `MERCURE_URL` still points at `realtime`, `localhost` or `backend` |
+| 5b | Docs | `.env.example` (no env-specific value to uncomment, the `STAGING_` knobs, a final newline), a new section of `docs/oliva/agent-guide.md` (none of it mentioned the knobs), `UPGRADING.md`, `backend-contract.md`, `roadmap.md`, `friction-log.md` (X26 fixed, X27 new), `env.manifest` and compose comments, the `realtime_guard` text. Older epics and runbooks stay as they are (record) |
+| 6a | `env check` parses an upstream as `${1%%:*}`: `https://api.example.com` gives `https` (a false error under C), `a:80 b:80` only `a`. Caddy accepts both (measured with `caddy adapt`: TLS to `:443`, load-balanced) | The parser strips the scheme and checks every upstream of the list |
+| 6b | Caddy forwards the client's `Host` to the upstream; an external service routing by `Host` answers 404 | **Measure (L7) and document** as a limit in the agent guide; a per-slot option is later work (friction log). Not changed: the stack's own backend needs the real `Host` |
+
+### Tests (each with its 💥: the protection removed in a copy, the test must go red)
+
+- **`tests/gateway-upstreams.sh`** (static: `docker compose config`, `env check`, the guards, on apps cut
+  like `release`): S1 every knob reaches the gateway in dev, prod, shared infra, staging · S2 the
+  defaults per stack, empty = default · S3 staging takes `STAGING_*` only · S4 the parser · S5–S6 the
+  rules of decision 2 · S7 the warnings of decision 3 · S8 the staging announcements · S9 the
+  external hub of 5a, both slot states, and its `MERCURE_URL` error · S10 the `[host]` action passes
+  `release.sh`'s lint and shows in `sync.sh pending`.
+- **`tests/sync-slot-rule.sh`**, extended: a gateway-only change keeps `override_notice` quiet, a
+  backend-block change still prints it.
+- **`tests/gateway-upstreams-live.sh`** (containers; the shared-infra simulation of a scratch copy,
+  never `~/oliva`): L1 dev and L2 standalone prod route `/` to a probe outside the stack · L3
+  `deploy.sh` routes to another project's alias on `proxy_net` and prints `REPLACED` · L4
+  `deploy-staging.sh` serves its own without `STAGING_*`, mirrors with it, announces · L5 a deploy
+  with `frontend:3000` in a production `.env` stops before `down` while the old stack keeps serving ·
+  L6 an external Mercure hub end to end: a demo update reaches a subscriber through the app's gateway
+  · L7 the `Host` an upstream receives.
+- **Regression, once, on the final code:** custom-guards, verify-slot, sync-slot-rule, init-custom,
+  bind-mounts, probes, `custom-backend/ci.sh`, `negatives.sh`, `./oliva conformance` (its literal
+  `echo:80` must still win), the `env-contract` CI job's commands, shellcheck, actionlint.
+- **Only on a real host** (no VPS today; recorded for the first real deploy): an `https://` upstream to
+  a public host with a valid certificate (TLS, SNI, the `Host` of 6b on a real hosting), real DNS of
+  external hosts from the gateway, the infra edge with a real domain in front of `<app>-gateway`.
+
+### Results
+
+Implemented 2026-12-02 as decided. Everything below was run on this code; nothing was skipped.
+
+| Suite | Result | Time | Notes |
+|---|---|---|---|
+| `tests/gateway-upstreams.sh` | 53/53 | 9 s | S1–S10 |
+| `tests/gateway-upstreams-live.sh` | 21/21 | 1.5 min warm | L1–L7; cleanup verified empty |
+| `tests/sync-slot-rule.sh` | all held | 22 s | S10 now changes a backend block; S11 new (gateway-only change: no notice) |
+| blow-ups M1–M12 | 12/12 red | 2 min | each protection removed in a scratch copy: base interpolation, the override line, staging's own knobs, the parser, the Vite-port rule, standalone "goes nowhere", the knob-loses warning, the staging announcements, the realtime guards' external hub, the `MERCURE_URL` check, the narrowed override notice, the `[host]` action |
+
+**Measured on the way.**
+- **L7:** the upstream receives the client's `Host` (`localhost:18080`, or whatever the client
+  sent), never its own name. Documented in the agent guide and `.env.example`; the per-slot option
+  is friction X28.
+- **L6:** a demo update dispatched by the app, delivered by its relay to a hub outside the stack,
+  reached a subscriber connected through the app's gateway; no local hub ran. Without the knob the
+  same deploy stops (`RELAY WITH NO HUB`), as before.
+- **L5:** `frontend:3000` in a production `.env` stopped `deploy.sh` before `down`: same containers,
+  same start times, the old stack kept answering.
+- **L1 negative control:** the 1.12.1 compose files, same `.env` line, the probe not reached (X26 as
+  it was).
+
+**Test-harness defects found and fixed** (none in the product):
+- `tests/custom-guards.sh` and `tests/init-custom.sh` defined a helper named `cut`, which shadowed
+  coreutils `cut` inside the libraries they source: `oliva_is_public` there ran `git clone` and
+  never matched, so those suites could not see a publicly known secret (none of their assertions
+  depended on it). Renamed `cutapp`; the new suites use the same name.
+- The live suite's first cleanup wrote `down … --profile '*'`; `--profile` is a global option and
+  goes before the subcommand, so every `down` failed into `/dev/null` and left the stacks up. The
+  next run refused to start (its guard against an existing `proxy_net`), which is how it surfaced.
+  Fixed, and the cleanup now prints whatever it left behind.
+
+**Only on a real host** (no VPS; for the first real deploy): an `https://` upstream to a public host
+with a valid certificate, real DNS of external hosts from the gateway, the infra edge with a real
+domain in front of `<app>-gateway`.
+
+**Regression** (once, on the final code, 2026-12-02): custom-guards (37), init-custom, sync-slot-rule,
+bind-mounts, the `env-contract` job's commands (dev and prod), `tests/custom-backend/ci.sh`,
+verify-slot (5 min), `./oliva conformance` (CONFORMANT, D1 and D2 included), probes (9 min),
+negatives (16 min, every break caught), actionlint: all green. One assertion had to change:
+custom-guards' hybrid case pointed the backend at the bare name `elsewhere`, which decision 2 now
+makes an error on a standalone stack (it goes nowhere); it points at `api.elsewhere.example` to keep
+testing the hybrid warning, and the bare name is S6 of the new suite. Shellcheck (warning level):
+nothing new in the product scripts.

@@ -25,6 +25,12 @@
 # What it reads: the main `framework:` block of backend/config/packages/messenger.yaml
 # (not `when@...` blocks, not other files) and #[AsMessage(...)] attributes in backend/src.
 # A DSN written as %env(NAME)% is resolved against the backend's resolved environment.
+#
+# A custom backend (backend=custom, phase C) has none of those files: Oliva cannot read its code,
+# so it reads the declarations of its card (backend/CONTRACT.md): `Uses queues: yes` is one
+# asynchronous transport on the backend's RABBITMQ_DSN, and every check below applies to it as it
+# does to the default; `Publishes realtime: yes` is what the realtime guard looks for. A
+# declaration still `pending` warns on every run: Oliva cannot see, and says so.
 
 QG_MESSENGER="backend/config/packages/messenger.yaml"
 
@@ -113,9 +119,20 @@ _qg_endpoint() {
 # from the files and QG_ENV.
 declare -gA QG_DSN=()
 declare -ga QG_ROUTED=()
+QG_DECL=""      # the card's answer, custom backend only: yes|no|pending; empty for the default
+_qg_decl() {    # _qg_decl "<Declaration>" → its value; 1 when the card cannot be read
+  local rows
+  rows="$(oliva_card_read 2>/dev/null)" || return 1
+  awk -F'\t' -v d="$1" '$1 == "decl" && $2 == d { print $3 }' <<< "$rows"
+}
 _qg_read() {
-  QG_DSN=(); QG_ROUTED=()
+  QG_DSN=(); QG_ROUTED=(); QG_DECL=""
   local kind a b seen=" "
+  if [[ "$(oliva_slot backend 2>/dev/null)" == custom ]]; then
+    QG_DECL="$(_qg_decl "Uses queues")" || QG_DECL="unreadable"
+    if [[ "$QG_DECL" == yes ]]; then QG_ROUTED=(queues); QG_DSN[queues]="${QG_ENV[RABBITMQ_DSN]:-unknown}"; fi
+    return 0
+  fi
   while IFS=$'\t' read -r kind a b; do
     case "$kind" in
       T) QG_DSN[$a]="$(_qg_resolve "$b")" ;;
@@ -136,13 +153,25 @@ queue_guard() {
 
   # A route is asynchronous unless its transport is sync:// or in-memory://. A transport
   # this file does not define counts as asynchronous: it is going somewhere. The realtime
-  # transports are the realtime relay's (profile `realtime`), not the `queues` worker's:
+  # transports are the realtime relay's (profile `realtime-relay`), not the `queues` worker's:
   # skip them, or an app with realtime but no queues would trip "queues with no consumer".
   for name in "${QG_ROUTED[@]}"; do
     case "$name" in realtime|realtime_failed) continue ;; esac
     dsn="${QG_DSN[$name]-unknown}"
     case "${dsn%%:*}" in sync|in-memory) ;; *) async+=("$name") ;; esac
   done
+
+  # A custom backend: what its card says (or cannot say).
+  case "$QG_DECL" in
+    unreadable)
+      oliva_card_read >/dev/null || true    # its own errors: what is wrong, and how to fix it
+      echo "!! queue: so Oliva cannot tell whether this backend uses queues." >&2
+      return 1 ;;
+    pending)
+      echo "!  queue: backend/CONTRACT.md says 'Uses queues: pending': Oliva cannot see whether your backend enqueues → answer yes or no there." >&2 ;;
+    no)
+      [[ "$services" == *" worker "* ]] && echo "!  queue: backend/CONTRACT.md says 'Uses queues: no', but the 'queues' profile runs a worker → turn the profile off, or answer yes." >&2 ;;
+  esac
 
   if [[ "${QG_ENV[OLIVA_QUEUE_CONSUMER]:-}" == external ]]; then
     if (( ${#async[@]} )) || [[ "$services" == *" worker "* ]]; then
@@ -157,9 +186,9 @@ queue_guard() {
 
 !! ================================================================
 !! QUEUES WITH NO CONSUMER: messages are routed to ${async[*]}
-!! (asynchronous), but this stack runs no worker: the 'queues' profile
-!! is off. Without a broker every dispatch fails; with an external one,
-!! messages pile up and nothing handles them.
+!! (asynchronous${QG_DECL:+: backend/CONTRACT.md says 'Uses queues: yes'}), but this stack runs no
+!! worker: the 'queues' profile is off. Without a broker every dispatch
+!! fails; with an external one, messages pile up and nothing handles them.
 !!
 !! Fix: in this machine's .env add queues to COMPOSE_PROFILES
 !!   COMPOSE_PROFILES=queues          (or queues,cron)
@@ -200,17 +229,99 @@ EOF
   return 0
 }
 
-# The realtime relay (profile `realtime`) is the only publisher to the hub. An app that uses
+# A relay with no hub delivers to nothing: the relay POSTs to the hub, which is not there; the
+# updates it takes are retried, then lost to the failure transport. For any backend.
+# _rt_relay_without_hub SERVICES [EXTERNAL_HUB]: an external hub (the gateway's realtime upstream
+# points out of the stack, E-backend-slot step 10b) is a hub: the relay publishes to MERCURE_URL.
+_rt_relay_without_hub() {
+  [[ -z "${2:-}" ]] || return 1
+  [[ "$1" == *" realtime-relay "* && "$1" != *" realtime "* ]] || return 1
+  cat >&2 <<'EOF'
+
+!! ================================================================
+!! RELAY WITH NO HUB: the 'realtime-relay' profile is on, but this
+!! stack runs no 'realtime' hub. The relay delivers to the hub: every
+!! update it takes is retried, then lost.
+!!
+!! Fix: in this machine's .env, COMPOSE_PROFILES must have both:
+!!   COMPOSE_PROFILES=realtime,realtime-relay
+!! For a hub outside this stack, point the gateway's realtime upstream
+!! at it (GATEWAY_REALTIME_UPSTREAM; STAGING_GATEWAY_REALTIME_UPSTREAM
+!! on staging) and MERCURE_URL in .env.backend.
+!! ================================================================
+
+EOF
+}
+
+# The realtime relay (profile `realtime-relay` since 1.13.0) is the only publisher to the hub. An app that uses
 # Mercure — code referencing Symfony\Component\Mercure in src — but runs no `realtime` service
 # would publish nowhere: the gateway answers 502 on /.well-known/mercure and dispatched
 # Updates pile up in the database. Static (file grep + resolved services), so the deploys can
 # run it before `down`. The Update→realtime route in messenger.yaml is Oliva's default and is
 # NOT the signal: an app that never publishes must not be forced to run the hub.
+# A hub outside the stack counts as the hub (E-backend-slot step 10b): the gateway's realtime
+# upstream points there, inferred like a backend outside the stack, and announced on every run.
+# env check then requires MERCURE_URL to point at it too.
+_rt_external_note() {
+  echo "!  realtime: served outside this stack by \"$1\" (the gateway's realtime upstream): Oliva does not check that hub; the relay publishes to MERCURE_URL." >&2
+}
 realtime_guard() {
-  grep -rqlF 'Symfony\Component\Mercure' backend/src 2>/dev/null || return 0
-  local cfg services
+  local cfg services decl="" ext=""
+  if [[ "$(oliva_slot backend 2>/dev/null)" == custom ]]; then
+    decl="$(_qg_decl "Publishes realtime")" || { oliva_card_read >/dev/null || true; echo "!! realtime: so Oliva cannot tell whether this backend publishes realtime updates." >&2; return 1; }
+    cfg="$("$@" config 2>/dev/null)" || return 0
+    services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"
+    ext="$(_ec_realtime_hub "$cfg")" || ext=""
+    _rt_relay_without_hub "$services" "$ext" && return 1
+    case "$decl" in
+      pending) echo "!  realtime: backend/CONTRACT.md says 'Publishes realtime: pending': Oliva cannot see whether your backend publishes → answer yes or no there." >&2; return 0 ;;
+      no) [[ "$services" == *" realtime "* ]] && echo "!  realtime: backend/CONTRACT.md says 'Publishes realtime: no', but the 'realtime' profile runs the hub → turn it off, or answer yes." >&2; return 0 ;;
+    esac
+    [[ -n "$ext" ]] && { _rt_external_note "$ext"; return 0; }
+    [[ "$services" == *" realtime "* ]] && return 0
+    cat >&2 <<'EOF'
+
+!! ================================================================
+!! REALTIME DECLARED WITH NO HUB: backend/CONTRACT.md says 'Publishes
+!! realtime: yes', but this stack runs no 'realtime' service. The
+!! gateway answers 502 on /.well-known/mercure and what your backend
+!! publishes goes nowhere.
+!!
+!! Fix: in this machine's .env add realtime to COMPOSE_PROFILES
+!!   COMPOSE_PROFILES=realtime        (or realtime,queues,cron)
+!! For a hub outside this stack, point the gateway's realtime upstream
+!! at it (GATEWAY_REALTIME_UPSTREAM; STAGING_GATEWAY_REALTIME_UPSTREAM
+!! on staging).
+!! ================================================================
+
+EOF
+    return 1
+  fi
   cfg="$("$@" config 2>/dev/null)" || return 0
   services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"
+  ext="$(_ec_realtime_hub "$cfg")" || ext=""
+  _rt_relay_without_hub "$services" "$ext" && return 1
+  grep -rqlF 'Symfony\Component\Mercure' backend/src 2>/dev/null || return 0
+  if [[ ( "$services" == *" realtime "* || -n "$ext" ) && "$services" != *" realtime-relay "* ]]; then
+    # The default backend never publishes inline: it dispatches, and the relay delivers.
+    cat >&2 <<'EOF'
+
+!! ================================================================
+!! REALTIME WITH NO RELAY: the app publishes to Mercure through the
+!! bus (code uses Symfony\Component\Mercure), there is a hub, but the
+!! 'realtime-relay' profile is off: nothing delivers the updates to the
+!! hub. They pile up in the database (since Oliva 1.13.0 the relay has
+!! a profile of its own).
+!!
+!! Fix: in this machine's .env
+!!   COMPOSE_PROFILES=realtime,realtime-relay   (or with queues,cron)
+!! With the hub outside this stack, realtime-relay alone.
+!! ================================================================
+
+EOF
+    return 1
+  fi
+  [[ -n "$ext" ]] && { _rt_external_note "$ext"; return 0; }
   [[ "$services" == *" realtime "* ]] && return 0
   cat >&2 <<'EOF'
 
@@ -220,10 +331,12 @@ realtime_guard() {
 !! The gateway answers 502 on /.well-known/mercure and dispatched
 !! updates pile up in the database, consumed by nothing.
 !!
-!! Fix: in this machine's .env add realtime to COMPOSE_PROFILES
-!!   COMPOSE_PROFILES=realtime        (or realtime,queues,cron)
-!! If realtime is consumed/served outside this stack on purpose, run
-!! the hub there and point GATEWAY_REALTIME_UPSTREAM at it.
+!! Fix: in this machine's .env add the hub and its relay to COMPOSE_PROFILES
+!!   COMPOSE_PROFILES=realtime,realtime-relay   (or with queues,cron)
+!! If the hub runs outside this stack on purpose, keep the relay and
+!! point the gateway's realtime upstream at it (GATEWAY_REALTIME_UPSTREAM;
+!! STAGING_GATEWAY_REALTIME_UPSTREAM on staging) and MERCURE_URL in
+!! .env.backend: this guard then lets it through.
 !! ================================================================
 
 EOF
