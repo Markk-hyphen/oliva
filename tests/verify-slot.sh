@@ -112,9 +112,10 @@ echo "── V11 the verdict writer: ./oliva conformance on the default, then th
 ( cd "$d" && timeout 900 ./oliva conformance ) > "$WORK/v11.log" 2>&1; crc=$?
 check "conformance CONFORMANT (rc $crc)" '(( crc == 0 )) && grep -q "CONFORMANT" "$WORK/v11.log"'
 check ".oliva/conformance-state written: verdict, image ID, one line per assertion" 'grep -qx "verdict=CONFORMANT" "$d/.oliva/conformance-state" && grep -q "^image_id=sha256:" "$d/.oliva/conformance-state" && grep -qx "K3=PASS" "$d/.oliva/conformance-state" && grep -qx "D1=PASS" "$d/.oliva/conformance-state" && grep -qx "D2=PASS" "$d/.oliva/conformance-state"'
-cid="$(sed -n 's/^image_id=//p' "$d/.oliva/conformance-state")"
-vid="$(docker image inspect -f '{{.Id}}' "$(basename "$d")-backend:prod" 2>/dev/null)"
-check "MEASURE: the image conformance built is the image verify built (same ID: $([[ "$cid" == "$vid" ]] && echo yes || echo NO))" '[[ -n "$cid" && "$cid" == "$vid" ]]'
+# Identity, not ID (1.13.1): with the containerd image store a cached rebuild changes the ID (tests/image-identity.sh).
+cid="$(sed -n 's/^image_identity=//p' "$d/.oliva/conformance-state")"
+vid="$( source "$d/scripts/lib/backend-slot.sh" && oliva_image_identity "$(basename "$d")-backend:prod")"
+check "MEASURE: the image conformance built is the image verify built (same identity: $([[ "$cid" == "$vid" ]] && echo yes || echo NO))" '[[ -n "$cid" && "$cid" == "$vid" ]]'
 ( cd "$d" && docker compose down -v >/dev/null 2>&1 )
 
 # ════════════════════════════════════════════════════════════════════════════════════════

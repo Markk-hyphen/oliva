@@ -602,8 +602,9 @@ else
   fi
 fi
 
-# The verdict, kept for `./oliva verify` and `doctor` (since 1.13.0): tied to the image's ID, not its
-# tag, so a rebuilt image is never taken for a tested one. Gitignored machine state (.oliva/), like
+# The verdict, kept for `./oliva verify` and `doctor` (since 1.13.0): tied to what the image is (its
+# layers and config, oliva_image_identity, since 1.13.1), not its tag, so a changed image is never
+# taken for a tested one and a cached rebuild of the same code is still the tested image. Gitignored machine state (.oliva/), like
 # audit-state. Only a run that reached its verdict writes it (an interrupted run leaves the old one).
 write_verdict() {
   local verdict="$1" dir=".oliva"
@@ -613,8 +614,10 @@ write_verdict() {
     echo "date=$(date -u +%FT%TZ)"
     echo "image=$IMAGE"
     echo "image_id=$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)"
+    echo "image_identity=$(oliva_image_identity "$IMAGE")"
     echo "staging=${STAGING:-}"
     echo "staging_id=$( [[ -n "${STAGING:-}" ]] && docker image inspect -f '{{.Id}}' "$STAGING" 2>/dev/null)"
+    echo "staging_identity=$( [[ -n "${STAGING:-}" ]] && oliva_image_identity "$STAGING")"
     printf '%s' "$VERDICT_LINES"
   } > "$dir/conformance-state.tmp" && mv "$dir/conformance-state.tmp" "$dir/conformance-state"
 }

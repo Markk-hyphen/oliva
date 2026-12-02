@@ -27,6 +27,27 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
+## 1.13.1 — 2026-12-02
+
+> **The conformance verdict survives a rebuild on every Docker.** 1.13.0 tied it to the image ID.
+> With Docker's containerd image store that ID changes on every build, even fully cached (the index
+> carries a provenance attestation with timestamps), so `verify` always said "not tested for THIS
+> image" and the CI job of an app with its own backend failed. The classic store keeps the ID
+> stable, which is why it did not show before release.
+
+**Action required in the app**
+
+Nothing. A verdict written by 1.13.0 still applies on the classic store; on the containerd store,
+run `./oliva conformance` once.
+
+**What changed**
+
+- The verdict is tied to what the image is: a hash of its layers and its config (command,
+  entrypoint, env, healthcheck, labels). A rebuild from cache of the same code is the tested image;
+  changed code or configuration is not. `.oliva/conformance-state` gains `image_identity=`.
+- `tests/image-identity.sh` (Oliva's own) proves it on both stores, the containerd one in a
+  Docker-in-Docker daemon with the snapshotter turned on.
+
 ## 1.13.0 — 2026-12-02
 
 > **A replaced backend, declared.** Phase C of the backend-slot epic. An app can be born with its
