@@ -254,7 +254,7 @@ the card out of the box.
 ## Phase D measurements (step 0 of runbook D, from 2026-12-02, on 1.13.1)
 
 The questions, method and decisions they feed are in [`E-backend-slot-runbook-d.md`](E-backend-slot-runbook-d.md)
-(M1–M16, OD1–OD10). Results only here.
+(M1–M17, OD1–OD11). Results only here.
 
 **M1 — every compose invocation (2026-12-02).** 71 in the product (`scripts/` 48, `oliva` 15, `ci.yml`
 8) and 82 in Oliva's suites. The product's, by what the helper must do with them:
@@ -282,7 +282,7 @@ that adds `pdf` and sets `MAILER_DSN` on `backend` (finanzas-ong's two needs), m
 | Option | Adds a service | Modifies `backend` | Layer file missing | Other |
 |---|---|---|---|---|
 | (a) `COMPOSE_FILE=base:override:layer` in `.env` | ✅ | ✅ | ❌ hard error (`no such file`) | ✅ a script passing `-f` ignores it (no leak into prod); ⚠ a `COMPOSE_FILE` exported in the shell wins over `.env` and drops the layer silently (X30's class); ⚠ `.env` is per machine and gitignored: an `.env` without the line loads no layer, silently, unless a guard says so |
-| (b) `include:` in the override | ✅ | ❌ `services.backend conflicts with imported resource` | ❌ error, **even with `required: false`** (no effect in 2.26) | adding only |
+| (b) `include:` in the override | ✅ | ❌ `services.backend conflicts with imported resource` (2.26–2.40; accepted from v5 with different precedence: M13) | ❌ error (`include` has no `required:` key; see M13) | adding only |
 | (b′) an Oliva `compose.yaml` with `include: - path: [base, override, layer]` | ✅ | ✅ (merged inside the include; the override's dev values kept) | ❌ error | ⚠ Compose warns **twice on every command** ("Found multiple config files") while `docker-compose.yml` also exists; silencing it means renaming Oliva's base (cheap for the tools once the helper exists, not for people's habits and docs) |
 | (c) a wrapper (`./oliva compose`) | ✅ | ✅ | the wrapper decides | the cost is group D of M1 (~21 printed commands and every app's README turned into wrong advice), habits, IDE integrations |
 
@@ -304,7 +304,7 @@ at a time on `backend` or `gateway`, resolved `config` before and after:
 |---|---|---|
 | `environment` | **merged, and a later value wins**: `APP_ENV: dev` in the layer turned production's `APP_ENV=prod` into `dev` | **high**: flips Oliva's invariants (environment, trusted proxies, Mercure URL) silently; needs a protected-keys list or an announcement per variable |
 | `env_file` | inlined into `environment` by `config` (not visible as a key) | the existing leak check sees the result (a secret reaching the gateway is still caught) |
-| `volumes` | **appended** (a new mount added next to Oliva's) | medium: `bind_guard` sees it; a mount over an image path in production is the app's choice, announced |
+| `volumes` | **merged by target**: a new target is added next to Oliva's mounts, the same target replaces Oliva's mount (measured on every version, M13) | medium: `bind_guard` sees it; a mount over an image path in production is the app's choice, announced |
 | `ports` | **appended**: the gateway published `80` and `8080` | **high on shared infra**: re-publishes what `shared-infra.yml` removed with `!override []` |
 | `depends_on` | merged | low |
 | `networks` | merged (`default` added next to `app_network`) | medium: a service can join networks it should not (`proxy_net`) |
@@ -328,11 +328,72 @@ override). Concretely: `COMPOSE_PROJECT_NAME` in `.env` names a bare stack, `-p`
 beats `.env`; `COMPOSE_FILE` in the shell beats `.env` (M2: drops the layer silently). This is X30's
 mechanism in general: **any `COMPOSE_*` in the shell changes what a bare call resolves**, so the
 helper must pass everything explicitly (files, project, profiles where it matters) and `doctor` should
-name a `COMPOSE_*` exported in the shell. Still to measure: the runner's Compose version and the same
-precedence there (a `workflow_dispatch` run printing them).
+name a `COMPOSE_*` exported in the shell. A flag beats `.env` the same way: `--profile x` **replaces** the
+profiles of `.env`'s `COMPOSE_PROFILES`, it does not add to them.
 
-**Step 0 status (2026-12-02, end of the planning session):** M1, M2, M3 done; M13 local part done.
-Next: M13 on the runner, M5, then M4, M6–M8, M10, M11, M16, then M9, M15, M12, M14 (runbook D, "Order").
+**M13 — the runner, and Compose as a variable of the design (2026-12-02).** A throwaway branch ran
+`tests/compose-semantics-probe.sh` (static, `docker compose config` only) through `workflow_dispatch`, on
+the runner's own Compose and on downloaded releases. The runner: Ubuntu 26.04.1, Docker 29.4.2,
+containerd snapshotter, **Compose v5.1.3**; the latest release is **v5.8.1**; the maintainer's machine
+runs **2.26.0** (April 2024). The runner exports `COMPOSE_PROJECT_NAME=oliva-ci` (`ci.yml`'s workflow
+`env`), so every bare call there names `oliva-ci`. The precedence of M13 (local) and the key table of M3
+are **the same on every version measured** (2.26.0, 2.27.0, 2.29.0, 2.30.0, 2.32.0, 2.35.0, 2.38.0,
+2.40.0, 5.0.0, 5.1.3, 5.8.1). Loading the layer is **not**:
+
+| Case | 2.26 – 2.40 | 5.0.0 – 5.8.1 | Reading |
+|---|---|---|---|
+| (b) `include:` in the override, the layer modifies `backend` | error (`conflicts with imported resource`) | **accepted** | works only from v5, and see the next two rows |
+| (b) same key set by the override and by the included layer | error | **the override wins** | the opposite of `-f`, where the layer (last) wins |
+| (b) `ports: !reset []` in the included layer | error | **silently ignored** (the port stays) | dev would resolve differently from production |
+| (b′) one `include:` entry with a path list `[base, override, layer]` | same result as `-f` in that order, `!reset` included | same | **stable across every version** |
+| (b′) called from a subdirectory (`backend/`) | finds `compose.yaml` upward, layer loaded, `.env` interpolated, `.env` project name honoured | same | **stable** |
+| (a) `COMPOSE_FILE` in `.env`, called from a subdirectory, relative paths | 2.26: error (`stat backend/docker-compose.yml`) | — | loud on 2.26 |
+| (a) same, relative or absolute paths | 2.40: **base + override only, no error** | **base + override only, no error** | **silent**: a `docker compose up` from `backend/` recreates the backend without the layer's changes |
+| (a) `COMPOSE_FILE` naming a missing file | error | error (v5.8.1 names the variable) | loud |
+| An `include` entry with a missing file | error (there is no `required:` for `include`: M2's "no effect in 2.26" was a key Compose does not have) | error | loud |
+| `Found multiple config files` warning, `compose.yaml` next to `docker-compose.yml` | 4 lines per command up to 2.27, 2 from 2.29 | 2 | noise until the base is renamed |
+
+Why (a) goes silent in a subdirectory: Compose reads `COMPOSE_FILE` from the `.env` of the directory it
+is called from, before it discovers the project; from `backend/` there is none, so it falls back to
+discovery (base + override, found upward). `.env`'s `COMPOSE_PROJECT_NAME` and `COMPOSE_PROFILES` are
+read after discovery and are honoured from a subdirectory on every version: today's Oliva is not
+affected, only an option that puts the file list in `.env`.
+
+**What this changes:**
+- **OD2:** (b) is out on every version, now for a stronger reason than M2's: where it works (v5) it
+  resolves differently from the `-f` lists the deploys use. (a) carries a silent failure on current
+  Compose that no guard in a script can see (the developer's own `docker compose` in a subdirectory).
+  **(b′) is the only option measured to behave the same on every version and from every directory**;
+  its cost is unchanged (the warning, i.e. renaming Oliva's base, and with it every printed command).
+- **A minimum Compose version is part of the design** (new, see OD11 in the runbook). README asks for
+  2.24+ and nothing checks it; CI tests only the runner's Compose (v5) while a host may run 2.x. The
+  layer must rely only on behaviour that is the same from the minimum to the latest, and that set must
+  be tested on both ends.
+- **Group D of M1, completed:** besides the dev advice, **13 printed stack commands** name the files by
+  hand (`agent-guide.md` 9, `README.md` 2, `concepts.md` 1, `image-gate.sh` 1). With any option they
+  would deploy production **without** the layer: they must come from the helper (e.g. a command that
+  prints the stack's list) or be rewritten in step 7.
+
+**M5 — dev-only services (2026-12-02, Compose 2.26.0).** A layer with `mailpit` behind a `dev` profile and
+finanzas-ong's `MAILER_DSN` on `backend`, resolved as production (no profile) and as dev (`--profile dev`):
+
+| Case | Production (no profile) | Reading |
+|---|---|---|
+| the service behind `profiles: [dev]` | not in the stack; not built by `build` | the profile keeps the service out |
+| the **modification** in the same layer (`MAILER_DSN: smtp://mailpit:1025` on `backend`) | **applied**: production's backend points at a host that does not exist | **silent**: a profile gates services, never a change to another service |
+| `backend` `depends_on: [mailpit]` (short form) | **error, whole project invalid** (`depends on undefined service`) | loud, but it breaks production for a dev convenience |
+| `depends_on: {mailpit: {required: false}}` | valid, the dependency drops out | works, and nobody writes it unprompted |
+| `down --profile '*'` (the scripts) | removes it | as with Oliva's profiled services |
+
+The `develop:` key is about file watching, not about stacks: not an option. **Reading for OD1:** a
+single all-stacks layer cannot carry finanzas-ong's dev setup (a service plus a change to Oliva's
+`backend`) without leaking the change into production silently, and its profile would be one more
+per-machine line (`COMPOSE_PROFILES` on every developer's `.env`, never on a host's). A **dev-only
+layer file**, loaded by the dev stack only (the helper and whatever OD2 picks), expresses both. This
+supports the leaning of OD1 (all stacks + dev).
+
+**Step 0 status (2026-12-02):** M1, M2, M3, M5 and M13 (local and runner) done. Next: M17, M4, M6–M8, M10,
+M11, M16, then M9, M15, M12, M14 (runbook D, "Order").
 
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
