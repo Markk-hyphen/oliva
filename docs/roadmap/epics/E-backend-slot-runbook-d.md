@@ -15,7 +15,8 @@ compose file has exactly one owner. **Design is decided after measuring** (step 
 fixes the questions, the measurements and the proofs, not the answers.
 
 **State:** reviewed with the maintainer, point by point (2026-12-02): QD1–QD7 confirmed; OD1–OD10,
-M1–M16 and the steps accepted as framed. Nothing measured or implemented yet: **next is step 0**.
+M1–M16 and the steps accepted as framed. Step 0 started 2026-12-02: **M1, M2, M3 and M13's local part are done** (results in the epic,
+"Phase D measurements"). Next: the rest of step 0, in the order below.
 Branch to create: `feat/backend-slot-d`, from `main` at 1.13.1. **Size:** larger than X26 (34 lists,
 every guard, the sync, `init`, CI, the apps' migration): about one session for step 0, two or three
 for steps 1–8.

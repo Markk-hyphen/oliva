@@ -251,6 +251,89 @@ are mandatory and failing, which recommended and unmet, which declared and untes
 ones warn on every run; declared ones are announced on every run. The default backend fills
 the card out of the box.
 
+## Phase D measurements (step 0 of runbook D, from 2026-12-02, on 1.13.1)
+
+The questions, method and decisions they feed are in [`E-backend-slot-runbook-d.md`](E-backend-slot-runbook-d.md)
+(M1–M16, OD1–OD10). Results only here.
+
+**M1 — every compose invocation (2026-12-02).** 71 in the product (`scripts/` 48, `oliva` 15, `ci.yml`
+8) and 82 in Oliva's suites. The product's, by what the helper must do with them:
+
+| Group | What it is | Where | Count | With the layer |
+|---|---|---|---|---|
+| A. Stack definitions | a hand-written list of files, i.e. the 34 lines of PF2 grouped by call | `deploy.sh:26`, `down.sh:20`, `deploy-staging.sh:31`, `:62` (`PROD_CONFIG`), `down-staging.sh:23`, `verify.sh:134`, `:139`, `:223`, `:229`, `:236`, `:244`, `env.sh:340/342`, `conformance.sh:97` (`app_dc`), `oliva:99`, `ci.yml:289`, `:337` | 17 calls | **the helper**, per stack |
+| B. Implicit dev stack | a bare `docker compose`: Compose's default files (base + override) | `verify.sh:97–335` (15: `be`, env/queue/realtime/card/build/bind guards, `up`, health, port, migrate, mercure), `oliva:97–228` (9: card guard, `ps`, migrate, migrations, build inputs, UID, bind and queue guards), `ci.yml:99–162` (6: the smoke stack) | 30 | **must see the layer in dev**: through the helper, or through whatever OD2 makes a bare call load |
+| C. Hermetic harness | `./oliva conformance`'s own compose, isolated on purpose | `conformance.sh:98` (`dc`), `:309`, `:210` (the shipped-trust probe, `-p trust` on Oliva's files) | 3 | **never the layer**; `:210` is a question: it reads the gateway trust *Oliva ships*; if the layer may modify the gateway (OD3), the trust the app *runs* can differ: decide in OD3 |
+| D. Text for people | commands printed in advice, errors and the app's README template | `backend-guard.sh:93`, `templates/README.md.tpl:11–27`, `init.sh:86`, `:260–261`, `:291`, `verify.sh:202`, `:280`, `env.sh:262–333`, `conformance.sh:185`, `oliva:122–191` | ~21 | **stay valid only if a bare `docker compose` loads the layer**: a wrapper (OD2) would turn every one of them, and every app's README, into wrong advice |
+
+Oliva's suites: 82 calls in 9 files (`custom-guards` 34, `bind-mounts` 19, `verify-slot` 14,
+`gateway-upstreams` 6, `-live` 5, four with 1), 18 with an explicit list. They build the stacks
+they assert on; in step 1 each either calls the helper (when it means "the stack the product
+uses") or keeps its list on purpose, commented.
+
+**What M1 already says about OD2:** group D is the cost a wrapper would carry (about 21 printed
+commands plus the README every app is born with), on top of habits and IDE integrations. Group B
+shows that the helper alone does not cover dev: 30 calls rely on Compose's own discovery today.
+
+**M2 — loading the layer in dev (2026-12-02, Compose 2.26.0).** A scratch copy of 1.13.1, a layer
+that adds `pdf` and sets `MAILER_DSN` on `backend` (finanzas-ong's two needs), measured with
+`docker compose config`:
+
+| Option | Adds a service | Modifies `backend` | Layer file missing | Other |
+|---|---|---|---|---|
+| (a) `COMPOSE_FILE=base:override:layer` in `.env` | ✅ | ✅ | ❌ hard error (`no such file`) | ✅ a script passing `-f` ignores it (no leak into prod); ⚠ a `COMPOSE_FILE` exported in the shell wins over `.env` and drops the layer silently (X30's class); ⚠ `.env` is per machine and gitignored: an `.env` without the line loads no layer, silently, unless a guard says so |
+| (b) `include:` in the override | ✅ | ❌ `services.backend conflicts with imported resource` | ❌ error, **even with `required: false`** (no effect in 2.26) | adding only |
+| (b′) an Oliva `compose.yaml` with `include: - path: [base, override, layer]` | ✅ | ✅ (merged inside the include; the override's dev values kept) | ❌ error | ⚠ Compose warns **twice on every command** ("Found multiple config files") while `docker-compose.yml` also exists; silencing it means renaming Oliva's base (cheap for the tools once the helper exists, not for people's habits and docs) |
+| (c) a wrapper (`./oliva compose`) | ✅ | ✅ | the wrapper decides | the cost is group D of M1 (~21 printed commands and every app's README turned into wrong advice), habits, IDE integrations |
+
+**An empty layer is valid** (empty, comments only, or `services: {}`): `init` can always write one
+(commented, explaining itself), and a missing layer becomes a guard error with its fix, whatever the
+option.
+
+**Reading for OD2 (to decide with the maintainer):** (b) is out (cannot modify). (a) and (b′) both
+work; (a) is invisible to people (a bare `docker compose` keeps meaning "my dev stack") but depends on
+a per-machine line, so it needs `env init` to manage it and `env check`/`doctor` to error when the
+resolved files lack the layer or the shell overrides it. (b′) is tracked in git (no per-machine
+state) but noisy until Oliva's base is renamed. (c) is the most controlled and the most expensive for
+people. M13 (the runner's Compose and the shell/`.env` interplay) completes this.
+
+**M3 — merge semantics with the layer last (2026-12-02, Compose 2.26.0, production stack).** One key
+at a time on `backend` or `gateway`, resolved `config` before and after:
+
+| Key | What a later file does | Risk if the layer may modify Oliva's services |
+|---|---|---|
+| `environment` | **merged, and a later value wins**: `APP_ENV: dev` in the layer turned production's `APP_ENV=prod` into `dev` | **high**: flips Oliva's invariants (environment, trusted proxies, Mercure URL) silently; needs a protected-keys list or an announcement per variable |
+| `env_file` | inlined into `environment` by `config` (not visible as a key) | the existing leak check sees the result (a secret reaching the gateway is still caught) |
+| `volumes` | **appended** (a new mount added next to Oliva's) | medium: `bind_guard` sees it; a mount over an image path in production is the app's choice, announced |
+| `ports` | **appended**: the gateway published `80` and `8080` | **high on shared infra**: re-publishes what `shared-infra.yml` removed with `!override []` |
+| `depends_on` | merged | low |
+| `networks` | merged (`default` added next to `app_network`) | medium: a service can join networks it should not (`proxy_net`) |
+| `command`, `user`, `image` | **replaced** | **high for `image`**: the layer can swap Oliva's backend image for any image; the gate tests what resolves, but the slot state (`default`) would be a lie |
+| `healthcheck`, `labels` | merged per field | low (a healthcheck can be weakened: medium for `backend`) |
+| `profiles: [never]` | **removes the service from the stack** | **high**: the layer can switch off Oliva's services (`backend` disappeared): the "absent" state of the epic, undeclared |
+| `!reset` | works (`ports: !reset []` emptied them) | the layer can undo any of Oliva's settings |
+| `!override` | works (`environment: !override` dropped `prod.yml`'s `APP_ENV=prod`; the `env_file` value surfaced) | same |
+
+**Reading for OD3 (to decide with the maintainer):** adding services is safe; modifying is not
+uniform. Low-risk keys (`environment` of the app's own variables, `volumes`, `depends_on`, `labels`)
+cover what the apps do today (finanzas-ong's `MAILER_DSN`, viri-engine's mount). The high-risk ones
+(`image`, `profiles`, `ports`, `!reset`/`!override`, Oliva's own variables such as `APP_ENV`) change
+what a slot *is* or break isolation: they would be refused, or exist only as a declaration (an
+"absent" backend belongs to a later phase). The protected set must come from M4 (what the guards
+already see) and an inventory of the variables Oliva owns per service.
+
+**M13 — environment interplay, local part (2026-12-02).** Precedence measured: `-p`/`-f` on the command
+line > the shell's `COMPOSE_*` > `.env`'s `COMPOSE_*` > Compose's defaults (the directory name, base +
+override). Concretely: `COMPOSE_PROJECT_NAME` in `.env` names a bare stack, `-p` beats it, the shell
+beats `.env`; `COMPOSE_FILE` in the shell beats `.env` (M2: drops the layer silently). This is X30's
+mechanism in general: **any `COMPOSE_*` in the shell changes what a bare call resolves**, so the
+helper must pass everything explicitly (files, project, profiles where it matters) and `doctor` should
+name a `COMPOSE_*` exported in the shell. Still to measure: the runner's Compose version and the same
+precedence there (a `workflow_dispatch` run printing them).
+
+**Step 0 status (2026-12-02, end of the planning session):** M1, M2, M3 done; M13 local part done.
+Next: M13 on the runner, M5, then M4, M6–M8, M10, M11, M16, then M9, M15, M12, M14 (runbook D, "Order").
+
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
 Read-only inventory of everything that assumes PHP, Symfony or composer, run against `main`
