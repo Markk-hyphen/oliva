@@ -187,7 +187,8 @@ oliva_image_identity() {
   local j
   j="$(docker image inspect -f '{{json .RootFS.Layers}}{{json .Config}}' "$1" 2>/dev/null)" || return 1
   [[ -n "$j" ]] || return 1
-  printf 'layers+config:%s' "$(printf '%s' "$j" | sha256sum | cut -d' ' -f1)"
+  j="$(printf '%s' "$j" | sha256sum)"   # no `cut`: a caller's function of that name would run instead
+  printf 'layers+config:%s' "${j%% *}"
 }
 
 oliva_conformance_status() {

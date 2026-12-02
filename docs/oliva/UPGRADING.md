@@ -29,11 +29,14 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 
 ## 1.13.1 — 2026-12-02
 
-> **The conformance verdict survives a rebuild on every Docker.** 1.13.0 tied it to the image ID.
-> With Docker's containerd image store that ID changes on every build, even fully cached (the index
-> carries a provenance attestation with timestamps), so `verify` always said "not tested for THIS
-> image" and the CI job of an app with its own backend failed. The classic store keeps the ID
-> stable, which is why it did not show before release.
+> **The conformance verdict applies to the image `verify` and the deploys build, everywhere.** Two
+> bugs, found by 1.13.0's first CI run, made `verify` say "not tested for THIS image" right after a
+> CONFORMANT run, and failed the CI job of every app with its own backend:
+> - with Docker's containerd image store, the image ID changes on every build, even fully cached
+>   (the index carries a provenance attestation with timestamps); 1.13.0 tied the verdict to it;
+> - with `COMPOSE_PROJECT_NAME` set (Oliva's CI sets `oliva-ci`), `./oliva conformance` built and
+>   tested `<directory>-backend:prod`, while `verify` built `<COMPOSE_PROJECT_NAME>-backend:prod`.
+> Neither showed on the maintainer's machine (classic store, no project name exported).
 
 **Action required in the app**
 
@@ -45,8 +48,11 @@ run `./oliva conformance` once.
 - The verdict is tied to what the image is: a hash of its layers and its config (command,
   entrypoint, env, healthcheck, labels). A rebuild from cache of the same code is the tested image;
   changed code or configuration is not. `.oliva/conformance-state` gains `image_identity=`.
-- `tests/image-identity.sh` (Oliva's own) proves it on both stores, the containerd one in a
-  Docker-in-Docker daemon with the snapshotter turned on.
+- `./oliva conformance` builds this checkout's prod image under the caller's
+  `COMPOSE_PROJECT_NAME`, the name `verify` and the deploys use; its own harness stays hermetic.
+- `tests/image-identity.sh` (Oliva's own) proves the first on both stores, the containerd one in a
+  Docker-in-Docker daemon with the snapshotter turned on; `tests/custom-backend/ci.sh` run with and
+  without `COMPOSE_PROJECT_NAME` proves the second.
 
 ## 1.13.0 — 2026-12-02
 

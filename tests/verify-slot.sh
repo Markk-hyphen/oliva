@@ -17,7 +17,8 @@ bad() { echo "   FAIL  $*"; FAILS=$((FAILS + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 ALL_STEPS="env app queue backend mounts up php-version health worker-mode dev-cache gateway mercure migrations schema tests prod-build gate prod-worker ci-build conformance"
 
-cut() {
+# Not named `cut`: it would shadow coreutils cut in any library sourced here.
+cutapp() {
   local dir="$WORK/$1"
   git clone -q "$SRC" "$dir" || return 1
   ( cd "$SRC" && git diff HEAD --binary ) | ( cd "$dir" && git apply --whitespace=nowarn 2>/dev/null || true )
@@ -62,7 +63,7 @@ EOF
 
 # ════════════════════════════════════════════════════════════════════════════════════════
 echo "── V1 a default app: full verify (realtime on, so mercure runs)"
-d="$(cut vs-default)"; ( cd "$d" && ./oliva init "Default App" >/dev/null 2>&1 && printf 'COMPOSE_PROFILES=realtime,realtime-relay\nGATEWAY_PORT=18101\n' >> .env )
+d="$(cutapp vs-default)"; ( cd "$d" && ./oliva init "Default App" >/dev/null 2>&1 && printf 'COMPOSE_PROFILES=realtime,realtime-relay\nGATEWAY_PORT=18101\n' >> .env )
 vrun "$d" 18101 "$WORK/v1.log"; rc=$?
 check "rc 0 (rc $rc)" '(( rc == 0 ))'
 for s in env app queue backend mounts up php-version health worker-mode dev-cache gateway mercure migrations schema tests prod-build gate prod-worker; do
@@ -120,7 +121,7 @@ check "MEASURE: the image conformance built is the image verify built (same iden
 
 # ════════════════════════════════════════════════════════════════════════════════════════
 echo "── V5 a custom app: full verify (no oliva-test, no conformance run yet)"
-c="$(cut vs-custom)"; ( cd "$c" && ./oliva init "Custom App" --backend=custom >/dev/null 2>&1 && echo "GATEWAY_PORT=18102" >> .env )
+c="$(cutapp vs-custom)"; ( cd "$c" && ./oliva init "Custom App" --backend=custom >/dev/null 2>&1 && echo "GATEWAY_PORT=18102" >> .env )
 fill_custom "$c" none
 vrun "$c" 18102 "$WORK/v5.log"; rc=$?
 check "rc 0: WARNs fail nothing (rc $rc)" '(( rc == 0 ))'
@@ -189,7 +190,7 @@ check "the backend's UID read from /proc, with the custom note (no HOST_UID advi
 ( cd "$c" && docker compose --profile '*' down -v >/dev/null 2>&1 )
 
 echo "── V12 doctor on a default app: the UID line, now from /proc"
-d2="$(cut vs-default2)"; ( cd "$d2" && ./oliva init "Default Two" >/dev/null 2>&1 && echo "GATEWAY_PORT=18103" >> .env && docker compose up -d --build --wait >/dev/null 2>&1 && ./oliva doctor ) > "$WORK/v12.log" 2>&1
+d2="$(cutapp vs-default2)"; ( cd "$d2" && ./oliva init "Default Two" >/dev/null 2>&1 && echo "GATEWAY_PORT=18103" >> .env && docker compose up -d --build --wait >/dev/null 2>&1 && ./oliva doctor ) > "$WORK/v12.log" 2>&1
 check "default doctor: backend runs as your UID (from /proc), migrations from Doctrine, no custom line" 'grep -q "backend corre como tu UID ($(id -u))" "$WORK/v12.log" && grep -q "Current" "$WORK/v12.log" && ! grep -q "backend=custom" "$WORK/v12.log"'
 ( cd "$d2" && docker compose down -v >/dev/null 2>&1 )
 
