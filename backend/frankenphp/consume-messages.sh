@@ -35,7 +35,7 @@ case "$failure" in
 	*) exclude="--exclude-receivers=$failure" ;;
 esac
 
-# The realtime transports belong to the realtime-relay (profile `realtime`), never to this
+# The realtime transports belong to the realtime-relay (profile `realtime-relay`), never to this
 # worker: the relay is the only publisher to the hub. Excluded unconditionally — they are
 # defined in messenger.yaml whether or not the profile is active, so `--all` would otherwise
 # consume them here and (with no hub) fail every Update (E-unbundle-roles, phase 2).

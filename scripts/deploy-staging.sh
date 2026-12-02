@@ -24,6 +24,7 @@ source "$(dirname "$0")/lib/upgrade-guards.sh"
 source "$(dirname "$0")/lib/env-check.sh"
 source "$(dirname "$0")/lib/queue-guard.sh"
 source "$(dirname "$0")/lib/backend-guard.sh"
+source "$(dirname "$0")/lib/bind-guard.sh"
 assert_not_staging_name "$APP_NAME"
 assert_project_owned_here "$STAGING_PROJECT"
 
@@ -43,6 +44,16 @@ if [[ "${SKIP_PULL:-0}" != "1" ]]; then
   git pull
 fi
 
+# The environment, before `down`, as deploy.sh does. Staging never ran it until 1.13.0 (E5): a
+# DATABASE_URL in .env.staging that the backend cannot use failed only at `migrate`, after `down`.
+# Resolved with the staging overlay, so .env.staging is what is checked.
+echo ">> env check"
+if ! env_check quiet "${COMPOSE[@]}"; then
+  echo "!! STAGING DEPLOY ABORTED: the environment is not fit (above). Nothing was stopped." >&2
+  echo "!! Fix: .env.staging / ./oliva env init, then: SKIP_PULL=1 ./scripts/deploy-staging.sh" >&2
+  exit 1
+fi
+
 # Queues, before `down` (lib/queue-guard.sh): the same checks as production, plus the one
 # only staging has. .env.staging.example separated the database and inherited production's
 # broker, so the staging worker consumed production's messages (measured in the queue-slot
@@ -54,8 +65,9 @@ queue_ok=1
 queue_guard "${COMPOSE[@]}" || queue_ok=0
 realtime_guard "${COMPOSE[@]}" || queue_ok=0
 if [[ -n "$PROD_CONFIG" ]]; then queue_guard_staging "$PROD_CONFIG" "${COMPOSE[@]}" || queue_ok=0; fi
-backend_health_guard || queue_ok=0
 build_guard "${COMPOSE[@]}" || queue_ok=0
+backend_card_guard "${COMPOSE[@]}" || queue_ok=0
+bind_guard "${COMPOSE[@]}" || queue_ok=0
 if (( ! queue_ok )); then
   echo "!! STAGING DEPLOY ABORTED (see above). Nothing was stopped." >&2
   exit 1
@@ -65,6 +77,15 @@ fi
 echo ">> build"
 if ! "${COMPOSE[@]}" build; then
   echo "!! STAGING DEPLOY ABORTED: the build failed. Nothing was stopped." >&2
+  exit 1
+fi
+
+# The image gate (lib/image-gate.sh, since 1.13.0) on the staging image just built, before `down`:
+# its commands exist, oliva-seed is there (this deploy seeds with it), GET /health answers with
+# no database, SIGTERM stops it. Same as deploy.sh.
+echo ">> image gate"
+if ! "$(dirname "$0")/lib/image-gate.sh" "${COMPOSE[@]}"; then
+  echo "!! STAGING DEPLOY ABORTED: the image fails the gate (above). Nothing was stopped." >&2
   exit 1
 fi
 

@@ -1,0 +1,200 @@
+# shellcheck shell=bash
+#
+# Slot states (docs/roadmap/epics/E-backend-slot.md, phase C). Sourced. Self-contained on purpose:
+# the deploys source scripts/lib/* without scripts/oliva/lib.sh (lesson of 1.12.0's build_guard).
+#
+#   oliva_slot <slot>        → prints default|custom; returns 1 (message on stderr) on any other
+#                              value: a state Oliva cannot read is never taken as the default
+#   oliva_slot_states        → "backend=custom …", one word per slot named in slot-paths.txt
+#   oliva_slot_names         → the slot names slot-paths.txt knows (one per line)
+#
+# The state lives in the app's tracked marker .oliva-app as `<slot>=custom` (written by
+# `./oliva init --backend=custom`). No line, or no marker (Oliva's own repository): default.
+
+OLIVA_SLOT_MARKER="${OLIVA_SLOT_MARKER:-.oliva-app}"
+OLIVA_SLOT_PATHS="${OLIVA_SLOT_PATHS:-scripts/oliva/slot-paths.txt}"
+
+# The services built from backend/Dockerfile. In an app with backend=custom their blocks of
+# docker-compose.override.yml are the app's (init.sh writes them from a template); every other
+# service there stays Oliva's, copied as it is. One list for init.sh and sync.sh.
+# shellcheck disable=SC2034  # used by the scripts that source this file
+OLIVA_BACKEND_IMAGE_SERVICES=" migrate backend worker realtime-relay scheduler "
+
+# oliva_service_blocks "<svc> …" < compose-file → the blocks of those services in its `services:`
+# section, each with the comment lines just above it (they describe that service, not the one
+# before). Lets sync.sh compare only the backend-image blocks of two versions of the override.
+oliva_service_blocks() {
+  awk -v want=" $1 " '
+    /^services:/ { insvc = 1; next }
+    !insvc { next }
+    /^[^ #]/ { insvc = 0; next }                                     # another top-level key
+    /^  [a-zA-Z0-9_-]+:[[:space:]]*$/ {                              # a service starts
+      name = $1; sub(/:$/, "", name); keep = index(want, " " name " ") > 0
+      if (keep) printf "%s", buf
+      buf = ""; if (keep) print; next }
+    /^  #/ || /^[[:space:]]*$/ { buf = buf $0 "\n"; next }          # belongs to the next service
+    { if (keep) printf "%s", buf; buf = ""; if (keep) print }'
+}
+
+oliva_slot() {
+  local v
+  v="$(sed -n "s/^$1=//p" "$OLIVA_SLOT_MARKER" 2>/dev/null | sed -n '$p' | tr -d '\r')"
+  case "$v" in
+    ""|default) echo default ;;
+    custom)     echo custom ;;
+    *) echo "!! $OLIVA_SLOT_MARKER says $1=$v: Oliva only knows $1=custom (or no line, the default). Fix that line." >&2
+       return 1 ;;
+  esac
+}
+
+oliva_slot_names() {
+  { echo backend; awk '!/^[[:space:]]*(#|$)/ { print $1 }' "$OLIVA_SLOT_PATHS" 2>/dev/null; } | sort -u
+}
+
+oliva_slot_states() {
+  local s out="" st
+  while IFS= read -r s; do
+    st="$(oliva_slot "$s")" || return 1
+    out+="$s=$st "
+  done < <(oliva_slot_names)
+  echo "${out% }"
+}
+
+# ── The contract card (backend/CONTRACT.md, phase C, QC2) ────────────────────────────────
+# Written by `./oliva init --backend=custom`, then the app's. Prose for people, and read by the
+# tools: each clause of the contract is a `### <Clause>` heading followed by `Status: pending|done`,
+# and the declarations are `<Declaration>: pending|yes|no` lines. Strict on purpose: a card Oliva
+# cannot read is an error that names the line, never "all done".
+#
+#   oliva_card_read [file]  → stdout: `clause<TAB>kind<TAB>name<TAB>status` and
+#                             `decl<TAB>name<TAB>value` rows; return 1 (errors on stderr) when the
+#                             card is missing or not readable
+OLIVA_CARD="${OLIVA_CARD:-backend/CONTRACT.md}"
+OLIVA_CARD_MANDATORY="Image|Server|Migrate|Seed|Signals"
+OLIVA_CARD_RECOMMENDED="Logs|Database URL|Trusted hosts|Error envelope|Tests|Probes"
+OLIVA_CARD_DECLARED="Trusted proxies|Draining|Request isolation"
+OLIVA_CARD_DECLARATIONS="Uses queues|Publishes realtime|Runs scheduled tasks"
+
+oliva_card_read() {
+  local card="${1:-$OLIVA_CARD}"
+  [[ -f "$card" ]] || { echo "!! $card is missing: this app declares backend=custom, and the card is how Oliva knows where its backend stands. Restore it (git log -- $card), or write it again: ./oliva init --adopt --backend=custom" >&2; return 1; }
+  awk -v card="$card" -v M="$OLIVA_CARD_MANDATORY" -v R="$OLIVA_CARD_RECOMMENDED" \
+      -v D="$OLIVA_CARD_DECLARED" -v DE="$OLIVA_CARD_DECLARATIONS" '
+    function err(msg) { printf "!! %s:%d: %s\n", card, NR, msg > "/dev/stderr"; bad = 1 }
+    BEGIN {
+      n = split(M, a, "|"); for (i = 1; i <= n; i++) kind[a[i]] = "mandatory"
+      n = split(R, a, "|"); for (i = 1; i <= n; i++) kind[a[i]] = "recommended"
+      n = split(D, a, "|"); for (i = 1; i <= n; i++) kind[a[i]] = "declared"
+      n = split(DE, a, "|"); for (i = 1; i <= n; i++) isdecl[a[i]] = 1
+    }
+    { sub(/\r$/, "") }
+    /^## / { sect = substr($0, 4); cur = ""; next }
+    /^### / {
+      cur = substr($0, 5); sub(/[[:space:]]+$/, "", cur)
+      if (!(cur in kind)) { cur = ""; next }           # a heading of the app'"'"'s own: not a clause
+      if (cur in status) err("the clause \"" cur "\" appears twice")
+      next
+    }
+    /^Status:/ {
+      if (cur == "") next
+      v = $0; sub(/^Status:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
+      if (cur in status) next
+      if (v != "pending" && v != "done") { err("clause \"" cur "\": \"Status: " v "\" (use pending or done)"); status[cur] = "?"; next }
+      status[cur] = v; next
+    }
+    {
+      line = $0
+      for (d in isdecl) if (index(line, d ":") == 1) {
+        v = substr(line, length(d) + 2); sub(/^[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
+        if (d in decl) err("the declaration \"" d "\" appears twice")
+        else if (v != "pending" && v != "yes" && v != "no") { err("\"" d ": " v "\" (use yes, no or pending)"); decl[d] = "?" }
+        else decl[d] = v
+      }
+    }
+    END {
+      for (c in kind) if (!(c in status)) { printf "!! %s: the clause \"%s\" (%s) is missing, or has no \"Status: pending|done\" line under its heading\n", card, c, kind[c] > "/dev/stderr"; bad = 1 }
+      for (d in isdecl) if (!(d in decl)) { printf "!! %s: the declaration line \"%s: pending|yes|no\" is missing\n", card, d > "/dev/stderr"; bad = 1 }
+      if (bad) exit 1
+      n = split(M "|" R "|" D, order, "|")
+      for (i = 1; i <= n; i++) printf "clause\t%s\t%s\t%s\n", kind[order[i]], order[i], status[order[i]]
+      n = split(DE, order, "|")
+      for (i = 1; i <= n; i++) printf "decl\t%s\t%s\n", order[i], decl[order[i]]
+    }' "$card"
+}
+
+# ── What the card says, said on every run (phase C, QC2/QC5) ─────────────────────────────
+#   backend_card_guard COMPOSE...  → 0 fine or only warnings; 1 an error (stderr): the card cannot
+#                                    be read, or it declares scheduled tasks with no scheduler
+# Default backend: nothing to say. Custom: a missing or unreadable card is an error (the guards
+# that read its declarations would be blind); a clause still pending warns on every run (the image
+# gate measures the mandatory ones for real, the card says what the app claims); the
+# `Runs scheduled tasks` declaration is checked here (queues and realtime: queue-guard.sh).
+backend_card_guard() {
+  local rows pend_m pend_r pend_d decl services
+  [[ "$(oliva_slot backend 2>/dev/null)" == custom ]] || return 0
+  if ! rows="$(oliva_card_read)"; then
+    echo "!! backend=custom, and backend/CONTRACT.md cannot be read (above): Oliva cannot tell where this backend stands, nor which services it needs." >&2
+    return 1
+  fi
+  pend_m="$(awk -F'\t' '$1 == "clause" && $2 == "mandatory" && $4 == "pending" { printf "%s%s", s, $3; s = ", " }' <<< "$rows")"
+  pend_r="$(awk -F'\t' '$1 == "clause" && $2 == "recommended" && $4 == "pending" { printf "%s%s", s, $3; s = ", " }' <<< "$rows")"
+  pend_d="$(awk -F'\t' '$1 == "clause" && $2 == "declared" && $4 == "pending" { printf "%s%s", s, $3; s = ", " }' <<< "$rows")"
+  [[ -n "$pend_m" ]] && echo "!  backend/CONTRACT.md: mandatory clauses still pending: $pend_m. The image gate tests them on every deploy; mark each done once your backend honours it." >&2
+  [[ -n "$pend_r" ]] && echo "!  backend/CONTRACT.md: recommended clauses pending: $pend_r (the stack works without them)." >&2
+  [[ -n "$pend_d" ]] && echo "   backend/CONTRACT.md: declared clauses not stated yet: $pend_d." >&2
+
+  decl="$(awk -F'\t' '$1 == "decl" && $2 == "Runs scheduled tasks" { print $3 }' <<< "$rows")"
+  (( $# )) || return 0
+  services=" $("$@" config --services 2>/dev/null | tr '\n' ' ')"
+  case "$decl" in
+    pending) echo "!  backend/CONTRACT.md says 'Runs scheduled tasks: pending': Oliva cannot see whether your backend needs cron → answer yes or no there." >&2 ;;
+    no) [[ "$services" == *" scheduler "* ]] && echo "!  backend/CONTRACT.md says 'Runs scheduled tasks: no', but the 'cron' profile runs the scheduler → turn it off, or answer yes." >&2 ;;
+    yes)
+      if [[ "$services" != *" scheduler "* ]]; then
+        cat >&2 <<'MSG'
+
+!! ================================================================
+!! SCHEDULED TASKS DECLARED WITH NO SCHEDULER: backend/CONTRACT.md
+!! says 'Runs scheduled tasks: yes', but the 'cron' profile is off:
+!! no scheduler runs, and your tasks never would.
+!!
+!! Fix: in this machine's .env add cron to COMPOSE_PROFILES
+!!   COMPOSE_PROFILES=cron          (or queues,cron)
+!! ================================================================
+
+MSG
+        return 1
+      fi ;;
+  esac
+  return 0
+}
+
+# ── The conformance verdict, for the image at hand (phase C, QC2/QC6) ─────────────────────
+#   oliva_conformance_status <image>  → one line on stdout; return 0 CONFORMANT for this very image,
+#                                       1 a mandatory clause failed on it, 2 not tested for it
+#                                       (no verdict, another image, an incomplete run)
+# The verdict is written by ./oliva conformance in .oliva/conformance-state (gitignored), tied to
+# the image ID: a rebuilt image is a new image, never a tested one.
+OLIVA_CONFORMANCE_STATE="${OLIVA_CONFORMANCE_STATE:-.oliva/conformance-state}"
+oliva_conformance_status() {
+  local img="$1" id st_id verdict date failed
+  id="$(docker image inspect -f '{{.Id}}' "$img" 2>/dev/null)" \
+    || { echo "the image $img is not built: no verdict can apply to it (build it, then ./oliva conformance)"; return 2; }
+  if [[ ! -f "$OLIVA_CONFORMANCE_STATE" ]]; then
+    echo "declared, not tested: ./oliva conformance has never run here → run it (it tests $img against the contract)"; return 2
+  fi
+  st_id="$(sed -n 's/^image_id=//p' "$OLIVA_CONFORMANCE_STATE")"
+  verdict="$(sed -n 's/^verdict=//p' "$OLIVA_CONFORMANCE_STATE")"
+  date="$(sed -n 's/^date=//p' "$OLIVA_CONFORMANCE_STATE")"
+  if [[ -z "$st_id" || "$st_id" != "$id" ]]; then
+    echo "not tested for THIS image: the last verdict ($verdict, $date) was on another build → run ./oliva conformance"; return 2
+  fi
+  case "$verdict" in
+    CONFORMANT) echo "CONFORMANT for this image ($date)"; return 0 ;;
+    NOT_CONFORMANT)
+      failed="$(awk -F= '$2 == "FAIL" { printf "%s%s", s, $1; s = " " }' "$OLIVA_CONFORMANCE_STATE")"
+      echo "NOT CONFORMANT for this image ($date): $failed failed → ./oliva conformance shows why"; return 1 ;;
+    INCOMPLETE) echo "INCOMPLETE for this image ($date): a mandatory clause was not tested → ./oliva conformance --staging <image>"; return 2 ;;
+    *) echo "unreadable verdict in $OLIVA_CONFORMANCE_STATE → run ./oliva conformance"; return 2 ;;
+  esac
+}

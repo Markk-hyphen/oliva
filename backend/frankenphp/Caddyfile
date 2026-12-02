@@ -33,6 +33,11 @@ http://:80 {
 	# The Mercure hub moved to its own `realtime` service (1.10.0). The gateway routes
 	# /.well-known/mercure* straight to it; the backend no longer serves that path.
 
+	# The backend contract's draining probe (D2, since 1.13.0): a file only the staging and dev images
+	# carry. In prod it does not exist, the request falls through to Symfony, and the answer is 404
+	# (the image gate checks it). The gateway never routes /_oliva to the backend.
+	rewrite /_oliva/slow /_oliva/slow.php
+
 	@phpRoute {
 		not file {path}
 	}

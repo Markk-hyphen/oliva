@@ -14,3 +14,6 @@ agent-commits.md
 docs/roadmap.md
 docs/roadmap/
 docs/friction-log.md
+# Oliva's own tests that need its release tags or fixtures no app has (phase C: the slot rule,
+# the control backend).
+tests/
