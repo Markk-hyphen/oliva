@@ -188,7 +188,8 @@ knob "$c" GATEWAY_REALTIME_UPSTREAM; profiles "$c" ""
 echo "── S10 the upgrade action"
 run "$d" "$WORK/u1" 'source scripts/lib/upgrade-guards.sh; lint_upgrade_actions 1.13.0 && echo LINT-OK'
 check "S10 the 1.13.0 actions pass release.sh's lint" 'grep -qx LINT-OK "$WORK/u1"'
-( cd "$d" && echo 1.13.0 > OLIVA_VERSION && git commit -qam "as 1.13.0" && mkdir -p .oliva && echo 1.12.1 > .oliva/acked-version )
+# --allow-empty: the checkout may already be at 1.13.0; a failed commit used to skip the ack below.
+( cd "$d" && echo 1.13.0 > OLIVA_VERSION && git commit -qam "as 1.13.0" --allow-empty; mkdir -p .oliva && echo 1.12.1 > .oliva/acked-version )
 run "$d" "$WORK/u2" 'source scripts/lib/upgrade-guards.sh; pending_upgrade_actions host'
 check "S10 the [host] action about the knobs is pending on a host acked at 1.12.1" 'grep -q "\[host\] The gateway.s upstream knobs" "$WORK/u2"'
 

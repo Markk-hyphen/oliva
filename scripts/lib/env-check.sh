@@ -58,7 +58,8 @@ oliva_manifest_rows() {
 # ── What counts as "no secret at all" ────────────────────────────────────────────
 oliva_is_public() {
   [[ -f "$OLIVA_PUBLIC_LIST" ]] || return 1
-  grep -q "^$(printf %s "$1" | sha256sum | cut -d' ' -f1) " "$OLIVA_PUBLIC_LIST"
+  local h; h="$(printf %s "$1" | sha256sum)"   # no `cut`: a caller's function of that name would run instead
+  grep -q "^${h%% *} " "$OLIVA_PUBLIC_LIST"
 }
 oliva_is_placeholder() { [[ "$1" =~ ^(your_|generate_with_|changeme) || "$1" =~ _here$ || "$1" =~ ^\<.*\>$ ]]; }
 

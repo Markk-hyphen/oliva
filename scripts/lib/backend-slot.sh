@@ -174,18 +174,39 @@ MSG
 #                                       1 a mandatory clause failed on it, 2 not tested for it
 #                                       (no verdict, another image, an incomplete run)
 # The verdict is written by ./oliva conformance in .oliva/conformance-state (gitignored), tied to
-# the image ID: a rebuilt image is a new image, never a tested one.
+# what the image is (oliva_image_identity): a changed image is never taken for a tested one, and a
+# rebuild from cache of the same code is the same image.
 OLIVA_CONFORMANCE_STATE="${OLIVA_CONFORMANCE_STATE:-.oliva/conformance-state}"
+
+# oliva_image_identity <image> → what the image IS: a hash of its layers and its config (command,
+# entrypoint, env, healthcheck, labels). Not `.Id`: with Docker's containerd image store the ID is
+# the digest of an index that carries a provenance attestation with timestamps, so every rebuild,
+# even fully cached, gets a new ID and a verdict tied to it never applied again (1.13.0, measured on
+# GitHub's ubuntu-26.04 runners; the classic store keeps the ID stable, which hid it).
+oliva_image_identity() {
+  local j
+  j="$(docker image inspect -f '{{json .RootFS.Layers}}{{json .Config}}' "$1" 2>/dev/null)" || return 1
+  [[ -n "$j" ]] || return 1
+  j="$(printf '%s' "$j" | sha256sum)"   # no `cut`: a caller's function of that name would run instead
+  printf 'layers+config:%s' "${j%% *}"
+}
+
 oliva_conformance_status() {
-  local img="$1" id st_id verdict date failed
+  local img="$1" id st_id verdict date failed ident st_ident
   id="$(docker image inspect -f '{{.Id}}' "$img" 2>/dev/null)" \
     || { echo "the image $img is not built: no verdict can apply to it (build it, then ./oliva conformance)"; return 2; }
+  ident="$(oliva_image_identity "$img")" || ident=""
   if [[ ! -f "$OLIVA_CONFORMANCE_STATE" ]]; then
     echo "declared, not tested: ./oliva conformance has never run here → run it (it tests $img against the contract)"; return 2
   fi
   st_id="$(sed -n 's/^image_id=//p' "$OLIVA_CONFORMANCE_STATE")"
+  st_ident="$(sed -n 's/^image_identity=//p' "$OLIVA_CONFORMANCE_STATE")"
   verdict="$(sed -n 's/^verdict=//p' "$OLIVA_CONFORMANCE_STATE")"
   date="$(sed -n 's/^date=//p' "$OLIVA_CONFORMANCE_STATE")"
+  # A verdict written before 1.13.1 has no identity: its ID still decides (stable on the classic store).
+  if [[ -n "$st_ident" ]]; then
+    [[ "$st_ident" == "$ident" ]] && st_id="$id" || st_id=""
+  fi
   if [[ -z "$st_id" || "$st_id" != "$id" ]]; then
     echo "not tested for THIS image: the last verdict ($verdict, $date) was on another build → run ./oliva conformance"; return 2
   fi

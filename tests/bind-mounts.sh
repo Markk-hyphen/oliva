@@ -18,7 +18,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 # shellcheck source=/dev/null
 source "$SRC/scripts/lib/bind-guard.sh"
 
-cut() {   # a clone of this checkout's working tree, cut like `release`
+# Not named `cut`: it would shadow coreutils cut in any library sourced here.
+cutapp() {   # a clone of this checkout's working tree, cut like `release`
   local dir="$WORK/$1"
   git clone -q "$SRC" "$dir" || return 1
   ( cd "$SRC" && git diff HEAD --binary ) | ( cd "$dir" && git apply --whitespace=nowarn 2>/dev/null || true )
@@ -52,7 +53,7 @@ block() {   # block <service> <override file>: the service's lines (no comments 
 }
 
 echo "── this checkout's stacks (a default app)"
-d0="$(cut default)"; ( cd "$d0" && ./oliva init "Default App" >/dev/null 2>&1 && touch .env.staging )
+d0="$(cutapp default)"; ( cd "$d0" && ./oliva init "Default App" >/dev/null 2>&1 && touch .env.staging )
 for i in 0 1 2 3; do
   read -ra C <<< "${STACKS[$i]}"
   a="$(cd "$d0" && "${C[@]}" config 2>/dev/null | binds_awk)"; j="$(cd "$d0" && "${C[@]}" config --format json 2>/dev/null | jq '[.services[] | (.volumes // [])[] | select(.type=="bind")] | length')"
@@ -90,7 +91,7 @@ mv "$d0/gateway/app.d.off" "$d0/gateway/app.d"
 ( cd "$d0" && docker compose -p bmtest down >/dev/null 2>&1; docker rmi -f bmtest-gateway:dev >/dev/null 2>&1 )
 
 echo "── a custom birth: the override it writes"
-d1="$(cut custom)"; ( cd "$d1" && ./oliva init "Custom App" --backend=custom >/dev/null 2>&1 && touch .env.staging )
+d1="$(cutapp custom)"; ( cd "$d1" && ./oliva init "Custom App" --backend=custom >/dev/null 2>&1 && touch .env.staging )
 check "the override resolves (valid YAML, every profile)" '( cd "$d1" && docker compose --profile "*" config -q )'
 # The transform's promise is textual: every service not built from backend/Dockerfile is copied as
 # it is. (Comparing the resolved configs would compare each app's generated secrets.)
