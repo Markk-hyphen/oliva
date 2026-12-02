@@ -265,3 +265,61 @@ maintainer's call.
 **Reviewed with the maintainer, 2026-11-27: approved as it is for 1.13.0**; it stays under watch on the
 first real deploys. Also decided before the cut: X26 (the `GATEWAY_*_UPSTREAM` knobs) is fixed in 1.13.0,
 with its tests and 💥, and phase C gets its `agent-commits.md` entry with the release.
+
+## Step 10b — X26: the gateway's upstream knobs (decided 2026-12-02)
+
+X26 (friction log): `GATEWAY_{BACKEND,REALTIME,FRONTEND}_UPSTREAM`, documented in `.env.example`
+since 1.9.0, never reach the gateway: it has no `env_file` (no secrets, on purpose) and no compose
+file interpolates them. Measured again with a prototype on a scratch copy before deciding.
+
+**What frames every decision below.** The deploys use a fixed list of `-f` files and the four
+production overlays are Oliva's (`owned-paths.txt`); the only compose file an app edits is
+`docker-compose.override.yml`, dev only. So in production the knob is the *only* way to replace a
+slot, and it can only point **out of the stack**: an external host, an IP, or, on shared infra,
+another project's alias on `proxy_net`. Running a service of the app's own *inside* the production
+stack (what the Q5 probe did in dev) is a separate, larger gap: friction X27, not in 1.13.0.
+
+The prototype (`${GATEWAY_*_UPSTREAM:-<default>}` in the base file, the dev frontend in the override)
+works in all four stacks; an empty value falls back to the default (`:-`); a literal in a later
+compose file wins over the knob; a shell export wins over `.env` (Compose's normal order).
+
+### Decisions
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | Staging interpolates the production `.env`: it would inherit an out-of-stack backend (staging on production's data, the incident the queues already had), hub or frontend | **Staging has its own knobs**, `STAGING_GATEWAY_{BACKEND,REALTIME,FRONTEND}_UPSTREAM`, interpolated in `docker-compose.staging.yml` with Oliva's defaults: safe by default, mirroring production is an explicit value. `.env.staging` cannot feed the gateway (it carries `DATABASE_URL`) |
+| 2 | A knob that sat ignored in a `.env` starts to take effect on upgrade; the deploy would not notice a broken one (`up --wait` waits for the backend's own healthcheck, never through the gateway) | **C:** `env check` errors when an upstream goes nowhere (deploys stop before `down`): a bare name that is not a service of a standalone stack; `frontend:3000` outside dev, `frontend:80` in dev. On shared infra a bare name may be another project's alias: warned, not checked. A dotted host or an IP is announced as `REPLACED`. Values equal to the stack's default are silent. **B:** a `[host]` action in `UPGRADING.md` for the one-time transition (a knob that worked by mistake now routes traffic) |
+| 3 | A knob in `.env` can still lose to a literal (an app's override, an extra `-f` in dev) or to a shell export | `env check` **warns** when the gateway resolves something else than the `.env` value, naming the cause (shell export, or an `environment:` entry). The point-1 announcement lives here too: on the staging stack (gateway image `-gateway:staging`), a `GATEWAY_*` knob with no `STAGING_` pair is announced ("staging routes X to <default>, production to Y"), and staging deliberately sharing production's out-of-stack backend or hub is announced on every run. Messages name the `STAGING_` variable on staging (the hybrid warning included) |
+| 4 | Custom apps and existing forks | Nothing in the template: `init --backend=custom` copies Oliva's gateway block as it is, and custom apps are born with the fix. A 3-way merge of a real fork's override (base v1.10.0) takes the line cleanly; its one conflict exists without the fix (long-syntax mounts). **Also fixed:** `sync.sh`'s `override_notice` compares only the blocks of the backend-image services, so a gateway-only change no longer tells a custom app to check its backend. `BACKEND_IMAGE_SERVICES` moves to `scripts/lib/backend-slot.sh`, one list for `init.sh` and `sync.sh` |
+| 5a | `realtime_guard` tells the reader to "point GATEWAY_REALTIME_UPSTREAM at" an external hub, but never reads that knob; `_rt_relay_without_hub` also refuses a relay without a local hub | **An external hub works:** an upstream for realtime that is not Oliva's counts as the hub (`REPLACED`, inferred like a backend outside the stack); both guards accept it and announce it on every run. `env check` then errors when `MERCURE_URL` still points at `realtime`, `localhost` or `backend` |
+| 5b | Docs | `.env.example` (no env-specific value to uncomment, the `STAGING_` knobs, a final newline), a new section of `docs/oliva/agent-guide.md` (none of it mentioned the knobs), `UPGRADING.md`, `backend-contract.md`, `roadmap.md`, `friction-log.md` (X26 fixed, X27 new), `env.manifest` and compose comments, the `realtime_guard` text. Older epics and runbooks stay as they are (record) |
+| 6a | `env check` parses an upstream as `${1%%:*}`: `https://api.example.com` gives `https` (a false error under C), `a:80 b:80` only `a`. Caddy accepts both (measured with `caddy adapt`: TLS to `:443`, load-balanced) | The parser strips the scheme and checks every upstream of the list |
+| 6b | Caddy forwards the client's `Host` to the upstream; an external service routing by `Host` answers 404 | **Measure (L7) and document** as a limit in the agent guide; a per-slot option is later work (friction log). Not changed: the stack's own backend needs the real `Host` |
+
+### Tests (each with its 💥: the protection removed in a copy, the test must go red)
+
+- **`tests/gateway-upstreams.sh`** (static: `docker compose config`, `env check`, the guards, on apps cut
+  like `release`): S1 every knob reaches the gateway in dev, prod, shared infra, staging · S2 the
+  defaults per stack, empty = default · S3 staging takes `STAGING_*` only · S4 the parser · S5–S6 the
+  rules of decision 2 · S7 the warnings of decision 3 · S8 the staging announcements · S9 the
+  external hub of 5a, both slot states, and its `MERCURE_URL` error · S10 the `[host]` action passes
+  `release.sh`'s lint and shows in `sync.sh pending`.
+- **`tests/sync-slot-rule.sh`**, extended: a gateway-only change keeps `override_notice` quiet, a
+  backend-block change still prints it.
+- **`tests/gateway-upstreams-live.sh`** (containers; the shared-infra simulation of a scratch copy,
+  never `~/oliva`): L1 dev and L2 standalone prod route `/` to a probe outside the stack · L3
+  `deploy.sh` routes to another project's alias on `proxy_net` and prints `REPLACED` · L4
+  `deploy-staging.sh` serves its own without `STAGING_*`, mirrors with it, announces · L5 a deploy
+  with `frontend:3000` in a production `.env` stops before `down` while the old stack keeps serving ·
+  L6 an external Mercure hub end to end: a demo update reaches a subscriber through the app's gateway
+  · L7 the `Host` an upstream receives.
+- **Regression, once, on the final code:** custom-guards, verify-slot, sync-slot-rule, init-custom,
+  bind-mounts, probes, `custom-backend/ci.sh`, `negatives.sh`, `./oliva conformance` (its literal
+  `echo:80` must still win), the `env-contract` CI job's commands, shellcheck, actionlint.
+- **Only on a real host** (no VPS today; recorded for the first real deploy): an `https://` upstream to
+  a public host with a valid certificate (TLS, SNI, the `Host` of 6b on a real hosting), real DNS of
+  external hosts from the gateway, the infra edge with a real domain in front of `<app>-gateway`.
+
+### Results
+
+(filled during the step)
