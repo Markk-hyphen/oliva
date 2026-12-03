@@ -880,6 +880,32 @@ written nowhere and nothing checks it**: friction X35.
 derived from the project does not help: the bare name stays); a layer service named like an infra service on
 `data_net` (`postgres`, `rabbitmq`) would take that name over for its own app when the app network sorts first.
 
+**M20 — the double `--env-file` staging relies on (2026-12-03).** OD8 puts the staging stack's interpolation on
+`--env-file .env --env-file .env.staging`. Added to `tests/compose-semantics-probe.sh`; run on 2.26.0 locally and
+on the runner on 2.26.0, 2.40.0, 5.0.0, 5.1.3, 5.8.1: **identical on all five**.
+
+| Call | Interpolated (`BOTH` in both files, `ONLYPROD`, `ONLYSTG`) | What `env_file: .env` gives the container |
+|---|---|---|
+| no `--env-file` (today's staging) | prod, prod, unset | prod |
+| `--env-file .env --env-file .env.staging` | **staging**, prod, staging | prod |
+| the same reversed | prod, prod, staging | prod |
+| **`--env-file .env.staging` alone** | staging, **unset**, staging: `.env` is no longer read | prod |
+| a shell variable + both files | the shell wins | prod |
+| `COMPOSE_PROFILES` in `.env.staging` only | applies (the profiled service appears) | |
+| `COMPOSE_PROJECT_NAME` in `.env.staging` | `-p` wins; without `-p` it names the project | |
+| a missing file | error, naming the file | |
+
+Readings: the later file wins, the shell beats both, `env_file` is untouched (OD8 E stands); one `--env-file`
+**replaces** the default `.env` (documented), so the helper must always pass both, in that order, a test asserting it.
+
+*Will `--env-file` stay?* Compose's documentation describes several `--env-file` read in order, later files
+overriding earlier ones, supported since 2.24.0 (docs.docker.com, "Set, use, and manage variables in a Compose file
+with interpolation" and "Environment variables precedence"); no deprecation notice found for the flag or for its
+variable form `COMPOSE_ENV_FILES`. The flag has existed since Compose 1.25 (2019). The exposure is contained by
+design: only the helper passes it (QD5), CI runs the probe on both ends of the supported range (OD11), and two
+documented fallbacks exist if it changed: `COMPOSE_ENV_FILES` (not measured here) and the shell's precedence over
+every env file (measured above), both a change in one function.
+
 **Step 0 status (2026-12-02):** M1–M17 done. Next: OD1–OD11 with the maintainer (runbook D,
 "Decisions").
 
@@ -1046,6 +1072,26 @@ only. It detects a collision when it appears and stays after the real fix. The r
 project** (infra connects `postgres`/`rabbitmq` to `<project>_data` and the edge to `<project>_edge`), is an item of
 its own. Shared infra is Oliva's to decide (the maintainer, 2026-12-03: it will be a kit Oliva offers,
 `oliva-shared-infra`), so that design belongs to Oliva, together with the kit.
+
+**OD8 (2026-12-03): staging.**
+- **A.** The helper builds the staging stack with `--env-file .env --env-file .env.staging` (always both, in that
+  order: M20): a `${VAR}` takes staging's value when `.env.staging` sets it. Oliva's own staging `config` is
+  byte-identical with it (M7).
+- **B.** `COMPOSE_PROFILES` in `.env.staging` applies to staging only; absent, `.env`'s is inherited as today. An app
+  that already had the line sees its meaning change: announced by the staging deploy and the upgrade note.
+- **C.** Nothing is inherited from production unseen (X26's rule, extended): an app variable the layer interpolates,
+  or one in the app's `env.manifest`, that `.env.staging` does not set stops the staging deploy, naming it. The fix is
+  to set it there, even to production's value, so sharing is a decision. Today staging's backend inherits the whole
+  `.env` silently: production's mail, payment and third-party keys.
+- **D. X36 fixed in 1.14.0:** `./oliva env init` gives staging secrets of its own in `.env.staging` (`APP_SECRET`,
+  `JWT_PASSPHRASE`, the Mercure keys) and its own key pair in `secrets/jwt-staging`, mounted by the staging overlay over
+  `/app/config/jwt` (same target replaces: M3); `env check` errors on a staging secret equal to production's; hosts
+  already running staging get a `[host, guard: env]` action (staging users log in again).
+- **E.** `env_file` refused on every service of `compose.app.yml` (production's values into staging, M7; every one of
+  Oliva's secrets into the service, M16); values go through `environment: {VAR: "${VAR}"}`. Allowed and announced in
+  the dev-only file.
+- **F.** Already decided: a writable bind mount stops a staging deploy (OD3), `data_net` refused (OD7), the pull
+  before `down` (X34) in `deploy-staging.sh` too.
 
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 

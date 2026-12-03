@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase D step 0 (M2, M3, M5, M13, M17, M18): what a given Docker Compose resolves, statically
+# Phase D step 0 (M2, M3, M5, M13, M17, M18, M20): what a given Docker Compose resolves, statically
 # (`docker compose config`, no container, nothing pulled). One line per case. Run it on
 # each Compose version that matters (the runner via a throwaway workflow_dispatch branch).
 # Usage: tests/compose-semantics-probe.sh   (needs docker compose and jq)
@@ -277,6 +277,46 @@ disc "compose.yaml + a stray compose.yml"                  compose.yaml compose.
 disc "compose.yml + a stray compose.yaml"                  compose.yml compose.yaml
 disc "compose.yml + leftover docker-compose.override.yml"  compose.yml docker-compose.override.yml
 disc "compose.yml + stray docker-compose.yml"              compose.yml docker-compose.yml
+
+echo "== M20 the double --env-file staging relies on (OD8)"
+# .env = production's values, .env.staging = staging's, one checkout. What the staging stack interpolates
+# with `--env-file .env --env-file .env.staging`, and what reaches a container through env_file.
+envf() {
+  local d="$W/$1"; rm -rf "$d"; mkdir -p "$d"; cd "$d" || exit 1
+  cat > compose.yaml <<'Y'
+services:
+  backend:
+    image: busybox
+    environment:
+      BOTH: "${BOTH:-unset}"
+      ONLYPROD: "${ONLYPROD:-unset}"
+      ONLYSTG: "${ONLYSTG:-unset}"
+    env_file: [.env]
+  gateway:
+    image: busybox
+    profiles: [edge]
+Y
+  printf 'BOTH=prod\nONLYPROD=prod\nFROMFILE=prod\n' > .env
+  printf 'BOTH=staging\nONLYSTG=staging\nFROMFILE=staging\n' > .env.staging
+}
+qe='.name+" | "+(.services|keys|join(","))+" | BOTH="+.services.backend.environment.BOTH+" ONLYPROD="+.services.backend.environment.ONLYPROD+" ONLYSTG="+.services.backend.environment.ONLYSTG+" env_file FROMFILE="+.services.backend.environment.FROMFILE'
+de() { # the rc of compose decides, not jq's (jq on empty input exits 0 and prints nothing)
+  if env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES "$@" config --format json >"$W/o5" 2>"$W/e5"; then
+    jq -r "$qe" "$W/o5"; else echo "ERROR $(tr '\n' ' ' < "$W/e5" | cut -c1-140)"; fi; }
+envf e1
+row "(columns)" "project | services | interpolated values | via env_file: .env"
+row "no --env-file (today's staging)"              "$(de docker compose -p stg)"
+row "--env-file .env --env-file .env.staging"      "$(de docker compose -p stg --env-file .env --env-file .env.staging)"
+row "--env-file .env.staging --env-file .env (reversed)" "$(de docker compose -p stg --env-file .env.staging --env-file .env)"
+row "--env-file .env.staging only"                 "$(de docker compose -p stg --env-file .env.staging)"
+row "shell BOTH=shell + both files"                "$(de env BOTH=shell docker compose -p stg --env-file .env --env-file .env.staging)"
+echo COMPOSE_PROFILES=edge >> .env.staging
+row "COMPOSE_PROFILES=edge in .env.staging only"   "$(de docker compose -p stg --env-file .env --env-file .env.staging)"
+echo COMPOSE_PROJECT_NAME=fromstg >> .env.staging
+row "COMPOSE_PROJECT_NAME in .env.staging, with -p" "$(de docker compose -p stg --env-file .env --env-file .env.staging)"
+row "COMPOSE_PROJECT_NAME in .env.staging, no -p"   "$(de docker compose --env-file .env --env-file .env.staging)"
+row "--env-file naming a missing file"             "$(de docker compose -p stg --env-file .env --env-file missing.env)"
+row "--env-file in the help (wording)"             "$(docker compose --help 2>&1 | grep -i -- '--env-file' | tr -s ' ' | cut -c1-110)"
 
 echo "== M3 on this Compose (layer last, one key at a time)"
 m3() { # $1 label, $2 layer yaml, $3 jq on the resolved config
