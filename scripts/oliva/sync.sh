@@ -86,6 +86,9 @@ slot_paths_custom() {   # <slot>\t<path>, for every slot this app replaced
     [[ -z "$slot" || "$slot" == \#* ]] && continue
     [[ "$(oliva_slot "$slot")" == custom ]] && printf '%s\t%s\n' "$slot" "$path"
   done < <( { [[ -n "$SLOT_REF" ]] && git show "$SLOT_REF:$OLIVA_SLOT_PATHS" 2>/dev/null; } || cat "$OLIVA_SLOT_PATHS" 2>/dev/null)
+  # X33 (1.13.2): without this the loop's status is its last `[[ … ]]`, false in a default app, and
+  # `rows="$(slot_paths_custom)"` killed the sync under `set -e` right after the merge, silently.
+  return 0
 }
 in_custom_slot() {      # in_custom_slot <file> → 0 when a replaced slot owns it
   local slot path

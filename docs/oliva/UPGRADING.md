@@ -27,6 +27,32 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
+## 1.13.2 — 2026-12-03
+
+> **`sync.sh start` no longer dies silently after the merge in an app with the default backend.**
+> In 1.13.0 and 1.13.1 the slot rule's helper returned the status of its last test, false when no
+> slot is replaced, and the script stopped under `set -e` right after git's merge: exit code 1, no
+> message, and none of what follows the merge (the identity rule's files amended into the merge
+> commit, the conflict list, the drift list, the next steps). Apps with `backend=custom` were not
+> affected.
+
+**Action required in the app**
+
+- [merge, slot: backend=default] Only if the app is on 1.13.0 or 1.13.1: the sync that brings this
+  version is run by your current, broken `sync.sh`, so it stops right after git's merge summary
+  with no message. The merge itself happened. If it was clean: `git status`, then
+  `git commit --amend --no-edit` when the identity rule left staged files (your `README.md`,
+  `AGENTS.md`… restored), then `scripts/oliva/sync.sh verify`. If it conflicted: `git status`
+  lists the conflicts the script did not print; resolve them as usual. From this version on, the
+  sync runs to its end.
+
+**What changed**
+
+- `scripts/oliva/sync.sh`: `slot_paths_custom` returns 0 (friction X33).
+- `tests/sync-slot-rule.sh` (Oliva's own) keeps each sync's exit code and asserts it ran to its last
+  step, in default and custom apps. Before, four of its checks were green on a sync that had died:
+  "no override notice" held because the script never reached the notice.
+
 ## 1.13.1 — 2026-12-02
 
 > **The conformance verdict applies to the image `verify` and the deploys build, everywhere.** Two
