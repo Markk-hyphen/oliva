@@ -861,7 +861,7 @@ scaffolding epic moves to **1.15.0**.
 | `compose.dev.yml` | Oliva | today's override, without the five backend-image services |
 | `backend/compose.dev.yml` | slot | the default backend's dev blocks; the app's own in a custom app (OD5) |
 | `compose.app.yml` | app | the layer, loaded last in every stack; empty is valid; `init` writes it commented |
-| `compose.override.yaml` | app | optional, dev only; Compose discovers it and applies it last (b″) |
+| `compose.override.yml` | app | optional, dev only; Compose discovers it and applies it last (b″). Named `.yml`, not `.yaml`, after M18: Compose loads one override and prefers this name |
 | `compose.prod.yml`, `compose.staging.yml`, `compose.shared-infra.yml` | Oliva | the three overlays, renamed for one family (Compose never discovers them: consistency only; owned files, so a clean rename in a sync) |
 
 Reasons: (b′) is the only option that resolved like `-f` on every version measured (2.26 to v5.8.1)
@@ -963,6 +963,29 @@ allowed way.
 refused, so a key Compose adds in a future version is refused, not let through silently. The protected
 variables are computed: what Oliva's own `config` (without the layer) sets, plus `scripts/oliva/env.manifest`,
 so they follow Oliva as it adds variables.
+
+**OD4 (2026-12-03): images the app's services use.**
+- **A. Names.** A layer service that builds **must** declare `image: ${COMPOSE_PROJECT_NAME}-<svc>:${OLIVA_STACK:-dev}`
+  (written by `init`'s template). The helper exports `OLIVA_STACK` (`dev`, `prod`, `staging`); a bare call can only
+  be dev (it goes through `compose.yaml`), so the default is right by construction. Without `image:`, dev and prod
+  builds of one project share `<project>-<svc>:latest` (`verify` and CI build both under one name): a dev-only
+  build change makes one run the other's image (M6); any other `image:` renames a host-wide tag (M4). The guard
+  reads the layer's **text** for the exact form and the resolved `config` for the `<project>-` prefix. New risk: an
+  `OLIVA_STACK` exported in a shell (X30's class): `doctor` names it next to the `COMPOSE_*` (M13); the commands
+  printed for people come from the helper and carry `OLIVA_STACK=prod`.
+- **B. Healthcheck.** In `compose.app.yml`, a service with restart `always`, `unless-stopped` or `on-failure` must
+  have a healthcheck (compose or the image's `HEALTHCHECK`, not disabled), or it is refused before `down` (M11: a
+  crash loop passes `--wait` as `Healthy`). No restart policy: `--wait` already turns red on a crash at start (M11);
+  announced (a later crash leaves it down). A one-shot exiting 0 (as `migrate`) is exempt. The image's healthcheck is
+  only visible with the image on the host (M14), so the check runs after the build and the pull (X34), before
+  `down`. In the dev-only file: announced, not refused (OD3). **X31 is fixed in 1.14.0**: Oliva's `frontend`, the only
+  long-running service of Oliva's with no healthcheck (none in compose nor in its image, dev or prod; backend,
+  gateway and realtime carry one in their image), gets one, and a test makes it an invariant.
+- **C. Security.** `deps.sh audit` also scans the layer's images (pulled ones by reference, built ones by name when
+  present); an image with no tag or `:latest` is announced (a moving version tag such as `gotenberg/gotenberg:8` is not).
+- **D.** The image gate does not apply to the app's services: the contract is the backend's.
+- **X34 in 1.14.0**: `docker compose pull --policy missing --ignore-buildable` before `down` in the deploys (both
+  flags exist on 2.26.0; exactly what `up` would pull afterwards); a failed pull aborts with the old stack serving.
 
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
