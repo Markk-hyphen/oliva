@@ -1093,6 +1093,41 @@ its own. Shared infra is Oliva's to decide (the maintainer, 2026-12-03: it will 
 - **F.** Already decided: a writable bind mount stops a staging deploy (OD3), `data_net` refused (OD7), the pull
   before `down` (X34) in `deploy-staging.sh` too.
 
+**OD6 (2026-12-03): migrating each app's override.** M9's prototype wrote the extracted edits into the layer; that
+was wrong for the design decided since: today's override is **dev only**, the layer is every stack, so finanzas-ong's
+`MAILER_DSN: smtp://mailpit` would have reached production. Decided:
+1. **Where things go:** the override's edits go to **`compose.override.yml`** (dev only, OD3's dev rules); in a custom
+   app, the backend-image services' blocks go to `compose/backend/dev.yml` (its own); `compose.app.yml` is born empty,
+   from the template.
+2. **When:** after the merge, in the new code, never in the merge step (the previous version's `sync.sh` runs the
+   merge, M9): in **`./oliva init --adopt`**, named by a `[merge, guard: compose-layout]` action (1.7.0's
+   `[merge, guard: app]` → `init --adopt` is the precedent).
+3. **From history, not the tree:** the app's override from the merge's first parent, Oliva's from the merge base;
+   the result is the same whatever git did (conflict, silent carry, clean: M9).
+4. **How:** a service the app **added** is copied **as text** (comments and `${VAR}` kept); a **modification** of an
+   Oliva service comes from the resolved `config` diff (M9), and one that carries a variable stops, named.
+5. **Proven before writing:** the dev `config` of the new layout equals the app's before the sync (M15); otherwise
+   **nothing is written** and the difference is named.
+6. **Stops, naming each:** a removal of something of Oliva's (a layer cannot remove), a variable in a modification, a
+   key refused even in dev (isolation, `image:` on a building service), a YAML anchor that does not resolve, a
+   `COMPOSE_FILE` in the machine's `.env`.
+7. **The `compose-layout` guard:** red in `verify`, `doctor` and the deploys (before `down`) while a file of the old
+   layout remains, or one of Oliva's compose files differs from its version's (the silent carry `config` does not
+   show: viri-engine in M9).
+8. **The proof:** copies of the three apps synced **by the real path** with their own old `sync.sh` (1.5.1, 1.10.0),
+   then `init --adopt`, then `verify`.
+
+**`init --adopt` gains a second job, and it must be stated everywhere it is described.** Until 1.13.x it marks an
+existing app (`.oliva-app`) and creates any identity file it lacks (1.7.0). From 1.14.0 it also **brings the checkout
+to the current compose layout**. Same contract as before: idempotent (an app already on the layout: "nothing to
+adopt", rc 0), never overwrites or deletes a file of the app's without saying so, prints each thing it did and each
+thing it refused, writes nothing when its proof fails. Where it is stated (step 7, each one tested or grepped): the
+usage header of `scripts/oliva/init.sh` and `./oliva help`; `docs/oliva/agent-guide.md` (the sync flow:
+"after a sync that changes the layout, `./oliva init --adopt`"); `docs/oliva/actualizaciones.md`; the `## 1.14.0`
+action in `UPGRADING.md`; the message of the `compose-layout` guard, which names the command; and `sync.sh start`'s
+closing lines when the merge brought the new layout (from 1.14.0's script on; the 1.14.0 crossing itself relies on
+the action and the guard, since the previous script runs it).
+
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
 Read-only inventory of everything that assumes PHP, Symfony or composer, run against `main`
