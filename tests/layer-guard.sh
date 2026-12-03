@@ -195,6 +195,20 @@ $SVC
 refuse R15 staging "compose.app.yml:5: env_file: a service of the layer would receive a whole file" "services:
 $SVC
     env_file: [.env.staging]"
+# Every way the file can be written: the rule reads the text (config folds env_file into environment).
+refuse "R15 string form" staging "compose.app.yml:5: env_file: a service of the layer would receive a whole file" "services:
+$SVC
+    env_file: .env.staging"
+refuse "R15 long form" staging "compose.app.yml:5: env_file: a service of the layer would receive a whole file" "services:
+$SVC
+    env_file:
+      - path: .env.staging
+        required: false"
+refuse "R15 flow mapping" staging "compose.app.yml:2: env_file: a service of the layer would receive a whole file" "services:
+  x: { image: busybox:1.36, networks: [app_network], env_file: .env.staging }"
+refuse "R15 on one of Oliva's services" prod "compose.app.yml:3: env_file: a service of the layer would receive a whole file" "services:
+  backend:
+    env_file: [.env.frontend]"
 refuse R16 prod "!reset/!override undo Oliva's settings" 'services:
   backend:
     ports: !reset []'
@@ -302,6 +316,9 @@ dev O8 1 "x: on proxy_net/data_net in compose.override.yml" 'services:
     networks: [app_network, proxy_net]
 networks:
   proxy_net: { external: true }'
+dev O9 0 "compose.override.yml:3: !reset/!override (dev only: allowed)" 'services:
+  backend:
+    ports: !reset []'
 
 echo "── F: the flattener and the facts"
 F="$WORK/flat"

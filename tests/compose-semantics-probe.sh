@@ -347,4 +347,23 @@ m3 "image alpine"                    'services: {backend: {image: alpine}}'     
 m3 "profiles [never]"                'services: {backend: {profiles: [never]}}'                     '.services|keys'
 m3 "ports !reset []"                 'services: {backend: {ports: !reset []}}'                      '.services.backend.ports'
 m3 "environment !override"           'services: {backend: {environment: !override {X: "1"}}}'       '.services.backend.environment'
+echo "== step 3: env_file in config (layer-guard reads the layer's text for it; this shows why, per version)"
+d="$W/ef"; rm -rf "$d"; mkdir -p "$d"; cd "$d" || exit 1
+printf 'EFMARK=from-env-file\n' > x.env
+printf 'services:\n  base: {image: busybox}\n' > compose.base.yml
+printf 'include:\n  - path: [compose.base.yml, compose.app.yml]\n' > compose.yaml
+ef() {  # ef <label> <compose.app.yml>: env_file key in yaml | in json | in --no-normalize | marker in environment
+  printf '%s\n' "$2" > compose.app.yml
+  local y j n
+  y="$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose -p ef config 2>"$W/eef")" || { row "$1" "ERROR $(head -c 140 "$W/eef")"; return; }
+  j="$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose -p ef config --format json 2>/dev/null)"
+  n="$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose -p ef config --no-normalize 2>/dev/null)"
+  row "$1" "yaml key: $(grep -c env_file <<< "$y") | json key: $(grep -c env_file <<< "$j") | --no-normalize key: $(grep -c env_file <<< "$n") | marker in environment: $(jq -r '[.services[].environment.EFMARK // empty] | join(",")' <<< "$j")"
+}
+ef "list form, via include"          'services: {x: {image: busybox, env_file: [x.env]}}'
+ef "string form, via include"        'services: {x: {image: busybox, env_file: x.env}}'
+ef "long form, required: false"      'services: {x: {image: busybox, env_file: [{path: x.env, required: false}]}}'
+ef "long form, missing, required: false" 'services: {x: {image: busybox, env_file: [{path: nope.env, required: false}]}}'
+ef "on the base service (a merge)"   'services: {base: {env_file: [x.env]}}'
+row "-f list instead of include"     "$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose -p ef -f compose.base.yml -f compose.app.yml config 2>&1 | grep -c env_file) env_file key(s) in yaml"
 echo "== done"
