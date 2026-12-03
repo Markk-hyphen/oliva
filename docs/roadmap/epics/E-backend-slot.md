@@ -506,6 +506,70 @@ or the helper/guard requires that form; any other `image:` on a building service
 rename. Which guards need to know: `build_guard` and the image cleanup in tests (by name prefix, as
 today). The gate does not apply to arbitrary services (OD4's leaning stands).
 
+**M7 — staging (2026-12-02, 2.26, static: what each service resolves is what its container gets).**
+The staging stack (`-p app-staging`, four overlays) and production (`-p app`, three) from **one
+checkout**, as on a host: `.env` holds production's values, `.env.staging` staging's
+(`PDF_API_URL`, `MAILER_DSN` with different values in each). Today `deploy-staging.sh` passes no
+`--env-file`: every `${…}` in a compose file is interpolated from `.env` (production's), and
+`.env.staging` reaches only the backend-image services, as their last `env_file`.
+
+| Case | Staging gets | Production gets | Reading |
+|---|---|---|---|
+| no layer: `backend`'s `MAILER_DSN` from the env files | staging's | production's | today's mechanism works for Oliva's services |
+| layer `pdf`: `environment: {PDF_API_URL: "${PDF_API_URL}"}` | **production's** | production's | interpolation reads `.env` only |
+| layer `pdf`: `env_file: [.env]` | **production's** | production's | same |
+| layer `pdf`: `${STAGING_PDF_API_URL:-${PDF_API_URL}}` (X26's shape) | **production's** (unset `STAGING_` falls back) | production's | X26's rule needs a default that is not production's; an app's service has no "Oliva service" to fall back to |
+| layer `pdf`: `env_file: [.env, .env.staging]` | staging's | **staging's** (`.env.staging` exists on the host, same checkout) | **production pointing at staging**, silently |
+| same, on a machine with no `.env.staging` | error (`env file … not found`) | error | loud; `required: false` (Compose 2.24+) makes production pass, staging still requires its file (Oliva's overlay does) |
+| layer modifies `backend`: `MAILER_DSN: "smtp://…"` literal | the layer's | the layer's | `environment:` beats every `env_file`: `.env.staging` can no longer override it |
+| layer modifies `backend`: `MAILER_DSN: "${MAILER_DSN}"` | **production's**, although `.env.staging` sets it | production's | **a regression the layer introduces in Oliva's own service**: staging's backend silently uses production's value |
+
+Two mechanisms measured that fix the interpolation cases:
+
+| Mechanism | Result | Cost |
+|---|---|---|
+| the helper exports the stack (`OLIVA_STACK`, M6) and the layer writes `env_file: [{path: .env}, {path: ".env.${OLIVA_STACK}", required: false}]` | staging's in staging, production's in production | a tool or a person not going through the helper: with `${OLIVA_STACK:-dev}` staging falls back to `.env` **silently**; with `${OLIVA_STACK:?…}` it errors loudly, but so does a developer's bare `docker compose` (nothing sets it in dev) |
+| staging's stack interpolates from `--env-file .env --env-file .env.staging` (the helper adds it) | the interpolated `pdf` and `backend` cases resolve to staging's values; Oliva's own staging stack with no layer: **byte-identical `config`** with and without it | `COMPOSE_PROFILES` in `.env.staging` then applies to staging (measured: a `queues` there added the worker to staging only): a new capability (staging's own profiles) and a change of meaning to decide, not to discover |
+
+**Reading for OD8 and OD1:** with today's loading, no form of an app service in a single layer gets
+staging's values except one that hands staging's values to production as well. The interpolation route
+(`--env-file … .env.staging` in the staging stack, added by the helper) fixes the interpolated cases with
+no change to Oliva's own resolution and keeps the layer one file; literal values in the layer stay the
+same in both stacks (announced, per QD7). A staging layer file stays possible for per-stack *structure*
+(a service only in staging), which no case here needed. Not run: a live staging deploy (the resolved
+`config` is what the containers receive).
+
+**M8 — networks per topology (2026-12-02, 2.26, real calls).** A layer service `pdf` (busybox
+`httpd` answering `pdf-ok`), Oliva's production images, `up --wait backend gateway pdf`; standalone
+(`-p n8s`, base + prod, Oliva's `database`) and shared infra (`-p n8h`, + `shared-infra.yml`, an external
+`postgres` on `data_net`, a busybox on `proxy_net` standing for the edge). Every row below is a real call.
+
+| `pdf`'s `networks:` | Topology | backend→pdf | gateway→pdf | pdf→database | edge→pdf |
+|---|---|---|---|---|---|
+| `[app_network]` | standalone | ✅ | ✅ | ✅ (`database`) | — |
+| none (Compose's `default`) | standalone | ❌ `Could not resolve host` | ❌ | ❌ | — |
+| `[app_network]` | shared | ✅ | ✅ | ❌ (`postgres` is on `data_net`) | ❌ |
+| none | shared | ❌ | ❌ | ❌ | ❌ |
+| `[app_network, data_net]` | shared | ✅ | ✅ | ✅ (`postgres`) | ❌ |
+| `[app_network, proxy_net]` | shared | ✅ | ✅ | ❌ | ✅ |
+
+- **No `networks:` = unreachable, and `up --wait` is green** (a `<project>_default` network is created
+  for it alone). The first call fails at runtime, nowhere near the deploy.
+- **One layer cannot describe both topologies for a service that needs the database:** without a
+  declaration, `data_net` makes the standalone project invalid (`refers to undefined network`); declared
+  `external`, the standalone `config` passes and `up` fails on a host with no `data_net`. Oliva solves this
+  for its own services with `shared-infra.yml`; the layer has no equivalent.
+- **`proxy_net` is shared by every app on the host, and Compose registers the service name as an alias
+  there** (`["n8h-pdf-1","pdf"]`). Two apps with a `pdf` on `proxy_net` (`-p n8a`, `-p n8b`): ten
+  requests from the edge to `http://pdf/` were answered **6 by one app and 4 by the other**. This is
+  the DNS collision that split the networks (`infra-shared-topology`), open again to any layer service.
+
+**Reading for OD7:** `app_network` must be the default (written by `init`'s template, or attached by a
+rule) and a layer service with no network on it an error before `down`; joining `data_net` has to be
+topology-aware (Oliva providing it, as it does for its own services, rather than the app writing it);
+`proxy_net` in a layer refused (or allowed only with an alias derived from `${COMPOSE_PROJECT_NAME}`,
+as Oliva does for `<app>-gateway`, a decision for OD7). Not run: the same on the runner's v5.
+
 **M16 — the secrets of the app's services (2026-12-02, 2.26).** A layer service `pdf` with
 `PDF_API_KEY`, a row in the app's `env.manifest`, the production stack + the layer, `env_check quiet`:
 
@@ -524,7 +588,7 @@ read each row from **the service its slot names** when that service is the app's
 service outside the slots of `docs/roadmap.md` as a non-owner for Oliva's secrets (a leak unless the app
 declares it, a decision for OD10).
 
-**Step 0 status (2026-12-02):** M1–M6, M13, M16 and M17 done. Next: M7, M8, M10, M11, then M9, M15, M12,
+**Step 0 status (2026-12-02):** M1–M8, M13, M16 and M17 done. Next: M10, M11, then M9, M15, M12,
 M14 (runbook D, "Order").
 
 ## Phase C step 0 (2026-11-27, on 1.12.1)
