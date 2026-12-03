@@ -1029,6 +1029,17 @@ refused, so a key Compose adds in a future version is refused, not let through s
 variables are computed: what Oliva's own `config` (without the layer) sets, plus `scripts/oliva/env.manifest`,
 so they follow Oliva as it adds variables.
 
+**OD3, the variables, amended (2026-12-03, step 3, after a measurement).** "What Oliva's own `config` sets"
+cannot be computed: `config` folds `env_file` into `environment` with and without `--no-normalize`, and
+`--no-interpolate` fails to validate Oliva's files on 2.26 (`stop_grace_period: ${…}`), so the baseline holds the
+whole `.env`, the app's own variables too (finanzas-ong's `MAILER_DSN` would have been refused). And Oliva's
+`env.manifest` (13 rows) leaves out `MERCURE_URL`, `APP_ENV`, `CADDY_*`, and what Symfony reads with no file setting
+it (`APP_DEBUG`). Decided (the maintainer): **an allowlist through the app's manifest.** The layer may add to an
+Oliva service only a variable declared in the app's `env.manifest` (positively the app's), announced by key; any
+other is refused, naming the fix (declare it). A row of the app's manifest that names one of Oliva's variables (its
+manifest, the `environment` keys of its compose files, and an owned list of the rest) is a manifest error, so the
+allowlist cannot be widened by declaring `APP_ENV`. Same reasoning as R4: what Oliva does not know is refused.
+
 **OD4 (2026-12-03): images the app's services use.**
 - **A. Names.** A layer service that builds **must** declare `image: ${COMPOSE_PROJECT_NAME}-<svc>:${OLIVA_STACK:-dev}`
   (written by `init`'s template). The helper exports `OLIVA_STACK` (`dev`, `prod`, `staging`); a bare call can only

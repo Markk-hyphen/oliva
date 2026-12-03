@@ -203,7 +203,7 @@ probes of M9, M14, M15, M19). Not re-run unless a step changes what they measure
   layer service after `down*.sh`; one `--env-file` only.
 
 **Step 3 — the layer's rules (`scripts/lib/layer-guard.sh`).**
-- OD3 (allowlist from Oliva's own `config` + `scripts/oliva/env.manifest`), OD4-A/B, OD7 (including reserved
+- OD3 (keys: allowlist; variables: only those of the app's `env.manifest`, amended 2026-12-03 in the epic), OD4-A/B, OD7 (including reserved
   names), OD8-E, the writable-bind rule; the dev-only file's relaxed rules. Text rules (`env_file`, exact `image:`)
   read the files; the rest the resolved `config`; the healthcheck rule after build and pull. X31: Oliva's
   `frontend` healthcheck, and the invariant test. The report of OD10 1–4.
