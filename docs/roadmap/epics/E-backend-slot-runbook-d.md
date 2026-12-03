@@ -335,3 +335,17 @@ during execution and not foreseen by the plan. This section is deleted (folded i
   (`| grep -q` under pipefail) hit three times while writing → **X37**; two `| head` added by this phase against
   X17's rule (fixed in `eeed9bc`); `deploy-staging.sh` skips the production comparison when production's config
   does not resolve (fail open) → step 6.
+
+**X37** (`f99759f`, between steps 2 and 3): no pipe into a reader that stops early in the product.
+- What: 8 `| grep -q` captured first (upgrade-guards.sh ×2, env-check.sh ×3, verify.sh, sync.sh,
+  `backend/frankenphp/migrate.sh`); 3 `| awk '… exit'` read to the end (upgrade-guards.sh, env-check.sh, deps.sh);
+  CI `shell-pipes` gets a second step forbidding both (and `| grep -m`), `backend/frankenphp` included unless
+  `.oliva-app` says `backend=custom`; ci.yml's `/health` content-type check without a pipe.
+- Why: X37 (a guard false although grep matched, silent and pointing the safe way), found three times in steps 1-2.
+- Proven: a scratch suite (not committed: stubs per site, HEAD as control, output past the pipe buffer), 22/22;
+  the CI step against 16 💥 forms and 12 legitimate ones, and against HEAD's tree (lists exactly the 11);
+  actionlint adds nothing (the two SC2046 warnings at lines 299/347 predate it); on the commit, in situ:
+  gateway-upstreams 50, custom-guards 37, sync-slot-rule 54, all green.
+- Found during execution: the 8th `grep -q` (migrate.sh) and the 3 `awk … exit`, missing from X37's inventory;
+  verify's worker-mode was never exposed with Caddy's one-line JSON; known false positive of the CI regex:
+  `grep -e -q` (loud). `| sed …q` is not covered (none in the product; its regex would be fragile).
