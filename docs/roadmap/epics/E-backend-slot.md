@@ -850,6 +850,21 @@ a staging file would close none of the four gaps. But **staging not pointing at 
 by the layout**: it needs guards for the four gaps (an interpolated variable `.env.staging` does not set,
 `env_file: .env` on a layer service, bind mounts, `data_net`), routed to OD8, OD3 and OD7.
 
+**OD11 (2026-12-03): the minimum Compose version.** Decided:
+1. **Minimum 2.26.0**: the lowest version measured (M13: (b′), the key table and the precedence identical
+   from 2.26.0 to v5.8.1) and the only 2.x known in use. 2.24 and 2.25 are not measured, so not promised.
+2. **A version guard** in `doctor`, `verify` and the deploys, before `down`: below the minimum `verify` is
+   red and a deploy aborts with the old stack serving, naming the version found, the minimum and the fix.
+3. **CI on both ends**: a job runs the static semantics probe and the layer's static suite on a downloaded
+   2.26.0 and on the runner's own Compose. It covers what is not measured on v5 yet (the guards parsing
+   `config`, paths in `backend/compose.dev.yml`), and a new Compose changing behaviour turns CI red before
+   a deploy meets it.
+4. **No ceiling**: pinning a maximum would hold back security fixes; point 3 is the safety net.
+
+The maintainer's machine stays on 2.26.0 during phase D: it is where the minimum gets the live tests
+(the shared-infra simulation, the live suites) that CI does not run. Upgrading it is left for after
+1.14.0, when CI covers the minimum by itself.
+
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
 Read-only inventory of everything that assumes PHP, Symfony or composer, run against `main`
