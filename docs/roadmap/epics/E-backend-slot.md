@@ -625,6 +625,98 @@ layer service that is unhealthy. *Found on the way, outside the layer:* Oliva's 
 healthcheck in production (neither in compose nor in its image), so a crash-looping frontend would
 leave a deploy green: same mechanism, inferred, not run on the frontend itself. For the friction log.
 
+**M9 — the override turning Oliva's (2026-12-02, 2.26).** Three parts: an extraction prototype on
+copies of the real apps at their own versions; a synthetic 1.14.0 with the layout the measurements point
+to; the real `sync.sh start` of three model apps into it. Nothing real touched: copies are clones under the
+session's scratch directory, named `copy-*`, `*-model`.
+
+*The extractor* (prototype, scratch): resolves `config` of base + Oliva's override **at the app's
+version** and of base + the app's override, diffs them per service and key, emits what was added or
+changed as a layer, reports what was **removed** as not placeable (a layer can only add or replace), and
+proves itself: `config(base + Oliva's override + layer)` equals the app's, whole, on two views (the files
+with an empty environment, and resolved with the app's example `.env`), normalized only for
+representation (`environment` list↔map, `volumes` order). Two runs were wrong before the right one, and
+both are part of the result:
+- `config --no-interpolate` fails schema validation on Oliva ≥1.11.0 files (`stop_grace_period:
+  ${WORKER_STOP_GRACE_PERIOD:-10s}` is not a duration until interpolated); no flag skips it on 2.26.
+  Interpolating with the real `.env` would write its values (secrets) into a tracked layer. v2 interpolates
+  in a copy with **empty** env files and `env -i`: Oliva's own `${…}` resolve to their defaults on both
+  sides and cancel out. An app edit that carries `${…}` cannot be moved faithfully (its default would be
+  resolved away): reported, not extracted.
+- Every 💥 was first run with an edit that did not apply (the synthetic edit's text did not match the file;
+  caught by an empty `git diff --stat`), and one negative control compared two empty outputs; each control
+  now checks that its break changed something and that both sides resolve to services.
+
+| Case | Result |
+|---|---|
+| finanzas-ong (1.5.1): `mailpit` + `MAILER_DSN` on `backend` and `scheduler` | layer of 3 services; both proofs identical |
+| viri-engine (1.10.0): a short-syntax mount on `backend` | layer of 1 mount (long form, `create_host_path: true` as Compose reads the short one); identical |
+| crypto-pulse (1.5.1): no edits | empty layer `{}`; identical |
+| models at 1.13.1 with the same edits re-applied | the extracted layer **equals the real app's**, all three |
+| 💥 a layer missing scheduler's `MAILER_DSN` | both proofs DIFFERENT, on that line; exit 3 |
+| 💥 the app removed one of Oliva's mounts | `LOST: services.migrate.volumes[/app/migrations]`, proofs DIFFERENT; exit ≠ 0 |
+| the app changed one of Oliva's values (`APP_ENV: test` on `migrate`) | placed as a replacement, identical (a high-risk key per M3: OD3 decides whether the migration may carry it) |
+| 💥 an edit with `${MAILER_DSN:-…}` | `LOST: … carries a variable, not extracted`; exit 2 |
+
+*The synthetic 1.14.0* (a scratch branch on `release`): `compose.base.yml` (the base renamed),
+`compose.dev.yml` (the override without the backend-image services), **`backend/compose.dev.yml`** (those
+blocks), `compose.app.yml` (empty, the app's), `compose.yaml` including the four. Why `backend/`: a tracked
+`compose.yaml` has a fixed include list and cannot pick M10's default-only file by slot; under `backend/`
+the slot rule already decides it (Oliva's in a default app, synced; the app's in a custom one, never
+written by a sync, where `init` would put its template). Measured: a file under `backend/` resolves
+`./backend/src` and its `env_file` against the project directory, the same through `include` and `-f`;
+an interpolated include path also works but is per-machine state again. Control: the synthetic layout with
+no layer resolves like 1.13.1's base + override (10 services each), except the top-level `x-backend-build`
+key, which `include` does not carry (no tool reads it from `config`; a later first run compared two failed
+configs, caught by printing the service counts).
+
+*The real sync into it* (`scripts/oliva/sync.sh start`, the models' own 1.13.1 script), **without** a
+migration step:
+
+| Model | Git | Where the app's edits end |
+|---|---|---|
+| finanzas | renames the override to `backend/compose.dev.yml` (72%), **content conflict** there | `mailpit` (not a backend service) and `MAILER_DSN` inside conflict markers in an Oliva file |
+| viri | the same rename, **clean** | the fixtures mount **silently** in `backend/compose.dev.yml`; the bare `config` still has it, so nothing shows: the only signal is that file differing from Oliva's at that version (+2 lines) |
+| crypto | clean | nothing to carry |
+
+With the extraction run **before** the merge (layer committed as `compose.app.yml`, override reset): an
+`add/add` conflict on `compose.app.yml` in all three, because the script running is the app's **old**
+`sync.sh`, whose identity list (`lib.sh:33`, code, not data read from the ref like `slot-paths.txt`) does
+not know the new file. **The sync that brings 1.14.0 is run by each app's previous `sync.sh`** (1.5.1 and
+1.10.0 for the real ones): nothing 1.14.0 needs at merge time can live in the script.
+
+*After the merge, from git history only* (prototype `migrate-post.sh`): the app's override from the
+merge's first parent, Oliva's from the merge base, the extractor between them; Oliva's compose files
+checked out from the ref; the layer written to `compose.app.yml`. On the three models as the plain sync
+left them (conflicted, silently carried, clean): **all three end identical** (next paragraph), Oliva's four
+files equal to the ref, no path left unmerged. Whatever git did no longer matters.
+
+**M15 — the three apps, migrated (2026-12-02, 2.26).** On the models after `migrate-post.sh`: the bare
+`docker compose` (through `compose.yaml`) resolves **identically** to each app before the sync (11/11,
+10/10, 10/10 services, normalized as above; 💥 the finanzas layer without scheduler's `MAILER_DSN`:
+DIFFERENT on that line). Live, finanzas: a bare `docker compose up -d --wait` on the new layout: every
+service healthy (`mailpit` included), the backend has `MAILER_DSN=smtp://mailpit:1025` and reaches
+`mailpit:8025` (200), `/health` through the gateway `{"status":"ok"}`. **Not run: `./oliva verify`**: the
+tools find the repository root by `docker-compose.yml` (`lib.sh:19`) and refuse to run after the rename
+(`env init` said "corré esto desde la raíz del repo"): loud, and step 1's work. The real apps were measured
+at their own versions (extraction proofs), not synced (their syncs to 1.13.x carry unrelated changes).
+
+*Found on the way, outside this phase:* **every default-backend app on 1.13.x has a `sync.sh start` that
+dies silently after the merge** (X33). `slot_paths_custom` ends on a false `[[ … == custom ]]`, returns 1,
+and `rows="$(slot_paths_custom)"` under `set -e` exits: rc 1, no message, no "merge LIMPIO", the identity
+rule's restorations not amended into the merge commit, no next steps. Reproduced on a synthetic 1.13.2 with
+one changed doc line: default app rc 1, custom app rc 0. `tests/sync-slot-rule.sh` misses it because
+`sync_to` ignores the exit code. No app is on 1.13.x today; the first to get there hits it on its next
+sync, and 1.14.0's own sync would.
+
+**Reading for OD6:** the migration runs **after** the merge, from history (first parent and merge base),
+in code the merge just brought (an upgrade action with a guard, or `sync.sh verify`/`doctor` running it),
+never in the merge step; it extracts or stops naming every edit it cannot place (removals, variables,
+keys OD3 forbids); the guard is "one of Oliva's compose files differs from Oliva's at this version", since
+a silently carried edit leaves `config` unchanged. Also: the repository-root test, `backend-guard.sh:51`'s
+advice to "reuse docker-compose.yml's x-backend-build" (an anchor cannot be referenced from another file:
+`unknown anchor`), and the identity list read from the ref instead of from code.
+
 **M16 — the secrets of the app's services (2026-12-02, 2.26).** A layer service `pdf` with
 `PDF_API_KEY`, a row in the app's `env.manifest`, the production stack + the layer, `env_check quiet`:
 
@@ -643,7 +735,7 @@ read each row from **the service its slot names** when that service is the app's
 service outside the slots of `docs/roadmap.md` as a non-owner for Oliva's secrets (a leak unless the app
 declares it, a decision for OD10).
 
-**Step 0 status (2026-12-02):** M1–M8, M10, M11, M13, M16 and M17 done. Next: M9, M15, M12,
+**Step 0 status (2026-12-02):** M1–M11, M13, M15, M16 and M17 done. Next: M12,
 M14 (runbook D, "Order").
 
 ## Phase C step 0 (2026-11-27, on 1.12.1)
