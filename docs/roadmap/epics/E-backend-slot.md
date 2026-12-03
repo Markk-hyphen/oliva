@@ -865,6 +865,63 @@ The maintainer's machine stays on 2.26.0 during phase D: it is where the minimum
 (the shared-infra simulation, the live suites) that CI does not run. Upgrading it is left for after
 1.14.0, when CI covers the minimum by itself.
 
+**OD5 (2026-12-03): every slot's dev setup in a file of its own.** Reading Oliva's override block by
+block, **every** block assumes an implementation, not only the backend's: Postgres' port, RabbitMQ's
+ports, Mercure's key and log level, Caddy's Caddyfile mounts and CSP knob, Vite, Symfony. So the rule is
+generic ("remove a slot and see what happens", the ground for every service being replaceable), not a
+backend case:
+- **Oliva's shared dev file disappears.** Each slot's dev blocks live in **`compose/<slot>/dev.yml`** (one
+  directory per slot, R1): one `slot-paths.txt` line per slot for ever (`backend compose/backend/`) once
+  per-stack files arrive, and a kind (1.15.0) ships as a directory. `compose.yaml` includes the base, every
+  slot's dev file and the app's layer. This replaces OD1's `backend/compose.dev.yml` and `compose.dev.yml`.
+- **A slot's files touch only its own services (R2)**, a tested invariant. Slots meet through a contract or a
+  knob, never by editing each other's file: the gateway's dev upstream stays in the gateway's file, the
+  frontend contract (1.15.0) fixes the dev port, another port is the knob in `.env`.
+- **The service → slot map is data read from the ref (R3)**, not code (`OLIVA_BACKEND_IMAGE_SERVICES` today):
+  an old `sync.sh` honours data from the ref, never code (M9, #55). The five backend-image services belong
+  to the backend slot while they run its image; a worker replaceable on its own later moves its blocks to
+  `compose/worker/` once, with the post-merge migration.
+- In a default slot the files are Oliva's (owned: drift reported); in a slot not in its default state (custom
+  today, a kind from 1.15.0; the rule never says "custom") they are not Oliva's and the slot rule keeps them.
+  They must always exist (`include` errors on a missing file); the tools name the fix.
+- Not in 1.14.0: the base and the prod/staging overlays also carry implementation-shaped blocks (QC8
+  measured the backend's as harmless). Splitting them per slot is 1.15.0's, as `compose/<slot>/<stack>.yml`:
+  the helper builds every list, so that is a helper change, not another rename.
+
+Alternatives weighed and left: one dev file now and a split later (a second move of compose content across
+syncs, the risk M9/M17 measured), profiles (M5: they gate services, never modifications), a generated compose
+(a tracked rendered file drifts, and each sync would regenerate it with the previous version's generator),
+`extends` (no answer for the stack overlays).
+
+**OD3 (2026-12-03): what the layer may change in Oliva's services.** The criterion: the layer adds around a
+slot, never replaces what the slot is; replacing a slot is declared (`<slot>=…`).
+
+| Key on an Oliva service | Decided | Why |
+|---|---|---|
+| `environment`, the app's own variables | allowed, key announced (never the value) | finanzas-ong's case |
+| `environment`, Oliva's variables | refused | M3: `APP_ENV: dev` flipped production silently; they go through `.env`, where `env check` sees them. Also settles M1's group C question: the trust Oliva ships is the trust the app runs |
+| `volumes`, a new target | allowed, announced | viri-engine's case |
+| `volumes`, one of Oliva's targets | refused | would hide what the slot is |
+| a writable bind mount of the checkout in `compose.app.yml` | stops a staging deploy, naming it | production and staging share the directory; the fix is a named volume (per project) or a path with `${COMPOSE_PROJECT_NAME}` |
+| `depends_on`, `labels` | allowed, announced | low risk (M3) |
+| `image`, `build`, `command`, `entrypoint`, `user` | refused | they change the implementation, i.e. replace the slot; `image` on a building service renames a host-wide tag (M4) |
+| `profiles` | refused | an undeclared "absent" (M3: `backend` disappeared) |
+| `ports`, `env_file` | refused | they append and Oliva cannot remove them; `env_file` is not in `config` (M14) and carries production's values into staging (M7) |
+| `!reset`, `!override` | refused | they undo any of Oliva's settings |
+| `healthcheck` | refused | a weakened backend healthcheck hides a crash |
+| `networks` | refused | M8: it can join `proxy_net` |
+
+On **any** service, Oliva's or the app's, in every stack: `container_name`, `name:` on volumes and networks,
+`network_mode` are errors. In the **dev-only** file (`compose.override.yaml`) the rule relaxes: `ports`,
+`command` and the rest are allowed and announced (nothing there reaches production); isolation and `image:`
+on a building service stay refused. Every refusal acts before `down` and says how to do the same the
+allowed way.
+
+**Implemented as an allowlist (R4):** on Oliva's services only the allowed keys pass and anything else is
+refused, so a key Compose adds in a future version is refused, not let through silently. The protected
+variables are computed: what Oliva's own `config` (without the layer) sets, plus `scripts/oliva/env.manifest`,
+so they follow Oliva as it adds variables.
+
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
 Read-only inventory of everything that assumes PHP, Symfony or composer, run against `main`
