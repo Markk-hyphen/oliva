@@ -195,7 +195,9 @@ do_gateway() {
   echo "/gateway-health ok; /health JSON; / HTML; CSP present (this stack's gateway, $base)"
 }
 do_worker_mode() {
-  be curl -fsS http://localhost:2019/config/apps/frankenphp | grep -q '"workers":\[{' \
+  local fcfg
+  fcfg="$(be curl -fsS http://localhost:2019/config/apps/frankenphp)" || fcfg=""
+  [[ "$fcfg" == *'"workers":[{'* ]] \
     || { warn "the dev backend runs no FrankenPHP worker (classic mode): is FRANKENPHP_CONFIG set, maybe empty, in .env? Remove it"; return 1; }
   echo "FrankenPHP worker mode on (dev, like production)"
 }

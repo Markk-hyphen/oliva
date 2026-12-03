@@ -61,7 +61,7 @@ apply_identity_rule() {
   while IFS= read -r f; do
     git cat-file -e "$pre:$f" 2>/dev/null || continue
     if [[ -e "$f" ]] && git diff --quiet "$pre" -- "$f" 2>/dev/null \
-       && ! git diff --name-only --diff-filter=U | grep -qxF "$f"; then
+       && ! grep -qxF "$f" <<< "$(git diff --name-only --diff-filter=U)"; then
       continue    # untouched by the merge
     fi
     git checkout -q "$pre" -- "$f"

@@ -115,7 +115,7 @@ jobs:
         run: |
           out="$(curl -sS --fail-with-body -w '\n%{content_type}\n' http://localhost/health)"
           echo "$out"
-          echo "$out" | tail -1 | grep -q 'application/json' \
+          [[ "${out##*$'\n'}" == *application/json* ]] \
             || { echo "::error::/health answered with the wrong content-type (gateway routing broken?)"; exit 1; }
 
       -
@@ -416,7 +416,12 @@ jobs:
     # exit 141 when `cmd` is still writing after head closes the pipe: `sync.sh check` died
     # silently that way on every app far enough behind (friction X17). Use `sed -n '1,Np'`,
     # which reads to the end.
-    name: No pipe into head in Oliva's scripts
+    #
+    # `cmd | grep -q` has the same two ways to be false although grep matched (X37): grep -q
+    # exits at the first match and the writer dies of SIGPIPE, or the left side exits non-zero;
+    # under pipefail the pipeline reports either. Capture first: `grep -q … <<< "$(cmd)"`.
+    # `| grep -m N` and `| awk '… exit'` close the pipe early too: let awk read to the end.
+    name: No pipe into a reader that stops early in Oliva's scripts
     runs-on: ubuntu-latest
     steps:
       -
@@ -428,6 +433,24 @@ jobs:
         run: |
           if grep -rnE '\|[[:space:]]*head([[:space:]]|$)' scripts oliva | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then
             echo "::error::a pipe into head (above): under pipefail it kills the script with exit 141 (X17). Use sed -n '1,Np' instead."
+            exit 1
+          fi
+
+      -
+        name: Forbid `| grep -q`, `| grep -m`, `| awk … exit` outside comments
+        run: |
+          # backend/frankenphp is Oliva's only with the default backend (.oliva-app).
+          dirs="scripts oliva"
+          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
+          if [ "$state" != custom ] && [ -d backend/frankenphp ]; then
+            dirs="$dirs backend/frankenphp"
+          fi
+          # A single `|` (not `||`), then grep with -q/-m among its options (or --quiet,
+          # --max-count), or an awk program with an `exit` before the pipe's next `|`.
+          re='(^|[^|])\|[[:space:]]*(grep([[:space:]]+-[^[:space:]]+)*[[:space:]]+(-[a-zA-Z]*[qm][a-zA-Z0-9]*|--quiet|--silent|--max-count[= ][0-9]+)([[:space:]]|$)|awk[^|]*[{;[:space:]]exit[[:space:]]*[;}])'
+          # shellcheck disable=SC2086 # $dirs is a word list on purpose
+          if grep -rnE "$re" $dirs | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then
+            echo "::error::a pipe into a reader that stops early (above): under pipefail the pipeline can fail although the reader matched (X17, X37). Capture first (grep -q … <<< \"\$(cmd)\"), or let awk read to the end (!f { print; f = 1 })."
             exit 1
           fi
 

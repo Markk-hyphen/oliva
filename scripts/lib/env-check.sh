@@ -168,7 +168,7 @@ _ec_upstream_replaced() {
 }
 
 # The stack a `config` output describes, from its gateway image tag: dev, prod or staging.
-_ec_stack_env() { _ec_service_block gateway | awk '/^    image:/ { n = split($2, a, ":"); print a[n]; exit }'; }
+_ec_stack_env() { _ec_service_block gateway | awk '!f && /^    image:/ { n = split($2, a, ":"); print a[n]; f = 1 }'; }
 
 # What each slot's route is, for messages.
 _ec_route() { case "$1" in backend) echo "/api and /health" ;; realtime) echo "/.well-known/mercure" ;; *) echo "/" ;; esac; }
@@ -267,7 +267,7 @@ env_check() {
   local stackenv knob_prefix="" gw_edge=standalone
   stackenv="$(_ec_stack_env <<< "$cfg")"
   [[ "$stackenv" == staging ]] && knob_prefix=STAGING_
-  _ec_service_block gateway <<< "$cfg" | grep -qE '^      proxy_net:' && gw_edge=shared
+  grep -qE '^      proxy_net:' <<< "$(_ec_service_block gateway <<< "$cfg")" && gw_edge=shared
   for slot in backend realtime frontend; do
     up="${GW[GATEWAY_${slot^^}_UPSTREAM]:-}"
     if up="$(_ec_upstream_replaced "$slot" "$up")"; then REPLACED[$slot]="$up"; fi
@@ -496,7 +496,7 @@ env_check() {
   # private ranges (its edge proxy). A standalone production gateway trusting more lets a
   # client from those ranges forge its IP, unless a real proxy is in front: say so, every run.
   if [[ "${RES[APP_ENV]:-}" == prod && "$services" == *" gateway "* ]] \
-     && ! _ec_service_block gateway <<< "$cfg" | grep -qE '^      proxy_net:'; then
+     && ! grep -qE '^      proxy_net:' <<< "$(_ec_service_block gateway <<< "$cfg")"; then
     case "${GW[GATEWAY_TRUSTED_PROXIES]:-}" in
       127.0.0.1/32|"127.0.0.1/32 ::1/128"|::1/128) ;;
       *) global_warn+=("the gateway of this standalone production stack trusts X-Forwarded-For from \"${GW[GATEWAY_TRUSTED_PROXIES]:-private_ranges}\": a client coming from there can forge its IP (login throttling). Right only if a real proxy sits in front of this host → otherwise remove GATEWAY_TRUSTED_PROXIES from .env") ;;
@@ -542,7 +542,7 @@ env_check() {
   # 1.11.0, cannot be read: the backend starts and every login fails. The passphrase check
   # below would still pass, since it reaches a root-owned key through a root container.
   if [[ "$bslot" == default && -e "${OLIVA_JWT_KEYS[0]}" && ! -r "${OLIVA_JWT_KEYS[0]}" && "$services" == *" backend "* ]]; then
-    if _ec_service_block backend <<< "$cfg" | grep -qE '^    user: "?[1-9]'; then
+    if grep -qE '^    user: "?[1-9]' <<< "$(_ec_service_block backend <<< "$cfg")"; then
       global_err+=("${OLIVA_JWT_KEYS[0]} is not readable by you, and this stack's backend runs as you: every login would fail → ./oliva env init (it gives the directory back to you)")
       errors=1
     else

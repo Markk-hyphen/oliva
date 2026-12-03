@@ -431,7 +431,7 @@ audit_summary() {
     row "composer" "0" "$(new_in composer)" ""
   fi
 
-  n="$(grep -oE '^[0-9]+ vulnerabilities found' "$tmp/yarn" 2>/dev/null | awk '{print $1; exit}')"
+  n="$(grep -oE '^[0-9]+ vulnerabilities found' "$tmp/yarn" 2>/dev/null | awk '!f {print $1; f = 1}')"
   if [[ -z "$n" ]]; then
     row "yarn" "$( (( yarn_rc )) && echo 'failed, see above' || echo '0')" "" ""
   else
