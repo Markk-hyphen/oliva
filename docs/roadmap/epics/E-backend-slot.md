@@ -841,6 +841,45 @@ override name, and any other entry name next to `compose.yaml` (the old `docker-
 migration, included), must be named by the guards: Compose either drops one with a mere warning or loads a
 hidden fifth file silently.
 
+**M19 — Docker's DNS for a container on two networks (2026-12-03).** Prompted by OD7: on shared infra every
+app's backend-image services (`migrate`, `backend`, `scheduler`, `worker`, `realtime-relay`) of every app and
+every staging sit on the shared `data_net`, and Compose registers each service's name as an alias on every
+network it joins. `tests/phase-d/dns-multinet-probe.sh`: real Compose projects, busybox `httpd` answering its
+identity, one external network standing for `data_net`; project A (the app under test), project B (another
+app on the host). 20 requests per row. Run on the maintainer's Docker 28.3.3 (Compose 2.26.0) and on the runner's
+Docker 29.4.2 (Compose v5.1.3 and 2.26.0), each with the shared network named to sort before and after the app
+network: **identical everywhere**.
+
+| A container of A on app + shared asks for | Shared network sorts **before** the app network | Shared network sorts **after** |
+|---|---|---|
+| `backend` (A's on app + shared, B's on shared) | 2 addresses, **half the requests to B's backend** | A's only |
+| `pdf` (A's on app only, B's on app + shared) | **B's only, every request**: A's own `pdf` is never answered | A's only |
+| `onlyb` (only B has it, on shared) | B's | B's |
+| a container on the app network only, `backend` / `onlyb` | A's / not found | A's / not found |
+| a container on the shared network only (the edge, a data peer), `backend` | both, split | both, split |
+
+- **The embedded DNS answers from the first network, in name order, that has the name**, and gives every match
+  on that network. Neither the order the networks are listed in nor Compose's per-network `priority` changes it
+  (measured: `priority: 1000` on either network, same result).
+- **The bare service name is always registered** on a shared network: an extra alias does not replace it
+  (`["b-pdf-1","pdf"]` with an alias declared; the service still answers to its bare name).
+- **One app's choice breaks another app that did nothing**: A's `pdf` was on its own network only, and B's `pdf`
+  joining the shared network took the name over for A.
+
+*With the real names* (`<project>_app_network`, `data_net`, `proxy_net`; ASCII order): an app named after
+`data_net` (`ong`, `finanzas-ong`, `viri-engine`) resolves on `data_net` first; one named before it
+(`crypto-pulse`) on its own network first. For the gateway and `proxy_net`, the line is `p`.
+
+*What Oliva has today* (read, not exercised on a host; no VPS): no component of Oliva resolves a name that also
+exists on a shared network. The services on `data_net` resolve `postgres`, `rabbitmq` (infra's, on `data_net`
+only) and `realtime` (on the app network only); `http://backend` is called by the gateway alone, which is not on
+`data_net`; `proxy_net` holds `gateway` and `<app>-*` aliases, none of the gateway's upstreams. **That invariant is
+written nowhere and nothing checks it**: friction X35.
+
+**Reading for OD7:** `data_net` and `proxy_net` cannot be offered to the app's services in any form (an alias
+derived from the project does not help: the bare name stays); a layer service named like an infra service on
+`data_net` (`postgres`, `rabbitmq`) would take that name over for its own app when the app network sorts first.
+
 **Step 0 status (2026-12-02):** M1–M17 done. Next: OD1–OD11 with the maintainer (runbook D,
 "Decisions").
 
