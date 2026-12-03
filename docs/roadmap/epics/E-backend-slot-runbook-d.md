@@ -367,3 +367,16 @@ during execution and not foreseen by the plan. This section is deleted (folded i
   "Removing" on a cold build (fragile since step 2, anchored on `>> down`). Not done here, by the runbook: the
   `env check` per-service rules (step 6), `deps.sh audit` of the layer's images (OD4-C), the guide's section on
   the layer that `compose.app.yml` points to (step 8).
+- Completed in `24904cc`: R15 in every written form, O9 (dev `!reset`), the probe's `env_file` rows (2.26: never a
+  key, always in `environment`); the eight announcements mutated, 8/8 red. Not done: refused keys in
+  `compose.override.yml` stopping a deploy (that file is dev only; no deploy reads it).
+
+**Step 4** (`d27646c`): slot ownership.
+- What: `override_notice` removed from `sync.sh` (its file does not exist in 1.14.0) with sync-slot-rule's S10/S11;
+  `tests/slot-ownership.sh` (O1–O5). Already in place from step 1: `backend compose/backend/` in `slot-paths.txt`,
+  the custom template for `compose/backend/dev.yml`, R2 and its 💥 in `compose-layout`.
+- Proven: slot-ownership 19/19 (O1: born default and custom resolve 1.13.2's dev `config`, values included);
+  mutants of the slot line and of `compose/` in owned-paths each turn their tests red; sync-slot-rule 48/48.
+- Found during execution: the only `config` difference from 1.13.2 is the top-level `x-backend-build` (an anchor, no
+  service changes); O5 measured N7's custom half: the old `sync.sh` leaves the app without `compose/backend/dev.yml`
+  while `compose.yaml` includes it (step 5).
