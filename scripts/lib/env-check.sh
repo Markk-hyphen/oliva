@@ -270,7 +270,7 @@ env_check() {
         if [[ -n "$gval" && "$(printenv "$knob" 2>/dev/null)" == "$gval" ]]; then
           global_warn+=("$knob=$fval in .env does not reach the gateway (it resolves \"$gval\"): your shell exports $knob, which wins over .env → unset it")
         else
-          global_warn+=("$knob=$fval in .env does not reach the gateway (it resolves \"$gval\"): an \`environment:\` entry in a compose file sets it (docker-compose.override.yml?) → remove that entry, or the .env line")
+          global_warn+=("$knob=$fval in .env does not reach the gateway (it resolves \"$gval\"): an \`environment:\` entry in a compose file sets it (compose/gateway/dev.yml, compose.app.yml or compose.override.yml?) → remove that entry, or the .env line")
         fi
       fi
       # Oliva's own default for this stack: nothing to judge (a missing service is other guards' call).
@@ -302,7 +302,7 @@ env_check() {
       done < <(_ec_upstreams "$gval")
     done
 
-    # Staging never inherits production's knobs (docker-compose.staging.yml). Say what that means
+    # Staging never inherits production's knobs (compose.staging.yml). Say what that means
     # whenever production replaces a slot, and say it every run when staging shares production's
     # backend or hub on purpose: staging's traffic then reaches production's data or subscribers.
     if [[ "$stackenv" == staging ]]; then

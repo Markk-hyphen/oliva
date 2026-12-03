@@ -14,13 +14,13 @@ set -euo pipefail
 APP_NAME="${1:-$(basename "$PWD")}"
 
 source "$(dirname "$0")/lib/project-guard.sh"
+source "$(dirname "$0")/lib/compose-files.sh"
 assert_not_staging_name "$APP_NAME"
 assert_project_owned_here "$APP_NAME"
 
-COMPOSE=(docker compose -p "$APP_NAME"
-  -f docker-compose.yml
-  -f docker-compose.prod.yml
-  -f docker-compose.shared-infra.yml)
+# The stack's command, from the one helper that builds compose file lists (scripts/lib/compose-files.sh).
+oliva_compose shared -p "$APP_NAME" || exit 1
+COMPOSE=("${OLIVA_COMPOSE[@]}")
 
 echo ">> down de '$APP_NAME' desde $PWD"
 # --profile '*' mete en scope del down a TODOS los servicios con profile (cron,

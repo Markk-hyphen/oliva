@@ -129,7 +129,7 @@ dockerfile_external_refs() {
 
 base_images() {
   { dockerfile_external_refs backend/Dockerfile frontend/Dockerfile gateway/Dockerfile realtime/Dockerfile
-    grep -hoE 'image: *[a-z0-9./-]+:[A-Za-z0-9.${}_:-]+' docker-compose*.yml \
+    grep -hoE 'image: *[a-z0-9./-]+:[A-Za-z0-9.${}_:-]+' compose.base.yml compose.prod.yml compose.staging.yml compose.shared-infra.yml compose/*/*.yml \
       | sed -E 's/image: *//' | grep -v 'COMPOSE_PROJECT_NAME'; } \
     | sed -E 's/\$\{POSTGRES_VERSION:-([0-9]+)\}/\1/' | sort -u
 }
@@ -159,7 +159,7 @@ report_eol() {
   php="$(backend_base_image | grep -oE 'php[0-9]+\.[0-9]+' | sed -n 1p | sed 's/php//')"
   node="$(frontend_base_image | grep -oE ':[0-9]+' | tr -d ':')"
   pg="$(grep -oE '^POSTGRES_VERSION=[0-9]+' .env.example | cut -d= -f2)"
-  rabbit="$(grep -hoE 'rabbitmq:[0-9]+' docker-compose.yml | cut -d: -f2 | sed -n 1p)"
+  rabbit="$(grep -hoE 'rabbitmq:[0-9]+' compose.base.yml | cut -d: -f2 | sed -n 1p)"
   sf="$(jq -r '.extra.symfony.require // empty' backend/composer.json | grep -oE '[0-9]+\.[0-9]+')"
   [[ -n "$php" ]]    && eol_line php "$php"
   [[ -n "$node" ]]   && eol_line nodejs "$node"

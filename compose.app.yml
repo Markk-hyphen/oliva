@@ -1,0 +1,5 @@
+# The app's compose layer: services of the app's own, loaded LAST in every stack (dev, production,
+# shared infra, staging), by a bare `docker compose` and by every Oliva tool. Oliva never changes this
+# file. Empty (as here) is valid. What may go here, what is refused and why: docs/oliva/agent-guide.md,
+# "The app's compose layer". Dev-only services (a mail catcher) go in compose.override.yml instead.
+services: {}

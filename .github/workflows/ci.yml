@@ -67,6 +67,12 @@ jobs:
         run: ./oliva env init
 
       -
+        # The compose files, from Oliva's one helper (scripts/lib/compose-files.sh): never written by hand here.
+        name: Compose files (dev)
+        id: files
+        run: '{ echo "list<<EOF"; ./oliva compose-files dev --files; echo EOF; } >> "$GITHUB_OUTPUT"'
+
+      -
         # El cuello de botella era rebuildear extensiones PHP + composer + yarn en
         # cada corrida (disco limpio = cero caché). bake con caché de capas de GHA:
         # con deps sin cambios el build pasa de minutos a segundos. Solo backend y
@@ -74,9 +80,7 @@ jobs:
         name: Build images (caché de capas GHA)
         uses: docker/bake-action@v5
         with:
-          files: |
-            docker-compose.yml
-            docker-compose.override.yml
+          files: ${{ steps.files.outputs.list }}
           targets: |
             backend
             frontend
@@ -89,7 +93,7 @@ jobs:
 
       -
         name: Start services
-        # El dev stack corre el backend como ${HOST_UID:-1000} (T7, docker-compose.override.yml).
+        # El dev stack corre el backend como ${HOST_UID:-1000} (T7, compose/backend/dev.yml).
         # El checkout del runner NO es uid 1000, así que sin esto el container (1000) no puede
         # escribir los bind-mounts (var, config) de un árbol ajeno y el backend queda unhealthy.
         # Es el mismo paso que un host != 1000 hace en su .env; acá se toma el uid del runner.
@@ -192,6 +196,18 @@ jobs:
           touch .env.staging
 
       -
+        # The compose files, from Oliva's one helper (scripts/lib/compose-files.sh): never written by hand here.
+        name: Compose files (prod)
+        id: prodfiles
+        run: '{ echo "list<<EOF"; ./oliva compose-files prod --files; echo EOF; } >> "$GITHUB_OUTPUT"'
+
+      -
+        # The compose files, from Oliva's one helper (scripts/lib/compose-files.sh): never written by hand here.
+        name: Compose files (staging)
+        id: stgfiles
+        run: '{ echo "list<<EOF"; ./oliva compose-files staging --files; echo EOF; } >> "$GITHUB_OUTPUT"'
+
+      -
         # The prod and staging targets with the GHA layer cache, through bake-action (a plain
         # `docker buildx bake` step has no access to the cache service's token). A scope of its
         # own: two jobs writing one scope overwrite each other's index. Images
@@ -199,9 +215,7 @@ jobs:
         name: Build the prod backend image
         uses: docker/bake-action@v5
         with:
-          files: |
-            docker-compose.yml
-            docker-compose.prod.yml
+          files: ${{ steps.prodfiles.outputs.list }}
           targets: backend
           load: true
           set: |
@@ -212,10 +226,7 @@ jobs:
         name: Build the staging backend image
         uses: docker/bake-action@v5
         with:
-          files: |
-            docker-compose.yml
-            docker-compose.prod.yml
-            docker-compose.staging.yml
+          files: ${{ steps.stgfiles.outputs.list }}
           targets: backend
           load: true
           # Its prod layers come from the builder's local cache (the step above, same builder);
@@ -286,12 +297,12 @@ jobs:
       -
         name: APP_ENV resuelve a 'prod' en el stack prod (backend + scheduler)
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+          docker compose $(./oliva compose-files prod) \
             --profile cron --profile queues --profile realtime --profile realtime-relay config --format json > prod-config.json
           jq -e '.services.backend.environment.APP_ENV == "prod"' prod-config.json > /dev/null \
-            || { echo "::error::backend APP_ENV != 'prod' en docker-compose.prod.yml — los bloques when@prod de Symfony NO se aplicarían"; exit 1; }
+            || { echo "::error::backend APP_ENV != 'prod' en compose.prod.yml — los bloques when@prod de Symfony NO se aplicarían"; exit 1; }
           jq -e '.services.scheduler.environment.APP_ENV == "prod"' prod-config.json > /dev/null \
-            || { echo "::error::scheduler APP_ENV != 'prod' en docker-compose.prod.yml"; exit 1; }
+            || { echo "::error::scheduler APP_ENV != 'prod' en compose.prod.yml"; exit 1; }
           echo "✓ backend y scheduler resuelven APP_ENV=prod"
 
       -
@@ -334,8 +345,7 @@ jobs:
         # The base worker depends on `rabbitmq`, which shared infra disables: without the
         # override Compose rejects the project ("depends on undefined service").
         run: |
-          services="$(docker compose -p ci -f docker-compose.yml -f docker-compose.prod.yml \
-            -f docker-compose.shared-infra.yml --profile cron --profile queues config --services)"
+          services="$(docker compose -p ci $(./oliva compose-files shared) --profile cron --profile queues config --services)"
           grep -qx worker <<< "$services" || { echo "::error::shared infra + queues does not resolve a worker"; exit 1; }
           ! grep -qx rabbitmq <<< "$services" || { echo "::error::shared infra starts a local rabbitmq"; exit 1; }
           echo "✓ shared infra: worker on the external broker"

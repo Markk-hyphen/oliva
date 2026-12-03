@@ -22,6 +22,7 @@
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/../lib/env-check.sh"
+source "$(dirname "$0")/../lib/compose-files.sh"
 require_repo_root
 
 ENV_FILE=".env"
@@ -337,13 +338,15 @@ cmd_init() {
 
 # ── check ────────────────────────────────────────────────────────────────────────
 cmd_check() {
-  local compose=(docker compose)
+  local stack=dev
   case "${1:-}" in
-    --prod) compose=(docker compose -f docker-compose.yml -f docker-compose.prod.yml) ;;
+    --prod) stack=prod ;;
     "") ;;
     *) die "usage: scripts/oliva/env.sh check [--prod]" ;;
   esac
-  env_check full "${compose[@]}"
+  # The stack's command from the one helper (scripts/lib/compose-files.sh).
+  oliva_compose "$stack" || die "cannot build the $stack stack's command"
+  env_check full "${OLIVA_COMPOSE[@]}"
 }
 
 case "${1:-}" in

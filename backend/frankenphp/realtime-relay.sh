@@ -1,5 +1,5 @@
 #!/bin/sh
-# oliva-relay — the command of the `realtime-relay` service (docker-compose.yml, profile
+# oliva-relay — the command of the `realtime-relay` service (compose.base.yml, profile
 # `realtime`). It is the only publisher to the Mercure hub: the backend dispatches a
 # Symfony\Component\Mercure\Update to the `realtime` transport (Doctrine/PostgreSQL) and
 # this relay consumes it and POSTs it to the hub. The request path never waits on the hub

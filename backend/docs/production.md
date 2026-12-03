@@ -74,7 +74,7 @@ Go to `https://your-domain-name.example.com` and enjoy!
 > [!NOTE]
 > The worker mode of FrankenPHP is enabled by default in prod: the `prod` image bakes
 > `FRANKENPHP_CONFIG=import worker.Caddyfile`. To disable it (run classic), add `FRANKENPHP_CONFIG=`
-> empty to the `environment:` of the `backend` service in `docker-compose.prod.yml` — a deliberate,
+> empty to the `environment:` of the `backend` service in `compose.prod.yml` — a deliberate,
 > per-deployment opt-out. **Do NOT** put `FRANKENPHP_CONFIG` in `.env`/`.env.example`: the base
 > `env_file` applies to every environment and overrides the image, which silently disabled worker
 > mode in prod until Oliva 1.4.3.

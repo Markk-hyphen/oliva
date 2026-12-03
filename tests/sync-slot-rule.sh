@@ -20,7 +20,7 @@ bad() { echo "   FAIL  $*"; FAILS=$((FAILS + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 # The sync machinery of this checkout, copied into an app.
-MACHINERY=(scripts/oliva/sync.sh scripts/oliva/lib.sh scripts/oliva/slot-paths.txt
+MACHINERY=(scripts/oliva/sync.sh scripts/oliva/lib.sh scripts/oliva/slot-paths.txt scripts/oliva/slot-services.txt
            scripts/lib/upgrade-guards.sh scripts/lib/backend-slot.sh scripts/lib/cron-guard.sh)
 
 # born <name> <tag> <custom|default> <new|old>: an app born from release at <tag>; with `new`, this

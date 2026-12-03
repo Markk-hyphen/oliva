@@ -1,5 +1,7 @@
-# Overlay de staging — apila sobre docker-compose.yml + docker-compose.prod.yml
-# (+ docker-compose.shared-infra.yml si la app usa infra compartida).
+# Staging overlay (Oliva's): stacked on compose.base.yml + compose.prod.yml + compose.shared-infra.yml,
+# with the app's compose.app.yml last. The list is built by scripts/lib/compose-files.sh (stack
+# `staging`), which also interpolates from .env THEN .env.staging; run it through
+# ./scripts/deploy-staging.sh, or print it with `./oliva compose-files staging`.
 #
 # Diferencia con prod: la imagen del backend usa el target `staging`,
 # que hereda de prod y suma las dev-deps (Foundry + fixtures-bundle)
@@ -11,16 +13,8 @@
 # compartido, su propio project name (-p <app>-staging) y su propio DATABASE_URL.
 # Levantarlo NO interfiere con el stack de producción.
 #
-#   Con infra compartida (caso habitual en VPS):
-#     docker compose -p <app>-staging \
-#       -f docker-compose.yml -f docker-compose.prod.yml \
-#       -f docker-compose.shared-infra.yml \
-#       -f docker-compose.staging.yml up -d
-#
-#   Standalone (sin infra compartida, para pruebas locales):
-#     docker compose -p <app>-staging \
-#       -f docker-compose.yml -f docker-compose.prod.yml \
-#       -f docker-compose.staging.yml up -d
+#   Redeploy:    ./scripts/deploy-staging.sh   (or SKIP_PULL=1 … to skip the git pull)
+#   Take down:   ./scripts/down-staging.sh
 
 services:
   # The one-shot migrate, like the backend: its own image (it would inherit `:prod`), APP_ENV

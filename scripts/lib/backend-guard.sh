@@ -48,7 +48,7 @@ build_guard() {
     fi
     if grep -qE -- '--from=oliva([[:space:]]|$)' "$dockerfile" && [[ ",$ctxs," != *",oliva,"* ]]; then
       _bg_warn "service '$svc' builds ${dockerfile#"$PWD"/} without the 'oliva' build context it copies from."
-      _bg_warn "  Add to its build:   additional_contexts: { oliva: ./scripts/oliva }   (or reuse docker-compose.yml's x-backend-build)"
+      _bg_warn "  Add to its build:   additional_contexts: { oliva: ./scripts/oliva }   (a YAML anchor such as compose.base.yml's x-backend-build works only inside its own file)"
       _bg_warn "  Without it the build fails with a misleading \"pull access denied, repository does not exist\"."
       bad=1
     fi

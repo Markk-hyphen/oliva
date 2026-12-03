@@ -87,33 +87,30 @@ custom_price() {
    The contract: docs/oliva/backend-contract.md
 EOF
 }
-# The dev override for a custom backend (E-backend-slot, QC8): every service of Oliva's override
-# that is NOT built from backend/Dockerfile is copied as it is (one source of truth: no second copy
-# of the frontend, gateway or database blocks to drift); the backend-image services come from a
+# The backend slot's dev file for a custom backend (E-backend-slot, QC8 and phase D's OD5). Since
+# 1.14.0 every slot's dev setup lives in compose/<slot>/dev.yml; in an app whose backend is its own,
+# compose/backend/dev.yml is the APP's (the slot rule keeps it out of every sync), written once from a
 # template that explains itself, without the default's Symfony mounts, user and FrankenPHP options.
-# The list of those services is OLIVA_BACKEND_IMAGE_SERVICES (lib/backend-slot.sh), shared with
-# sync.sh's override notice.
-write_custom_override() {
-  local src="docker-compose.override.yml" tmp tmpl
-  tmp="$(mktemp)"; tmpl="$(mktemp)"
-  render "$TPL/backend-custom/override-backend.yml.tpl" "$tmpl"
-  # The template goes where the services section ends (before any later top-level key).
-  awk -v drop="$OLIVA_BACKEND_IMAGE_SERVICES" -v tmpl="$tmpl" '
-    function print_if(l) { if (keep) print l }
-    function flushbuf() { if (keep) printf "%s", buf; buf = "" }
-    function add_template(  l) { while ((getline l < tmpl) > 0) print l; added = 1 }
-    BEGIN { keep = 1 }
-    /^services:/ { insvc = 1; print; next }
-    !insvc { print; next }
-    /^[^ #]/ { flushbuf(); add_template(); insvc = 0; print; next }  # another top-level key
-    /^  [a-zA-Z0-9_-]+:[[:space:]]*$/ {                              # a service starts
-      name = $1; sub(/:$/, "", name)
-      keep = !index(drop, " " name " ")
-      flushbuf(); print_if($0); next }
-    /^  #/ || /^[[:space:]]*$/ { buf = buf $0 "\n"; next }          # belongs to the next service
-    { flushbuf(); print_if($0) }
-    END { if (insvc) { flushbuf(); add_template() } }' "$src" > "$tmp"
-  mv "$tmp" "$src"; rm -f "$tmpl"
+# No other slot's file is touched: a slot's files hold only its own services (R2).
+write_custom_backend_dev() {
+  local dst="compose/backend/dev.yml" tmp body
+  tmp="$(mktemp)"; body="$(mktemp)"
+  # Rendered to a file of its own: `render … /dev/stdout` inside the redirection below would reopen
+  # $tmp with O_TRUNC and erase the header already written.
+  render "$TPL/backend-custom/compose-backend-dev.yml.tpl" "$body"
+  {
+    cat <<'HDR'
+# Dev setup of the backend slot: YOUR backend (backend=custom). This file is the app's: a sync never
+# writes it (scripts/oliva/slot-paths.txt). Loaded in dev only, through compose.yaml (a bare
+# `docker compose`) or Oliva's helper (scripts/lib/compose-files.sh). It may hold only the five
+# services that run the backend image (migrate, worker, realtime-relay, scheduler, backend): another
+# slot's service here is refused (tests/compose-layout.sh). The app's other services go in
+# compose.app.yml, dev-only ones in compose.override.yml.
+services:
+HDR
+    cat "$body"
+  } > "$tmp"
+  mkdir -p compose/backend && mv "$tmp" "$dst"; rm -f "$body"
 }
 
 # backend/ still holds Oliva's default backend (its Dockerfile names the FrankenPHP stage).
@@ -254,13 +251,13 @@ if [[ "$backend" == custom ]]; then
   render "$TPL/backend-custom/Dockerfile.tpl" backend/Dockerfile
   render "$TPL/backend-custom/CONTRACT.md.tpl" backend/CONTRACT.md
   render "$TPL/backend-custom/env.backend.tpl" .env.backend
-  write_custom_override
+  write_custom_backend_dev
   # The README's "Work on it" shows the default backend's commands (bin/console): not this app's.
   awk '
     /^docker compose exec backend bin\/console make:entity$/ { print "docker compose up -d --build backend   # your backend: build and start it (backend/Dockerfile)"; next }
     /^docker compose exec backend bin\/console make:migration$/ { print "./oliva conformance           # your backend against the contract (backend/CONTRACT.md)"; next }
     { print }' README.md > README.md.tmp && mv README.md.tmp README.md
-  echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend  docker-compose.override.yml"
+  echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend  compose/backend/dev.yml"
 fi
 
 write_marker born_on

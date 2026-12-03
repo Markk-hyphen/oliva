@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Bind mounts (docs/roadmap/epics/E-backend-slot.md, phase C, step 3): Oliva's compose files in the
-# long syntax with create_host_path: false, bind_guard, and the dev override a custom birth writes.
+# long syntax with create_host_path: false, bind_guard, and the backend slot's dev file a custom birth writes.
 # By the real path: this checkout's stacks, and apps born in clones of it cut like `release`.
 #
 #   tests/bind-mounts.sh [workdir]
@@ -29,10 +29,12 @@ cutapp() {   # a clone of this checkout's working tree, cut like `release`
     && git commit -qm "cut like release" ) >/dev/null || return 1
   echo "$dir"
 }
+# The four stacks, from Oliva's one helper (scripts/lib/compose-files.sh), plus every profile.
+cfiles() { ( cd "$SRC" && source scripts/lib/compose-files.sh && oliva_compose_files "$1" | tr '\n' ' ' ); }
 STACKS=("docker compose --profile *"
-        "docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile *"
-        "docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.shared-infra.yml --profile *"
-        "docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.shared-infra.yml -f docker-compose.staging.yml --profile *")
+        "docker compose $(cfiles prod)--profile *"
+        "docker compose $(cfiles shared)--profile *"
+        "docker compose $(cfiles staging)--profile *")
 NAMES=(dev prod shared-infra staging)
 binds_awk() { awk '/^[^ ]/ { top = $0; next } top != "services:" { next }
                    /^    [^ ]/ { inv = ($1 == "volumes:"); next } inv && /^      - type: bind/ { n++ } END { print n+0 }'; }
@@ -47,11 +49,6 @@ oracle() {   # oracle missing|docker COMPOSE...
   done < <("$@" config --format json 2>/dev/null | jq -r '.services[] | (.volumes // [])[] | select(.type=="bind") | .source')
   echo "$n"
 }
-block() {   # block <service> <override file>: the service's lines (no comments above, no blank lines after)
-  awk -v s="  $1:" '$0 == s { on = 1; print; next } on && /^  [^ #]/ { exit } on && /^  #/ { exit } on' "$2" \
-    | awk '{ l[NR] = $0 } END { n = NR; while (n > 0 && l[n] ~ /^[[:space:]]*$/) n--; for (i = 1; i <= n; i++) print l[i] }'
-}
-
 echo "── this checkout's stacks (a default app)"
 d0="$(cutapp default)"; ( cd "$d0" && ./oliva init "Default App" >/dev/null 2>&1 && touch .env.staging )
 for i in 0 1 2 3; do
@@ -68,12 +65,12 @@ n="$(cd "$d0" && guard_count docker compose)"
 check "phpunit.dist.xml deleted → exactly that one reported (got $n)" '[[ "$n" == 1 ]] && grep -q "mounts backend/phpunit.dist.xml, which does not exist" <<< "$(cd "$d0" && bind_guard docker compose 2>&1)"'
 ( cd "$d0" && git checkout -q HEAD -- backend/phpunit.dist.xml )
 mv "$d0/secrets/jwt" "$d0/secrets/jwt.off"
-check "prod without secrets/jwt → reported" '( cd "$d0" && ! bind_guard docker compose -f docker-compose.yml -f docker-compose.prod.yml 2>/dev/null )'
+check "prod without secrets/jwt → reported" '( cd "$d0" && ! bind_guard docker compose $(cfiles prod) 2>/dev/null )'
 mv "$d0/secrets/jwt.off" "$d0/secrets/jwt"
 printf 'services:\n  backend:\n    volumes:\n      - "./my dir/x.conf:/etc/x.conf:ro"\n' > "$d0/dc.space.yml"
-check "a missing source with spaces in its path → reported" '( cd "$d0" && ! bind_guard docker compose -f docker-compose.yml -f docker-compose.override.yml -f dc.space.yml 2>/dev/null )'
+check "a missing source with spaces in its path → reported" '( cd "$d0" && ! bind_guard docker compose -f compose.yaml -f dc.space.yml 2>/dev/null )'
 mkdir -p "$d0/my dir" && touch "$d0/my dir/x.conf"
-check "the same, created → passes" '( cd "$d0" && bind_guard docker compose -f docker-compose.yml -f docker-compose.override.yml -f dc.space.yml 2>/dev/null )'
+check "the same, created → passes" '( cd "$d0" && bind_guard docker compose -f compose.yaml -f dc.space.yml 2>/dev/null )'
 rm -rf "$d0/my dir" "$d0/dc.space.yml"
 docker run --rm -v "$d0/backend/var:/v" alpine sh -c 'mkdir -p /v/rootdata && echo x > /v/rootdata/f && chown -R 0:0 /v'
 check "control: a root-owned directory holding a file is not reported" '( cd "$d0" && bind_guard docker compose 2>/dev/null )'
@@ -90,23 +87,23 @@ check "no container left running" '[[ -z "$(docker ps -q --filter label=com.dock
 mv "$d0/gateway/app.d.off" "$d0/gateway/app.d"
 ( cd "$d0" && docker compose -p bmtest down >/dev/null 2>&1; docker rmi -f bmtest-gateway:dev >/dev/null 2>&1 )
 
-echo "── a custom birth: the override it writes"
+echo "── a custom birth: the backend slot's dev file it writes (compose/backend/dev.yml)"
 d1="$(cutapp custom)"; ( cd "$d1" && ./oliva init "Custom App" --backend=custom >/dev/null 2>&1 && touch .env.staging )
-check "the override resolves (valid YAML, every profile)" '( cd "$d1" && docker compose --profile "*" config -q )'
-# The transform's promise is textual: every service not built from backend/Dockerfile is copied as
-# it is. (Comparing the resolved configs would compare each app's generated secrets.)
-for svc in database rabbitmq realtime frontend gateway; do
-  check "service $svc: the same lines as Oliva's override ($(block "$svc" "$d1/docker-compose.override.yml" | wc -l) lines)" \
-    '[[ -n "$(block "$svc" "$d0/docker-compose.override.yml")" ]] && diff <(block "$svc" "$d0/docker-compose.override.yml") <(block "$svc" "$d1/docker-compose.override.yml") >/dev/null'
+check "the dev stack resolves (valid YAML, every profile)" '( cd "$d1" && docker compose --profile "*" config -q )'
+# Since 1.14.0 a custom birth writes compose/backend/dev.yml only: every other slot's dev file is left
+# exactly as Oliva ships it (R2: slots never edit each other's files).
+for slot in database queue realtime frontend gateway; do
+  check "slot $slot: compose/$slot/dev.yml identical to the default app's" 'cmp -s "$d0/compose/$slot/dev.yml" "$d1/compose/$slot/dev.yml"'
 done
+check "the backend slot's file is not the default's" '! cmp -s "$d0/compose/backend/dev.yml" "$d1/compose/backend/dev.yml"'
 check "backend-image services: no bind mount, no user, dev target" '[[ "$(cd "$d1" && docker compose --profile "*" config --format json | jq "[.services | to_entries[] | select(.key|IN(\"migrate\",\"backend\",\"worker\",\"realtime-relay\",\"scheduler\")) | select(((.value.volumes // []) | map(select(.type==\"bind\")) | length) > 0 or .value.user != null or .value.build.target != \"dev\")] | length")" == 0 ]]'
-check "the override explains itself (why the PHP mounts are gone, hot reload, create_host_path)" 'grep -q "described the default backend, not yours" "$d1/docker-compose.override.yml" && grep -q "For hot reload" "$d1/docker-compose.override.yml" && grep -q "Keep .create_host_path: false." "$d1/docker-compose.override.yml"'
+check "its dev file explains itself (why the PHP mounts are gone, hot reload, create_host_path)" 'f="$d1/compose/backend/dev.yml"; grep -q "described the default backend, not yours" "$f" && grep -q "For hot reload" "$f" && grep -q "Keep .create_host_path: false." "$f" && grep -q "YOUR backend (backend=custom)" "$f"'
 for i in 0 1 2 3; do read -ra C <<< "${STACKS[$i]}"
   check "custom ${NAMES[$i]}: bind_guard passes (prod/staging: the empty secrets/jwt of PF2)" '( cd "$d1" && bind_guard "${C[@]}" 2>/dev/null )'
 done
 
-echo "── 💥 a custom app given Oliva's PHP override back (what a careless merge could do)"
-cp "$d0/docker-compose.override.yml" "$d1/docker-compose.override.yml"
+echo "── 💥 a custom app given the default backend's dev file back (what a careless merge could do)"
+cp "$d0/compose/backend/dev.yml" "$d1/compose/backend/dev.yml"
 n="$(cd "$d1" && guard_count docker compose)"; o="$(cd "$d1" && oracle missing docker compose)"
 check "every missing PHP mount reported (guard $n, oracle $o)" '[[ "$n" == "$o" && "$o" -gt 10 ]]'
 # the damage done: Docker-made directories (root-owned, empty, nested config/ + config/jwt/)

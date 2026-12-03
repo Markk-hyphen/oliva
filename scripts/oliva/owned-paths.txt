@@ -32,18 +32,24 @@ gateway/Caddyfile
 realtime/Dockerfile
 realtime/Caddyfile
 realtime/docker-entrypoint.sh
-docker-compose.yml
-docker-compose.prod.yml
-docker-compose.staging.yml
-docker-compose.shared-infra.yml
+# Compose (since 1.14.0, E-backend-slot phase D): the entry point, the base, the three stack overlays and
+# every slot's dev file. compose/<slot>/ is Oliva's while the slot is in its default state; a replaced
+# slot's files are the app's (slot-paths.txt), whatever this list says.
+compose.yaml
+compose.base.yml
+compose.prod.yml
+compose.staging.yml
+compose.shared-infra.yml
+compose/
 
-# SHARED (informativo, sync.sh no lo usa): docker-compose.override.yml,
-# backend/composer.json, backend/config/**, frontend/package.json, .env.example,
+# SHARED (informativo, sync.sh no lo usa): backend/composer.json, backend/config/**, frontend/package.json, .env.example,
 # .env.backend, .gitignore.
 # The app's IDENTITY (never touched by Oliva, created by `./oliva init`): README.md,
 # AGENTS.md, agent-commits.md, docs/concepts.md. Oliva's own copies of those paths are
 # project files (project-paths.txt) and do not travel.
 # Los locks (composer.lock, yarn.lock, symfony.lock) se regeneran con `sync.sh locks`.
 # Extension points del fork (nunca los cambia Oliva): backend/php-extensions.txt,
-# env.manifest (the app's own variables; Oliva's are in scripts/oliva/env.manifest).
+# env.manifest (the app's own variables; Oliva's are in scripts/oliva/env.manifest),
+# compose.app.yml (the app's compose layer, every stack; Oliva ships it empty and never changes it) and
+# compose.override.yml (the app's dev-only compose file; Oliva has none).
 # Logs de commits (agent-commits.md / commits.md): cada repo tiene el suyo; en un sync gana el del fork.

@@ -14,6 +14,7 @@ set -euo pipefail
 APP_NAME="${1:-$(basename "$PWD")}"
 
 source "$(dirname "$0")/lib/project-guard.sh"
+source "$(dirname "$0")/lib/compose-files.sh"
 source "$(dirname "$0")/lib/docker-prune.sh"
 source "$(dirname "$0")/lib/upgrade-guards.sh"
 source "$(dirname "$0")/lib/env-check.sh"
@@ -23,10 +24,12 @@ source "$(dirname "$0")/lib/bind-guard.sh"
 assert_not_staging_name "$APP_NAME"
 assert_project_owned_here "$APP_NAME"
 
-COMPOSE=(docker compose -p "$APP_NAME"
-  -f docker-compose.yml
-  -f docker-compose.prod.yml
-  -f docker-compose.shared-infra.yml)
+# The stack's command, from the one helper that builds compose file lists (scripts/lib/compose-files.sh).
+# The minimum Docker Compose (OD11): checked before anything runs, so nothing is stopped on a host
+# whose Compose would resolve the stack differently.
+oliva_compose_version_guard || { echo "!! DEPLOY ABORTED: nothing was stopped; the current stack is still running." >&2; exit 1; }
+oliva_compose shared -p "$APP_NAME" || exit 1
+COMPOSE=("${OLIVA_COMPOSE[@]}")
 
 echo ">> Deploy de '$APP_NAME' desde $PWD"
 

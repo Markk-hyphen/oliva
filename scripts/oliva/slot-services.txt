@@ -1,0 +1,15 @@
+# Which compose services belong to each slot (E-backend-slot phase D, OD5's R3).
+#
+#   <slot> <service> ...
+#
+# Data, not code, on purpose: a sync to a new version is run by the PREVIOUS version's sync.sh, which can
+# honour data read from the new ref but never code it does not have (#55). A slot's files
+# (compose/<slot>/…) hold only its own services (R2, tests/compose-layout.sh). The five services that run
+# the backend image belong to the backend slot while they run it; a service that becomes replaceable on
+# its own later gets a line of its own here, and its blocks move once, with the post-merge migration.
+backend migrate backend worker realtime-relay scheduler
+database database
+queue rabbitmq
+realtime realtime
+frontend frontend
+gateway gateway

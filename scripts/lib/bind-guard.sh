@@ -29,7 +29,7 @@ bind_guard() {
       _bind_warn "service '$svc' mounts $rel, which does not exist."
       _bind_warn "  With the short syntax Docker would create it as a root-owned directory and mount it over $tgt,"
       _bind_warn "  hiding what the image has there; with create_host_path: false, \`up\` fails on it."
-      _bind_warn "  Fix: create it, or remove that mount from the compose file that adds it (docker-compose.override.yml in dev)."
+      _bind_warn "  Fix: create it, or remove that mount from the compose file that adds it (in dev: compose/<slot>/dev.yml, compose.app.yml or compose.override.yml)."
       bad=1
     elif [[ -d "$src" && "$src" == "$root"/* && "$(stat -c %u "$src")" == 0 && "$(stat -c %u "$root")" != 0 ]] \
          && [[ -z "$(find "$src" -mindepth 1 \( -not -type d -o -not -user 0 \) -print -quit 2>/dev/null)" ]]; then
