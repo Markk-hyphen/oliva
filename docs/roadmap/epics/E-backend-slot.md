@@ -1152,6 +1152,42 @@ New risk, not measured before deciding: bake-action on the runner's buildx (0.39
 measured one include level, M18 two, both with the local buildx 0.26.1 or `--print`). The proof is the branch's CI
 run in the method (point 7): no release without a green `workflow_dispatch` of the branch.
 
+**OD10 (2026-12-03): what the tools say.** One line per fact, keys never values, each `!!` says the allowed way.
+An app with no layer sees nothing new about the layer; the X35 and X36 checks are new for every app.
+1. **Before `down`** (`deploy.sh`, `deploy-staging.sh`, after build and pull): the layer block of M14; every `!!`
+   of OD3, OD4, OD7, OD8 aborts with the old stack serving. The `env_file` and exact-`image:` rules read the layer's
+   text (`config` inlines `env_file`, M14); the rest the resolved `config`; the healthcheck rule after the pull.
+2. **After `up --wait`:** `layer: pdf healthy, mailpit healthy` (`running, not checked` with no restart policy and
+   no healthcheck).
+3. **`verify` step `layer`**, dev and prod: PASS with the summary, FAIL on any `!!`, SKIP on an empty layer; in the
+   dev-only file the relaxed rules are announced, isolation still fails.
+4. **`doctor`:** one line (`layer  2 added (mailpit, pdf), backend modified (environment)`), each `!!`, the old
+   layout's leftovers (`compose-layout`, OD6).
+5. **`env check`:**
+   - each row of the app's manifest is checked on **the service its SLOT column names** when that is a layer
+     service (M16's false negative and false positive);
+   - **an Oliva secret reaching a layer service is an error** unless declared with a new KIND, **`share`**, in the
+     app's manifest (`MERCURE_JWT_SECRET  ws-bridge  share  -`), announced on every run; a `share` row on a variable
+     that is not an Oliva secret, or on a service that is not the layer's, is a manifest error;
+   - **compared by value too**, in memory: any value a layer service receives equal to an Oliva secret's is a leak,
+     whatever its name (`PDF_KEY: "${JWT_PASSPHRASE}"`); the message names the service's variable and the secret;
+   - **a bind of `./secrets` or anything under it** into a layer service is the same leak, unless declared
+     (`secrets/jwt  ws-bridge  share  -`); `public.pem` alone, read-only, is announced, not refused;
+   - staging: each app variable `.env.staging` does not set (OD8 C), each secret equal to production's (OD8 D);
+   - **no value, hash or fragment of a secret is ever printed**: the comparison is trusted in memory.
+6. **X35, static and before `down`** (refines OD7's check): from `docker network inspect`/`docker inspect`, red when a
+   name this project resolves from a service on a shared network is registered there by **another** project. The names
+   resolved: the hosts of `DATABASE_URL`, `RABBITMQ_DSN`, `MERCURE_URL`, the gateway's upstreams, the layer's service
+   names (not every Oliva name: every app's `backend` is on `data_net`, so that would always be red). Independent of the
+   name order (M19's order is undocumented). In `doctor`, `verify`, the deploys. **Once implemented, verified against
+   every case** (the maintainer's request): both name orders, a non-Compose container, infra's own services, a
+   pre-1.9.0 frontend, prod and its staging.
+7. **One implementation** (`scripts/lib/layer-guard.sh`, self-contained like `scripts/lib`, gotcha 33), used by the
+   four tools: the same fact in the same words everywhere.
+
+New risk, covered by the phase's suite on the runner: X35's check reads `DNSNames`/`Aliases` from `docker inspect`
+(M19 read them on Docker 28.3.3 and 29.4.2; `DNSNames` exists since API 1.44, Docker 25).
+
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
 Read-only inventory of everything that assumes PHP, Symfony or composer, run against `main`

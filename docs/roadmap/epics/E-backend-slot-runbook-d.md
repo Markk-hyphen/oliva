@@ -8,21 +8,20 @@ step 10b (the gateway knobs, X26) is where this phase was found.
 Markers: **⚠** a dangerous point · **🔍 re-check** an assumption to measure before acting ·
 **💥** a deliberate break that MUST turn red; if it stays green, the step is not done.
 
-**Phase D in one line:** an app gets one compose layer of its own, loaded last in every stack (dev,
-prod, shared infra, staging) by every tool through one helper, checked by the same guards as Oliva's
-services plus the ones a layer needs; `docker-compose.override.yml` becomes Oliva's, so every
-compose file has exactly one owner. **Design is decided after measuring** (step 0): this runbook
-fixes the questions, the measurements and the proofs, not the answers.
+**Phase D in one line:** an app gets one compose layer of its own (`compose.app.yml`), loaded last in
+every stack (dev, prod, shared infra, staging) by every tool through one helper, checked by guards
+before `down`; every slot's dev setup moves to a file of its own (`compose/<slot>/dev.yml`), so every
+compose file has exactly one owner and any slot can later be replaced the same way.
 
-**State:** reviewed with the maintainer, point by point (2026-12-02): QD1–QD7 confirmed; OD1–OD10,
-M1–M16 and the steps accepted as framed. Step 0 started 2026-12-02: **M1–M17 are done**
-(results in the epic, "Phase D measurements"). M13 on the runner added OD11 and M17 (below). Deciding
-OD1–OD11 with the maintainer (the gate of step 0) started 2026-12-03: decisions and reasons in the epic,
-"Decisions for phase D". **Decided: OD1, OD2, OD11, OD5, OD3, OD4, OD7, OD8, OD6, OD9** (OD5 refines OD1's file list: `compose/<slot>/dev.yml`). X33 ships first, alone, as 1.13.2. The static probe behind M2, M3, M5 and M13 is
-`tests/compose-semantics-probe.sh`: re-run it on any Compose version in question.
-Branch to create: `feat/backend-slot-d`, from `main` at 1.13.1. **Size:** larger than X26 (34 lists,
-every guard, the sync, `init`, CI, the apps' migration): about one session for step 0, two or three
-for steps 1–8.
+**State (2026-12-03):** step 0 is **done**: M1–M20 measured (results in the epic, "Phase D
+measurements") and **OD1–OD11 decided with the maintainer** (the epic, "Decisions for phase D": the
+reasons live there, this runbook only executes them). 1.13.2 (X33) is released. Steps 1–9 below were
+rewritten after the decisions, and the rewrite found six new risks (N1–N6, below) that the steps
+carry. Branch to create: `feat/backend-slot-d`, from `main` (1.13.2 + the phase D docs). **Size:** two
+or three sessions for steps 1–9.
+
+**Read before starting:** the epic's "Decisions for phase D" (OD1–OD11, X35, X36), its measurements
+M8, M9, M14, M16, M18, M19, M20, and `docs/friction-log.md` X27, X31, X34, X35, X36.
 
 ## Why this phase exists
 
@@ -56,7 +55,7 @@ crypto-pulse changes nothing. These numbers do not size the design; they prove b
 owns the Caddyfile, the app adds snippets, `sync.sh` never treats them as drift). The app layer is
 the same idea for the whole stack.
 
-## Decisions already taken (do not reopen)
+## Decisions taken before step 0 (do not reopen)
 
 | # | Decision |
 |---|---|
@@ -68,282 +67,208 @@ the same idea for the whole stack.
 | QD6 | **The current apps may be changed as needed.** The best design for Oliva and future apps wins; moving the existing apps' changes to another file is accepted. The migration must exist, be loud (an upgrade action with a guard where state can be checked) and lose nothing |
 | QD7 | **Nothing silent.** Whatever the layer adds or changes in Oliva's services is announced on every run, like every replacement in Oliva; whatever breaks isolation stops a deploy before `down` |
 
-## Decisions to take after step 0
+How step 0 refined them: QD1's "the override becomes Oliva's" became OD5 (Oliva's override disappears, each
+slot's dev blocks in `compose/<slot>/dev.yml`; `compose.override.yml` is the app's, dev only); QD2 was settled by OD3
+(modifications allowed through an allowlist).
 
-Each names the measurements that decide it. None is taken in advance. The "leaning" column is a
-hypothesis written during the review, there to be confirmed or knocked down by the measurement,
-never to skip it.
+## What was decided (summary; the epic has the reasons)
 
-| # | Question | Decided by | Leaning (to be measured) |
+| # | Decided |
+|---|---|
+| OD1+OD2 | Files: `compose.yaml` (Oliva's entry: one `include` path list), `compose.base.yml` (was `docker-compose.yml`), `compose/<slot>/dev.yml` (OD5), `compose.app.yml` (the app's layer, every stack, empty is valid), `compose.override.yml` (the app's, dev only, discovered by Compose), `compose.prod.yml`, `compose.staging.yml`, `compose.shared-infra.yml`. No staging file |
+| OD11 | Minimum Compose **2.26.0**; a version guard (`doctor`, `verify`, the deploys before `down`); CI on both ends; no ceiling |
+| OD5 | Each slot's dev blocks in `compose/<slot>/dev.yml`: Oliva's in a default slot, the app's otherwise (slot rule). A slot's files touch only its own services (R2, tested). The service → slot map is data read from the ref (R3) |
+| OD3 | On Oliva's services the layer may only: add the app's own variables, add volumes on new targets, `depends_on`, `labels` (each announced). Everything else refused (allowlist, R4). Isolation keys refused on every service. A writable bind of the checkout stops a staging deploy. The dev-only file relaxes the rules except isolation and `image:` on a building service |
+| OD4 | A: a layer service that builds declares `image: ${COMPOSE_PROJECT_NAME}-<svc>:${OLIVA_STACK:-dev}`; the helper exports `OLIVA_STACK`. B: a restart policy requires a healthcheck; X31 fixed (Oliva's `frontend` gets one). C: `deps.sh audit` scans the layer's images. D/X34: pull before `down` |
+| OD7 | `app_network` required; `data_net`/`proxy_net` refused in every form; project networks allowed without `name:`/`external`; reserved names (`postgres`, `rabbitmq`: data); a stated limit (no shared Postgres from a layer service on shared infra). X35: a check in 1.14.0, per-project networks later with the `oliva-shared-infra` kit |
+| OD8 | Staging interpolates `--env-file .env --env-file .env.staging` (always both, in that order: M20); `COMPOSE_PROFILES` in `.env.staging` is staging's; an app variable `.env.staging` does not set stops the staging deploy; X36 fixed (staging's own secrets and key pair); `env_file` refused in `compose.app.yml` |
+| OD6 | The override migration runs in **`./oliva init --adopt`** (its second job, stated in six places), from history, proven before writing, stopping and naming what it cannot place; guard `compose-layout` |
+| OD9 | CI: file lists from `./oliva compose-files`, bake with no fixed targets, the smoke stack with the layer, a static `layer` step, a positive-control job `app-layer`, both Compose ends, hadolint non-blocking on the layer's Dockerfiles, Trivy report-only |
+| OD10 | The layer block before `down`, a status line after `up`, `verify` step `layer`, a `doctor` line, `env check` per service with `share`, by value, `./secrets` binds, staging; X35 static before `down`; one implementation (`scripts/lib/layer-guard.sh`); no secret, hash or fragment ever printed |
+
+## New risks found while rewriting the steps (N1–N6)
+
+Found by reading the code against the decisions (2026-12-03). Each is carried by a step, with its own 💥.
+
+| # | Risk | Evidence | Where it is handled |
 |---|---|---|---|
-| OD1 | The file layout: one app file for every stack, one for every stack plus one for dev (the `mailpit` case), per stack, or a directory of fragments like `gateway/app.d/`. Names | M2, M5, M7, M17 | two files (all stacks + dev): M5 showed a profile cannot keep a dev change out of production. M17 offers Compose's own `compose.override.yaml` as the dev file (optional, discovered everywhere, last); staging may add one (OD8) |
-| OD2 | How a bare `docker compose` in dev loads the layer: `COMPOSE_FILE` in `.env`, `include:` in the override, a wrapper (`./oliva compose`), or something else | M2, M13, M17 | after M13: (b′), an Oliva `compose.yaml` with one `include` path list, the only option that resolves like `-f` on every version and from subdirectories; (a) goes silent from a subdirectory on Compose ≥2.40, (b) resolves differently from `-f` on v5. M17: the rename is required for correctness (the old override would load twice, above the layer); variant (b″) adds the app's dev file as `compose.override.yaml` |
-| OD3 | QD2 in practice: modifications allowed or not; if allowed, which keys, which are forbidden (isolation) and what is announced | M3, M4 | allowed and announced, unless a key appends silently (`ports`, `env_file`) in a way the guards cannot see. Added 2026-12-03: bind mounts of the checkout in the layer (production and staging share the directory on a host) |
-| OD4 | Images the app builds: naming per stack (dev, prod, staging) so they never collide (X25); whether the image gate or a declared healthcheck applies to them | M6, M10 | after M6: the stack as a variable the helper exports (`${COMPOSE_PROJECT_NAME}-<svc>:${OLIVA_STACK}`), and that form required for any `image:` on a building service (M4: any other name renames a host-wide tag); no contract gate for arbitrary services, a declared healthcheck may be required |
-| OD5 | A custom backend's dev blocks (written by `init` into the override today): where they go once the override is Oliva's | M10, M9 | measured (M10): the default backend's dev blocks move to an Oliva file loaded only for `backend=default` (split identical to today for both slots); cancelling from the layer restates Oliva's base and leaks keys Oliva adds later. M9: with (b′) a tracked `compose.yaml` cannot choose by slot, so the file is `backend/compose.dev.yml`, always included: the slot rule makes it Oliva's (synced) in a default app and the app's (its own template, never synced) in a custom one; paths in it resolve against the project directory through `include` and `-f` (2.26; not yet on the runner) |
-| OD6 | The migration of an override an app edited: automatic extraction into the layer, a labelled action plus a guard, or both | M9, M15 | measured: after the merge, from history (first parent, merge base), in code the merge brought; extract when the proof holds, stop naming removals, variables and forbidden keys; the guard is Oliva's compose files differing from their version (a carried edit leaves `config` unchanged). The merge step cannot do it: it runs the app's previous `sync.sh` |
-| OD7 | Networks of an app service per topology (standalone, shared infra: `data_net`, `proxy_net`) and its defaults | M8 | the template puts `app_network`; a layer service without it is an error; `data_net`/`proxy_net` explicit and announced. Added 2026-12-03: `data_net` is shared like `proxy_net`, so the alias rule applies to both (inferred, a 💥 in step 2) |
-| OD8 | Staging: the layer in the staging stack, per-stack differences, and staging never inheriting production's out-of-stack targets (the X26 rule). Today `.env.staging` reaches the backend only, as an `env_file` | M7 | after M7: the staging stack interpolates from `--env-file .env --env-file .env.staging` (the helper adds it; Oliva's own staging `config` measured byte-identical with it), so `${VAR}` in the layer takes staging's value; `COMPOSE_PROFILES` in `.env.staging` then applies to staging (decide). `env_file: .env.staging` on an app service is forbidden (it reaches production on a shared checkout). Added 2026-12-03 (epic, "Decisions for phase D", staging table): an interpolated variable that `.env.staging` does not set silently takes production's value, and `env_file: .env` on a layer service always does: both need a guard |
-| OD9 | CI (`ci.yml` is Oliva's): the layer's services built and started in the jobs; how an app tests its own services. Only `ci.yml` is Oliva's: an app can already add workflows of its own | M11 | Oliva's job starts the stack with the layer and checks its services start and become healthy; domain tests of a service are the app's, in its own workflow |
-| OD11 | The minimum Compose version Oliva supports from 1.14.0, how it is checked (`doctor`, `verify`, the deploys before `down`), and how CI tests both ends (the runner has v5, a host may have 2.x) | M13, M11 | the layer relies only on behaviour measured identical from the minimum to the latest; a version guard that names the fix; CI runs the semantics probe (or the static suite) on the minimum too |
-| OD10 | What `verify`, `doctor`, `env check` and the deploys say about the layer: services added, Oliva services modified (which keys), the secrets of the app's services, isolation errors before `down`. An app with no layer sees nothing new; one line per fact | M14, M16 | drafts measured (M14): one block before `down` (added, modified with keys, `!!` per broken rule, aborting), one status line after `up`, a `verify` step `layer`, one `doctor` line; `env_file` rules read the layer's text (config inlines it); healthcheck known only after build/pull |
+| N1 | **The deploy that crosses to 1.14.0 is run by the previous `deploy.sh`.** It builds `COMPOSE=(… -f docker-compose.yml …)` (`deploy.sh:26`) and sources its libraries **before** `git pull` (`:38`); bash keeps executing the old file. After the pull `docker-compose.yml` no longer exists. And `env_check` returns **0** when `config` fails (`env-check.sh:212-214`, M4's "unresolvable stack" row): the old script's first guard waves it through. Whether it then stops before `down` (every compose command fails on the missing file) or somewhere worse is **not measured** | code read | step 2: 🔍 measure the crossing with 1.13.2's `deploy.sh` and `deploy-staging.sh` in the simulation; from 1.14.0 the deploys **re-exec themselves after the pull** when the script changed, so future crossings run the new code; the guards stop on an unresolvable stack instead of returning 0; the `## 1.14.0` note gives hosts a `[host]` action (`git pull`, then `SKIP_PULL=1 ./scripts/deploy.sh`) |
+| N2 | **`-f` turns Compose's discovery off.** A helper that gives dev as `-f compose.yaml` does **not** load `compose.override.yml` (Compose discovers the override only without `-f`): `verify`'s and `doctor`'s dev view would differ from the developer's bare `docker compose up` | Compose's documented rule; M18 measured discovery bare only | step 1: 🔍 measure on both ends; the helper's dev list is `compose.yaml` plus `compose.override.yml` when present, and a test asserts a dev-only service appears in each tool's view and in a bare `up` |
+| N3 | **`.dockerignore` lists the old names only** (`.dockerignore:8`, `backend/.dockerignore:18-21`): after the rename, `compose.app.yml` (which may carry literal values) and every compose file enter build contexts and images | code read | step 1: patterns for the new names (`compose*.y*ml`, `compose/`); 💥 no compose file inside any built image |
+| N4 | **CI's builds without `OLIVA_STACK`.** bake-action called with the helper's list but without the variable tags a layer image `:dev` in the prod build, the M6 collision inside one job | OD4-A + OD9-1 | step 7: `./oliva compose-files <stack> --github-env` writes the list **and** `OLIVA_STACK` to `$GITHUB_ENV`; 💥 a prod build in CI produces `<project>-<svc>:prod` |
+| N5 | **Apps on 1.13.0/1.13.1 crossing straight to 1.14.0** run a `sync.sh` with X33: it dies after the merge, before the identity rule. And 1.13.x's `override_notice` (`sync.sh:150-162`) runs after the merge on a ref where `docker-compose.override.yml` no longer exists | code read, X33 | step 9: the real path from **1.13.1** too, not only from the apps' versions; `## 1.14.0` points such apps at `## 1.13.2`'s action |
+| N6 | **X35's check must know who may own a name.** Infra's own `postgres`/`rabbitmq` sit on `data_net` legitimately; a non-Compose container (`docker run`) has no project label | OD10-6 | step 6: the allowed owners (infra's project) are data; a name owned by a container with no project label counts as another owner; part of the X35 verification the maintainer asked for |
 
-## Pre-flight (done 2026-12-02)
-
-| # | Question | Result |
-|---|---|---|
-| PF1 | Compose version | 2.26.0 on the maintainer's machine; **v5.1.3 on CI's runner** (ubuntu-26.04, Docker 29.4.2), latest release v5.8.1 (M13). Behaviour differs between them: **OD11** |
-| PF2 | Where compose file lists are written by hand | **34 lines in 11 files**: `deploy-staging.sh` 6 (incl. `PROD_CONFIG`), `verify.sh` 6, `conformance.sh` 5, `down-staging.sh` 4, `down.sh` 3, `deploy.sh` 3, `ci.yml` 3, `lib.sh` 1 (a file test, not a list), `env.sh` 1, `image-gate.sh` 1 (usage comment), `oliva` 1 |
-| PF3 | Implicit calls (bare `docker compose`, default files = base + override) | about 26 in 8 scripts (`verify.sh` ~15, `init.sh` 3, `env.sh` 2, `conformance.sh` 2, the four deploy/down scripts 1 each). Exact inventory in **M1** |
-| PF4 | Ownership today | The four overlays and `ci.yml` are Oliva's; the override is SHARED (`owned-paths.txt`, informative list); `gateway/app.d/` is the app's (precedent) |
-| PF5 | What the apps put in the override | see "What the apps actually do" above; all dev, none reaches production (impossible today) |
-| PF6 | Custom backends | `init --backend=custom` rewrites the override's backend-image blocks (`OLIVA_BACKEND_IMAGE_SERVICES`) from a template. Under QD1 those blocks cannot stay in an Oliva-owned file: **M10** |
-| PF7 | How `sync.sh` treats an Oliva file an app changed | classifies conflicts by `owned-paths.txt` and prints "Drift" (`sync.sh:184`, `:300`). Behaviour for an override that turns owned while the app has edits in it: **M9** |
-| PF8 | Lessons from 1.13.x that apply | X30: an environment variable (`COMPOSE_PROJECT_NAME`) silently changed which image a tool built. `COMPOSE_FILE`, `COMPOSE_PROFILES` and `COMPOSE_PROJECT_NAME` in the shell or `.env` must have a defined place in the helper (**M13**). X25: a same-named project shares images and volumes (**M6**) |
+**Still unmeasured, carried as 🔍 into the steps:** `env_file` inlining in `config` across versions (step 3: the
+rule reads text, so only its test needs it); bake-action on the runner's buildx 0.39.1 with the helper's list (step 7,
+the branch's CI run); `COMPOSE_ENV_FILES` as the fallback of `--env-file` (not needed unless M20 changes); a cold build
+and `doctor` with the stack up (M12's gaps: step 9 measures them with the final code).
 
 ## Method (every step)
 
-1. **Step 0 measures; nothing is designed before its results are reviewed with the maintainer.**
-   Each measurement: the question, how it is measured (commands, on throwaway copies), the result
-   (numbers and output, not impressions), and the decision it feeds. Results go to the epic, section
-   "Phase D measurements" (ids `M…`).
-2. Then the decisions OD1–OD11, written in the epic ("Decisions for phase D", ids `QD…`), each with
-   its reasons and the measurements behind it. This runbook's steps 1–8 are then confirmed or
-   rewritten to match them **before** coding.
-3. One commit per step on `feat/backend-slot-d`, its proof in the message.
-4. Build it, prove the positive case, then **every 💥 of the step**, each alone, restored after.
-   A 💥 that stays green is a bug in the step.
-5. **Never touch the real apps.** Throwaway copies under the session's scratch directory, **named
-   differently from the app** (X25). The deploy tests use the shared-infra simulation (phase C's
-   runbook, "The shared-infra simulation"; **⚠ `deploy.sh` deletes `*.md` and `docs/` of the
-   checkout it runs in: never in `~/oliva`**).
-6. Test helpers are never named after a system command (`cut`, `head`…): they shadow it inside the
-   libraries a suite sources (found twice in 1.13.x).
-7. After the last step, **the whole battery once on the final code**, and a CI run on the branch
-   (`workflow_dispatch`) before the release: 1.13.0 showed that the runner differs from the
-   maintainer's machine (image store, environment).
+1. One commit per step on `feat/backend-slot-d`, its proof in the message. A step is done when its proof and **every
+   💥 of the step** ran: each 💥 alone, restored after. A 💥 that stays green is a bug in the step.
+2. **Never touch the real apps.** Throwaway copies under the session's scratch directory, **named differently from the
+   app** (X25). Deploy tests use the shared-infra simulation (phase C's runbook, "The shared-infra simulation";
+   **⚠ `deploy.sh` deletes `*.md` and `docs/` of the checkout it runs in: never in `~/oliva`**).
+3. Shared infra is Oliva's (the maintainer, 2026-12-03: the future `oliva-shared-infra` kit): `~/infra` may be changed
+   when a step needs it, in its own commits there. Phase D does not need it (X35's real fix is later).
+4. Test helpers are never named after a system command (`cut`, `head`…): they shadow it inside the libraries a suite
+   sources (gotcha 49).
+5. Every new guard: **(a)** acts where the agent acts (`doctor`, `verify`, the deploys before `down`); **(b)** names the
+   fix; **(c)** costs nothing when it does not apply (an app with no layer: silent); **(d)** fails on what it cannot
+   read instead of passing (N1: a guard that returns 0 on an unresolvable stack is a bug).
+6. Static probes run on 2.26.0 here and on the runner's Compose; any behaviour a step relies on that is not in
+   `tests/compose-semantics-probe.sh` is added there first.
+7. After the last step, **the whole battery once on the final code**, and a CI run on the branch (`workflow_dispatch`)
+   before the release.
 
 ## Sensitive points: where something can fail silently, and what makes it blow up
 
-| Point | Silent failure it could hide | 💥 that must turn red |
-|---|---|---|
-| The helper | a script still building its own list: the layer missing in that one stack | the drift test: a `-f docker-compose` written outside the helper fails it; remove the layer from one stack in the helper and the stack's tests fail |
-| Implicit dev calls | a bare `docker compose` in a script resolving base + override only | in M1's inventory, every implicit call either goes through the helper or is listed as dev-on-purpose; a service only in the layer must appear in each tool's view (`verify`, `doctor`, `env check`) |
-| Dev loading (OD2) | a developer's `docker compose up` silently without the layer | a service only in the layer must be running after a bare `docker compose up` in a fresh born app, **and after one run from `backend/`** (M13: `COMPOSE_FILE` in `.env` is ignored there on Compose ≥2.40) |
-| Compose version (OD11) | a design that works on the runner's v5 and not on a host's 2.x, or the reverse (M13: `include` changed meaning in v5.0.0) | Compose below the minimum: `doctor`, `verify` and the deploys say so before `down`; the static suite run on the minimum and on the runner's version, both green |
-| Dev-only changes (M5) | a dev value on an Oliva service (`MAILER_DSN: smtp://mailpit…`) reaching production because it was written in the all-stacks layer | the case in the all-stacks layer: announced in production as a modification of `backend` (QD7), and, if M4 shows it can be seen, flagged as pointing at a service the stack does not have |
-| Stray override (M17) | a `docker-compose.override.yml` left by a sync conflict, or both override names present: Compose loads the first silently, or drops one with a mere warning | after the migration, either file present: `doctor`, `verify` and the deploys name it, with the fix |
-| Rename in the sync (M17) | the app's override edits carried silently into Oliva's renamed file by git's rename detection | a fork with edits, synced across the rename, either way git detects it: the edits end in the app's layer or the sync stops naming them |
-| Printed commands | a stack command printed for people (13 today, M13) deploying production without the layer | none of Oliva's docs or messages lists compose files by hand; a test greps for it, like the helper's drift test |
-| Missing layer | a tool erroring, or worse ignoring, when the app has no layer | an app with no layer: every tool green and silent; an app with an empty or invalid layer: a clear error naming it |
-| Merge semantics (OD3) | a modification that appends where it should replace (`ports`, `volumes`, `env_file`) | per key, the resolved `config` equals the expected one on the four stacks (M3's table becomes the test) |
-| Isolation | `container_name`, `name:`, a fixed image tag, published ports on shared infra, `network_mode` reaching another app | each one in a layer stops a deploy before `down`, the old stack serving |
-| `proxy_net` alias (M8) | two apps each with a layer service named `pdf` on `proxy_net`: the edge's requests split between them (measured 6/4) | a layer service on `proxy_net` without a project-derived alias: refused before `down` |
-| `data_net` per topology (M8) | a layer that names `data_net` works on shared infra and is invalid (or fails at `up`) standalone | the same layer deployed standalone and shared: both reach the database, or a clear error before `down` |
-| Network default | an app service on Compose's `default` network: the backend cannot reach it, nothing says so | a layer service without `app_network` is an error (or attached by default, per OD7), measured by a real call from the backend |
-| Secrets | a layer giving `.env` to a service that should not have it | `env_file: .env` on the gateway through the layer: `env check` red (as today) |
-| Secrets of the app's services | a layer service running on an empty or placeholder secret, unchecked (M16) | a placeholder in a layer service's secret declared in the app's manifest: `env check` red, a deploy stopped before `down` |
-| Modified Oliva services | a change to `backend` nobody sees | every modification of an Oliva service is announced by `env check`/`verify`/the deploys, naming service and key |
-| The old `sync.sh` (M9) | 1.14.0's sync is run by each app's previous script (1.5.1, 1.10.0 today): a migration placed in the merge step never runs | the migration proven on copies synced with the apps' own old scripts, not this checkout's |
-| Extractor (M9) | an edit dropped because the diff missed it, or a variable's default resolved away | the proof (`config` of Oliva + layer equal to the app's, two views) on every app; a removal, a variable, a forbidden key: stop naming it |
-| `sync.sh` exit (X33) | a sync that ends with rc 1 and no message after a clean merge | the sync suites assert rc 0 and the final line, default and custom apps |
-| Owned override | an app's edits lost in the sync that makes it Oliva's | copies of the apps with edits: after the sync the edits exist in the layer (automatic) or the sync stops and names them (manual); never lost silently |
-| Custom backends | the default backend's dev mounts (Symfony source) applied to a custom backend once the override is Oliva's | a custom app's dev `config`: no PHP mount, no FrankenPHP option, on its backend-image services |
-| Staging | a layer service pointing staging at production's data (M7: every interpolated value and every `env_file: .env` does today) | the X26 rule for anything out of the stack: staging has its own value or the default, announced |
-| Staging into production (M7) | a layer giving an app service `.env.staging` as an `env_file`: production reads it too, from the same checkout | that key in a layer: refused before `down`, naming the service |
-| A layer's `${VAR}` on an Oliva service (M7) | `MAILER_DSN: "${MAILER_DSN}"` on `backend` in the layer: staging's backend gets production's value although `.env.staging` sets it | staging stack with the case: the backend resolves staging's value (the interpolation fix), checked on the resolved `config` |
-| `image:` on a building service (M4) | the build tagged with whatever name the layer wrote: `image: alpine:3.20` on `backend` overwrote that tag host-wide and the deploy stayed green | an `image:` not of the form `${COMPOSE_PROJECT_NAME}-…` on any service with `build:`: stops a deploy before the build, naming service and value |
-| Unresolvable stack (M4) | every guard returns 0 on a stack Compose cannot resolve; the deploy stops later at `build` saying "the build failed" | an invalid layer (broken YAML, `profiles: [never]` on `backend`): the first guard stops, naming the file, before any build |
-| Images the app builds | dev, prod and staging builds sharing one tag | build all three: three tags; a same-named copy still refused (X25 guard, if built) |
-| Healthcheck (M11) | a layer service in a restart loop with no healthcheck: `up --wait` says `Healthy`, CI and the deploys stay green | a crash-looping layer service: red in CI and a deploy stopped, or the service refused for having no healthcheck |
-| Default file by slot (M10) | the default backend's dev file loaded for a custom app: `bind_guard` catches it on `backend` (FrankenPHP files) but `migrate`, `worker`, `scheduler` get Symfony's mounts silently when the directories exist | the helper choosing the file by `.oliva-app`: a custom app's dev `config` has none of the default's mounts on any of the five services |
-| CI | the layer's services never built or started in CI | a born app with a layer service: CI's stack shows it running |
-| `down` scripts | a layer service surviving a deploy (profiles: the `--profile '*'` lesson) | a profile-gated layer service is gone after `down*.sh` |
-| The three apps | 1.14.0 breaking one on sync | copies of the three, migrated as the release says: `verify` green or every red explained and fixed in Oliva |
+| Point | Silent failure it could hide | 💥 that must turn red | Step |
+|---|---|---|---|
+| The helper | a script still writing its own list: the layer missing in that one stack | a `-f compose…`/`-f docker-compose…` outside the helper fails the drift test; the helper dropping the layer from one stack fails that stack's tests | 1 |
+| Base first (M18) | a list starting with a slot file: paths resolve against `compose/<slot>/`, silently in `config` | a list built with a slot file first: the helper's test red | 1 |
+| Dev discovery (N2) | `verify`/`doctor` blind to `compose.override.yml` | a dev-only service: present in a bare `up`, in `verify`'s dev stack and in `doctor` | 1 |
+| Subdirectory (M13) | a bare `docker compose` from `backend/` without the layer | a layer service running after `docker compose up` run from `backend/` | 2 |
+| Compose version (OD11) | a host on 2.24 resolving differently | Compose 2.25 (downloaded): `doctor`, `verify` red, a deploy aborted before `down`, naming version, minimum, fix | 1 |
+| Build contexts (N3) | the layer's file baked into an image | `find /` in each built image: no compose file | 1 |
+| The crossing deploy (N1) | the old `deploy.sh` passing its guards on a tree it cannot resolve | 1.13.2's `deploy.sh` across the pull in the simulation: stops before `down`, the stack serving; 1.14.0's deploys re-exec after a pull that changed them | 2 |
+| Unresolvable stack (M4) | every guard returning 0 on a stack Compose cannot resolve | broken YAML in the layer, `profiles: [never]` on `backend`: the first guard stops, naming the file, before any build | 2 |
+| Pull after `down` (X34) | a registry failure after the stack stopped | an unpullable image in the layer: abort before `down`, the stack serving | 2 |
+| Staging interpolation (M20) | one `--env-file` replacing `.env`: production's variables unset | the helper's staging call without one of the two files: its test red | 2 |
+| Orphans | a service removed from the layer still running | remove a layer service, deploy: gone (`down --remove-orphans` with the new list) | 2 |
+| `down` scripts | a profile-gated layer service surviving | a profiled layer service: gone after `down*.sh` | 2 |
+| Allowlist (OD3, R4) | a key Compose adds later passing through | an unknown key on an Oliva service: refused | 3 |
+| Isolation | `container_name`, `name:`, `network_mode`, a fixed tag reaching another app | each alone in the layer, and in the dev-only file: stops before `down` | 3 |
+| Networks (OD7) | a layer service on `data_net`/`proxy_net`, or without `app_network` | each: refused before `down`; a reserved name (`postgres`): refused | 3 |
+| Dev value in production (M5) | `MAILER_DSN: smtp://mailpit` in the all-stacks layer | announced as a modification of `backend` in production, naming the key | 3 |
+| Images (OD4-A) | dev and prod builds sharing a tag; a host-wide tag renamed | a building service without the exact `image:` form, or with `image: alpine:3.20`: refused | 3 |
+| Healthcheck (OD4-B, M11) | a crash-looping service reported `Healthy` | a restart policy with no healthcheck: refused; a disabled image healthcheck: refused; X31: a test that every long-running Oliva service has one | 3 |
+| Writable bind (OD3) | production and staging writing one directory | `./data:/data` in `compose.app.yml`: the staging deploy stops | 3 |
+| `env_file` (OD8-E) | production's values in staging; every secret in a service | `env_file` in `compose.app.yml`: refused (read from the text) | 3 |
+| Slot files (R2) | a slot's file editing another slot's service | a block of `gateway` in `compose/backend/dev.yml`: the invariant test red | 4 |
+| Custom dev blocks (M10) | the default's PHP mounts on a custom app's services | a born custom app's dev `config`: no PHP mount on any of the five services | 4 |
+| Map as data (R3) | an old `sync.sh` deciding by code that no longer matches | the map read from the ref by a 1.13.2 `sync.sh` in the test | 4 |
+| Migration (OD6) | an override edit lost or sent to production | the three apps' copies: each edit in `compose.override.yml`, none in `compose.app.yml`; a removal / variable / forbidden key: stop naming it, nothing written | 5 |
+| Old layout left (M17) | a `docker-compose.override.yml` still loaded silently | either old file present: `compose-layout` red in `doctor`, `verify`, the deploys | 5 |
+| Silent carry (M9) | an edit carried into an Oliva file by git's rename detection | an Oliva compose file differing from its version: `compose-layout` red | 5 |
+| Secrets per service (M16) | a layer service on a placeholder; a false red from the backend's copy | both M16 cases flipped | 6 |
+| Oliva secret in a layer service | the key under another name; the JWT pair as a file | `PDF_KEY: "${JWT_PASSPHRASE}"`, a `./secrets/jwt` bind: red; with `share`: announced; output grepped: no secret value anywhere | 6 |
+| Staging secrets (X36) | staging signing tokens production accepts | a staging secret equal to production's: red; the two stacks' resolved key mounts differ | 6 |
+| Staging inheritance (OD8-C) | a third-party key of production used by staging | an app variable unset in `.env.staging`: staging deploy stops naming it | 6 |
+| X35 | another project's container answering one of this project's names | every case of step 6's verification | 6 |
+| CI | the layer never built or started in CI; a prod build tagged `:dev` (N4) | job `app-layer` green on a working layer, red on a crash-looping one; tags checked | 7 |
+| Printed commands | docs or messages listing compose files by hand | the grep test: no hand-written list in docs, messages, templates | 8 |
+| `init --adopt` (OD6) | its second job undocumented somewhere | the six places grepped by a test | 8 |
+| The three apps (N5) | 1.14.0 breaking one on sync | copies synced by the real path, from their versions and from 1.13.1 | 9 |
 
-## Step 0 — measurements
+## Step 0 — measurements (done)
 
-Every measurement on a throwaway copy, never in `~/oliva` (except read-only greps). Each result is a
-table in the epic. Time box: the whole step is about one session.
+M1–M20 are in the epic, "Phase D measurements"; the probes are kept: `tests/compose-semantics-probe.sh`
+(M2, M3, M5, M13, M17, M18, M20: static, re-run on any Compose in question), `tests/phase-d/` (prototypes and
+probes of M9, M14, M15, M19). Not re-run unless a step changes what they measured.
 
-**Order.** M1 (the inventory) and M2 (loading the layer in dev) condition almost everything else:
-they go first. **If M2 shows that no loading option works in dev, OD1 is reopened with the
-maintainer before measuring further.** Then M3, M13, M5 and M17 (static, cheap); then the ones that need
-containers or the simulation (M4, M6–M8, M10, M11, M16); then M9 and M15 (the apps), and M12, M14.
+## Steps
 
-**M1 — inventory of every compose invocation.** Every `docker compose` in `scripts/`, `oliva`,
-`ci.yml` and `tests/`: file:line, the stack it means (dev, prod, shared, staging, harness), whether
-the list is explicit or implicit, and whether the layer must be in it (the conformance harness, for
-one, must stay hermetic). Output: the table the helper must cover, with no row unclassified.
+**Step 1 — the rename, the slot files and the helper (no layer yet).**
+- Rename: `docker-compose.yml` → `compose.base.yml`; the three overlays → `compose.prod.yml`, `compose.staging.yml`,
+  `compose.shared-infra.yml`; today's override split into `compose/<slot>/dev.yml` (backend, database, queue,
+  realtime, gateway, frontend: one per slot that has dev blocks); `compose.yaml` with the `include` path list (base
+  first, the slot files, `compose.app.yml` last); `compose.app.yml` created empty with its explanatory comment.
+- The helper: `oliva_compose_files <stack>` (`dev`, `prod`, `shared`, `staging`) in `scripts/lib/compose-files.sh`,
+  self-contained; base always first; exports `OLIVA_STACK`; staging adds `--env-file .env --env-file .env.staging`
+  (both, that order). Dev (N2): `compose.yaml` plus `compose.override.yml` when present. `./oliva compose-files
+  <stack>` prints it (and `--github-env`, step 7). Every explicit list and implicit call of M1 goes through it;
+  the conformance harness stays hermetic, commented.
+- The version guard (OD11). `.dockerignore` patterns (N3). `owned-paths.txt`, `slot-paths.txt` (`backend
+  compose/backend/`), the service → slot map as data (R3).
+- 🔍 first: N2 on 2.26.0 and the runner (added to the probe).
+- Proof: for an app with no layer, each stack's resolved `config` equals 1.13.2's (only what the rename must
+  change differs, listed in the commit); every suite green.
+- 💥 drift test; base-first test; dev-only service in every tool's view (N2); Compose 2.25; a compose file inside
+  an image (N3).
 
-**M2 — loading the layer in dev.** For each option, in a fresh born app with a layer that (a) adds a
-service, (b) modifies an Oliva service, and (c) is missing:
-- `COMPOSE_FILE` in `.env`: does a bare `docker compose` honour it; does it leak into the scripts
-  that pass `-f`; what it does on a production host whose checkout also has the override.
-- `include:` in the (Oliva-owned) override: is a missing file an error; can an included file
-  modify a service the including files define, or only add (Compose's `include` refuses conflicts:
-  **🔍 measure**); `!override`/`!reset` across an include.
-- A wrapper (`./oliva compose …`): what a developer loses (IDE integrations, muscle memory).
-- Compose's own discovery (`compose.override.yaml`, profiles) for anything else that loads by itself.
-Result: per option, the three cases' outcome and the cost. Feeds OD1, OD2.
+**Step 2 — the layer in every stack, and the deploys.**
+- `compose.app.yml` in every stack through the helper. The deploys: pull before `down` (X34:
+  `pull --policy missing --ignore-buildable`); **re-exec after the pull** when the script changed (N1); every guard
+  fails on an unresolvable stack (method 5d).
+- 🔍 first (N1): 1.13.2's `deploy.sh` and `deploy-staging.sh` crossing to this branch in the simulation: what they do,
+  where they stop, whether the stack keeps serving. The `[host]` action of `## 1.14.0` is written from the result.
+- Proof: a layer service called by the backend runs in dev (bare `up`, and from `backend/`), in `verify`'s stacks, in
+  a real `deploy.sh` (standalone and shared) and `deploy-staging.sh`; staging resolves staging's values (M20); an
+  app with no layer unchanged.
+- 💥 the crossing (N1); an unresolvable layer; an unpullable image; a removed layer service (orphan); a profiled
+  layer service after `down*.sh`; one `--env-file` only.
 
-**M3 — merge semantics of a later file, per key.** With the layer last, on the four stacks:
-`environment`, `env_file`, `volumes` (by target), `ports`, `depends_on`, `networks`, `command`,
-`entrypoint`, `image`, `build`, `profiles`, `healthcheck`, `deploy`, `labels`, `user`; and Compose's
-`!override` and `!reset` (2.24+). For each: appended, merged or replaced, and what a modification
-there could break. Result: the key table that becomes OD3's allow/forbid list and a test.
+**Step 3 — the layer's rules (`scripts/lib/layer-guard.sh`).**
+- OD3 (allowlist from Oliva's own `config` + `scripts/oliva/env.manifest`), OD4-A/B, OD7 (including reserved
+  names), OD8-E, the writable-bind rule; the dev-only file's relaxed rules. Text rules (`env_file`, exact `image:`)
+  read the files; the rest the resolved `config`; the healthcheck rule after build and pull. X31: Oliva's
+  `frontend` healthcheck, and the invariant test. The report of OD10 1–4.
+- 🔍 the `env_file` inlining cases from the handoff, in the probe.
+- Proof: M4's and M14's cases each caught or announced as decided; the M14 clean layer prints the reviewed block;
+  an empty layer prints nothing.
+- 💥 every refused key alone (in `compose.app.yml` and in `compose.override.yml`), each stopping a deploy with the
+  old stack serving; each announcement removed turns its test red; an unknown key (R4).
 
-**M4 — what today's guards see in a layer.** A layer that, one at a time: adds a service; adds an
-environment variable to `backend`; adds a bind mount to `backend` in prod; gives `env_file: .env` to
-the gateway; sets `container_name`; uses a fixed image tag; publishes a port on shared infra; leaves
-a service on the `default` network; adds a service with `network_mode: host`; adds a profile-gated
-service; sets on `backend` a value that names a service only the dev layer has (`MAILER_DSN:
-smtp://mailpit:1025`, M5's silent case). The guards that parse `docker compose config` are run on the
-maintainer's 2.26 **and** on the runner's v5 (a throwaway `workflow_dispatch` branch, as in M13): their
-output format is the same only if measured. Run `env check`, `bind_guard`, `build_guard`, the queue/realtime guards, the image gate, the
-project guard, `verify`, and a real `deploy.sh` in the simulation. Result: per case, caught (by
-which) or silent. The silent ones are the new guards. Feeds OD3, OD7, QD7.
+**Step 4 — slot ownership.**
+- R2 invariant test; `init --backend=custom` writes `compose/backend/dev.yml` from its template (no longer the
+  override); `sync.sh`'s `override_notice` replaced by the slot rule on `compose/backend/`; the map read from the ref.
+- Proof: a born default app and a born custom app resolve the same dev `config` as 1.13.2 (custom: no PHP mounts on
+  the five services); a sync of an untouched app is silent; a 1.13.2 `sync.sh` honours the new slot line from the ref.
+- 💥 a slot file touching another slot's service; the default's dev file in a custom app; an app's edit to an owned
+  slot file: drift named.
 
-**M5 — dev-only services** (`mailpit`). Options: a profile in a single layer (and what keeps it off
-in production: the host's `COMPOSE_PROFILES`), a dev-only layer file, or Compose's
-`develop`/profiles features. Measure what a deploy starts, what `down*.sh` removes, what a developer
-types. Feeds OD1.
+**Step 5 — the migration (`init --adopt`, guard `compose-layout`).**
+- Per OD6 1–7. The `[merge, guard: compose-layout]` action in `## 1.14.0`.
+- Proof: copies of the three apps synced to the branch **with their own old `sync.sh`**, then `init --adopt`: the
+  proof (M15) holds, edits in `compose.override.yml`, `compose.app.yml` empty, `verify` green; `init --adopt` again:
+  "nothing to adopt", rc 0.
+- 💥 a removal, a variable in a modification, a forbidden key, a broken anchor, `COMPOSE_FILE` in `.env`: each stops,
+  named, nothing written; an old file left; a silent carry (viri-engine's M9 case).
 
-**M6 — images the app builds.** A layer service with `build:`: the image name Compose gives it in
-each stack, with and without `image:`; whether dev, prod and staging builds collide; what the image
-gate, `build_guard` and the cleanup in the tests need to know. Feeds OD4.
+**Step 6 — environment: per-service secrets, `share`, staging's own secrets (X36), X35.**
+- `env check` per OD10-5; the `share` KIND in the manifest parser (both manifests' header documents it); `env init`
+  writes staging's secrets into `.env.staging` and its key pair into `secrets/jwt-staging`, mounted by
+  `compose.staging.yml`; the `[host, guard: env]` action. X35's static check per OD10-6 with the allowed owners as
+  data (N6).
+- Proof: M16's table flipped; staging and production resolve different secrets and key mounts; a login token from
+  staging rejected by production (live, the simulation).
+- 💥 every row of the sensitive table for step 6; **every output of the step grepped for each secret's value and any
+  substring of 8+ characters: none** (the maintainer: nothing of a secret is printed).
+- **X35's verification (the maintainer's request):** in the simulation, with real projects: the shared network sorting
+  before and after the app network; another app's `backend`, a layer-named service, a `docker run` container with the
+  name, infra's own `postgres` (allowed), a pre-1.9.0 frontend alias on `proxy_net`, production and its staging. Each
+  red or green as it should; any case the static check cannot see is written down with what covers it.
 
-**M7 — staging.** The layer in the staging stack (`-p <app>-staging`, four overlays): what differs,
-what a service pointing out of the stack inherits from production's `.env`, and whether staging
-needs per-service values of its own (the X26 rule). Feeds OD1, OD8.
+**Step 7 — CI and the audit.**
+- OD9 1–9; `./oliva compose-files --github-env` (N4); OD4-C in `deps.sh scan-images`/`audit`.
+- Proof: the branch's `workflow_dispatch` run green, `app-layer` exercising a real layer, both Compose ends.
+- 💥 a crash-looping layer service in `app-layer`: red; a prod build's tags (N4); the job in an app: notice, no failure.
 
-**M8 — networks per topology.** A layer service that the backend calls, that calls the database,
-and that the gateway routes to: what it needs on standalone and on shared infra (`app_network`,
-`data_net`, `proxy_net`), measured by real calls in the simulation. Feeds OD7.
+**Step 8 — docs.**
+- `docs/oliva/agent-guide.md` (a section on the app's layer: what goes where, what is refused and why, dev-only,
+  staging, images, `share`, the PDF renderer example; every old file name replaced), `backend-contract.md` (custom
+  dev blocks), `actualizaciones.md`, `qa-y-staging.md`, `UPGRADING.md` `## 1.14.0` (labelled actions: `[merge, guard:
+  compose-layout]`, `[host, guard: env]`, the crossing's `[host]` (N1), the 1.13.0/1.13.1 note (N5)), `README.md`,
+  `docs/roadmap.md`, friction log (X27, X31, X34, X36 fixed; X35 partly), every `init` template explaining itself.
+- **`init --adopt`'s second job stated in the six places** (OD6): `init.sh`'s usage header and `./oliva help`, the
+  guide's sync flow, `actualizaciones.md`, `## 1.14.0`, the `compose-layout` message, `sync.sh start`'s closing lines.
+- 💥 the printed-commands grep; the six-places grep.
 
-**M9 — the override turning Oliva's.** Copies of finanzas-ong and viri-engine (with their edits),
-synced to a synthetic release where the override is owned: what `sync.sh` does today (conflict,
-drift line, silent overwrite), and whether the app's edits can be extracted mechanically (the
-diff of the app's override against Oliva's at its version) into a layer that resolves to the same
-`config`. M17 adds: Oliva renaming the override makes the merge's outcome depend on git's rename
-similarity (clean and silently carried into Oliva's file, or `modify/delete`); measure the extraction
-**before** the merge, from the app's pre-sync tree, and both outcomes on the copies. Feeds OD6.
+**Step 9 — the proof and the release.**
+- Suites: `tests/app-layer.sh` (static: every stack, every rule, the drift test), `tests/app-layer-live.sh` (the
+  simulation: the PDF-renderer-like service in dev, standalone, shared, staging; breaks stopping before `down`),
+  the sync and migration cases.
+- The three apps' copies **by the real path** (their own `sync.sh`, `init --adopt`, `verify`), plus a copy at
+  **1.13.1** crossing directly (N5). Never a hand migration: a failure of the real path is a bug in Oliva.
+- M12's gaps with the final code (a cold build, `doctor` with the stack up).
+- The whole battery once on the final code; the branch's CI run; `UPGRADING.md` dated; the audit; the
+  `agent-commits.md` entry; `release.sh 1.14.0`. The push is the maintainer's call.
 
-**M10 — custom backends.** Today `init` writes the override's backend blocks. With an Oliva-owned
-override that keeps the default backend's dev blocks (Symfony mounts, `user:`, FrankenPHP options),
-can the layer cancel them (`!reset`, `!override`) for the backend-image services, so the resolved
-dev `config` equals today's custom one? Or must the owned override stop carrying backend-specific
-dev blocks (moved to a default-only file)? Feeds OD4, OD5.
-
-**M11 — CI.** Every job of `ci.yml` that builds or starts a stack: what it would need to include the
-layer through the helper, and how a born app's layer service would be built, started and checked
-there. Feeds OD9.
-
-**M12 — cost.** Time added by the helper and the layer to `verify`, a deploy and `doctor` (expected
-none; measured).
-
-**M13 — environment interplay.** `COMPOSE_FILE`, `COMPOSE_PROJECT_NAME`, `COMPOSE_PROFILES` set in
-the shell and in `.env`, against the helper's lists, on the maintainer's machine and on CI's runner
-(a `workflow_dispatch` run printing `docker compose version` and the resolved files). The X30
-lesson: no variable may make two tools resolve different stacks. Feeds OD2.
-
-**M17 — the price of (b′): renaming Oliva's base** (added after M13). With an Oliva `compose.yaml`
-next to `docker-compose.yml`, Compose warns on every command; silencing it means renaming the base and
-the override (e.g. `compose.base.yml`, `compose.dev.yml`). Measure: every reference to the two names
-(scripts, CI, docs, templates, tests, `owned-paths.txt`, the apps' own files on copies of the three);
-what `sync.sh` does when an owned file is renamed upstream (a clean rename, a conflict, a stale old
-file left behind and still discovered by Compose); what a developer's habits lose (`-f
-docker-compose.yml` typed by hand: an error or a silent miss); and whether keeping the old names with
-the warning is acceptable instead (how it reads in `verify` and CI logs). Feeds OD2.
-
-**M14 — what the tools say.** Draft outputs of `verify`, `doctor`, `env check` and the deploys for
-an app with a layer that adds two services and modifies one: one line per fact, read by the
-maintainer. Feeds OD10.
-
-**M15 — the three apps, migrated by hand.** Copies of the three, their override edits moved to a
-layer per the leading option of OD1/OD2: `verify` green, the resolved dev `config` equal to today's
-except for what the move is meant to change. Feeds OD6 and the upgrade notes.
-
-**M16 — the secrets of the app's services.** `env check` reads the environment of Oliva's services
-only (backend, frontend, gateway, realtime). A layer service that needs a secret (the PDF renderer's
-API key) declared in the app's `env.manifest`: is it checked at all (missing, placeholder, publicly
-known), does a secret of Oliva's reaching it count as a leak, does `env init` generate it. Measured
-with a layer service and manifest rows of each kind. Feeds OD10.
-
-**Gate of step 0:** the epic has M1–M17 with results and OD1–OD11 decided with the maintainer, with
-reasons. Steps 1–8 below are then confirmed or rewritten.
-
-## Steps (provisional: confirmed or rewritten after step 0)
-
-**Step 1 — the helper.** `oliva_compose_files <stack>` (dev, prod, shared, staging) in `scripts/lib/`
-(self-contained: the deploys do not source `lib.sh`), returning Oliva's files plus the layer per
-OD1. Every explicit list and every implicit call M1 marked replaced by it; the hermetic harness
-excepted and commented.
-- Proof: for each stack, the resolved `config` before and after is byte-identical for an app
-  with no layer (no behaviour change); every suite green.
-- 💥 the drift test: a hand-written `-f docker-compose` in any script turns it red; the helper
-  dropping one file for one stack turns that stack's tests red.
-
-**Step 2 — loading the layer.** The layer in every stack through the helper, and in a bare dev
-`docker compose` per OD2.
-- Proof: a service only in the layer runs in dev (bare `up`), in `verify`'s stacks, in a real
-  `deploy.sh` and `deploy-staging.sh` in the simulation; an app with no layer is unchanged.
-- 💥 a missing layer file errors nowhere and changes nothing; an invalid layer stops a deploy
-  before `down`, naming the file.
-
-**Step 3 — guards for the layer.** The silent cases of M4 become checks (isolation keys, the network
-default, published ports on shared infra, image tags) where the agent acts: `verify`, `doctor`, the
-deploys before `down`. Modifications of Oliva services per OD3: allowed and announced, or refused
-with the way to do it today.
-- Proof: each M4 case caught or announced as decided; a clean layer passes silently.
-- 💥 each forbidden key alone stops a deploy with the old stack serving; each announcement removed
-  turns its test red.
-
-**Step 4 — the override becomes Oliva's.** `owned-paths.txt`; the SHARED note; `sync.sh`'s
-`override_notice` replaced by what OD6 decides; `init --backend=custom` writes the layer (OD5)
-instead of rewriting the override; the default backend's dev specifics placed per M10.
-- Proof: a born default app and a born custom app resolve the same dev `config` as before (custom:
-  no PHP mounts on its backend services); a sync of an untouched override is silent.
-- 💥 an app's edit to the owned override: `sync.sh` and `doctor` name it (drift), never lose it.
-
-**Step 5 — the migration.** For apps with edits in the override: the extraction (if M9 shows it is
-reliable) and/or a labelled action `[merge]` with a guard (override drift) in
-`scripts/lib/upgrade-guards.sh`. The upgrade notes say exactly what moves where.
-- Proof: copies of the three apps synced to the branch: their edits present in the layer, `verify`
-  green, the resolved dev `config` equal to before (M15).
-- 💥 an edit the extraction cannot place: the sync stops and names it, nothing dropped.
-
-**Step 6 — CI, verify, doctor, env check.** Per OD9 and OD10: the layer's services built and started
-in CI's stacks through the helper; `verify`/`doctor` list the layer's services and the Oliva services
-it modifies; `env check` covers the layer's services (their own secrets from the app's manifest, and
-leaks of Oliva's secrets into them, per M16).
-- Proof: a born app with a layer service in CI (a `workflow_dispatch` run of a copy, or the
-  control app extended); `doctor` and `verify` lines as reviewed in M14.
-- 💥 a layer service that fails to start: `verify` red naming it; a placeholder in a layer service's
-  secret: `env check` red naming it.
-
-**Step 7 — docs.** `docs/oliva/agent-guide.md` (a section: the app's layer, what goes there, what is
-forbidden and why, dev-only services, staging, images, examples including the PDF renderer),
-`backend-contract.md` ("Your own backend": where the custom dev blocks live now), `UPGRADING.md`
-`## 1.14.0` with its labelled actions, `.gitignore`/templates if any, `README.md` if it lists what an
-app can change, `docs/roadmap.md` (the slots table), `docs/friction-log.md` (X27 fixed), the epic's
-results. Every file `init` writes explains itself (the maintainer's rule).
-
-**Step 8 — the proof and the release.**
-- Suites: `tests/app-layer.sh` (static: every stack's resolved `config` with layers that add,
-  modify, are missing, invalid; every guard; the drift test), `tests/app-layer-live.sh` (the
-  simulation: a PDF-renderer-like service called by the backend in dev, standalone prod, a real
-  `deploy.sh` and `deploy-staging.sh`; isolation breaks stopping a deploy before `down`), the sync
-  and migration cases in `tests/sync-slot-rule.sh` or a new suite.
-- The three apps' copies migrated **by the real path**, the one a real app takes: sync to the new
-  version, the extraction or the stop of step 5, then `verify`. Never a hand migration: if the real
-  path fails on a copy, that is a bug in Oliva (E8 of phase C as the model).
-- The whole battery once on the final code; a CI run on the branch (`workflow_dispatch`); then
-  `UPGRADING.md` dated, the `agent-commits.md` entry, `release.sh 1.14.0`; the push is the
-  maintainer's call.
-
-**Only on a real host** (no VPS today; recorded for the first real deploy): a layer service with
-real traffic behind the shared edge; its image pulled from a registry instead of built on the host.
+**Only on a real host** (no VPS today; recorded for the first real deploy): a layer service with real traffic
+behind the shared edge; its image pulled from a registry; X35's check on a host with several real apps.
 
 ## Results
 
