@@ -55,7 +55,11 @@ synth() {
     && cd "$1" && git worktree remove "../wt-$3-$(basename "$1")" )
 }
 
-sync_to() { ( cd "$1" && scripts/oliva/sync.sh start "$2" > "$1.sync.log" 2>&1 ); }
+# The exit code is kept next to the log: X33 (1.13.2) was a sync dying with rc 1 and no message after
+# a clean merge, invisible to every check that only looked at files.
+sync_to() { ( cd "$1" && scripts/oliva/sync.sh start "$2" > "$1.sync.log" 2>&1 ); local rc=$?; echo "$rc" > "$1.sync.rc"; return "$rc"; }
+# finished <dir>: the sync ran to its end (rc 0 and its last step printed).
+finished() { [[ "$(cat "$1.sync.rc")" == 0 ]] && grep -q "al terminar: scripts/oliva/sync.sh verify" "$1.sync.log"; }
 conflicts() { git -C "$1" diff --name-only --diff-filter=U; }
 same_as_pre() { git -C "$1" diff --quiet "$2" -- backend docs/examples; }
 outside_equals() {   # everything outside the slot, identity and the copied machinery equals <ref>
@@ -72,6 +76,7 @@ check "dev-cache-heal.php lands in the custom backend/ (silent add)" '[[ -f "$d/
 echo "── S2 custom app, born 1.12.0, rule → 1.12.1 (conflicting merge)"
 d="$(born s2 v1.12.0 custom new)"; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" v1.12.1
 check "no conflict left" '[[ -z "$(conflicts "$d")" ]]'
+check "custom app: the sync ran to its end (rc 0, last step printed)" 'finished "$d"'
 check "backend/ and docs/examples/ identical to the app's" 'same_as_pre "$d" "$pre"'
 check "no PHP or composer file in backend/" '[[ -z "$(find "$d/backend" -name "*.php" -o -name "composer.*")" ]]'
 check "no empty directory left in backend/" '[[ -z "$(find "$d/backend" -type d -empty)" ]]'
@@ -100,6 +105,8 @@ check "the work tree is clean (merge commit amended)" '[[ -z "$(git -C "$d" stat
 echo "── S4 positive control: DEFAULT app, rule present → 1.12.1"
 d="$(born s4 v1.12.0 default new)"; sync_to "$d" v1.12.1
 check "no conflict" '[[ -z "$(conflicts "$d")" ]]'
+check "💥 default app: the sync ran to its end (rc 0, last step printed) — X33" 'finished "$d"'
+check "default app: the merge said LIMPIO" 'grep -q "merge LIMPIO" "$d.sync.log"'
 check "the default receives Oliva's new backend file" '[[ -f "$d/backend/frankenphp/dev-cache-heal.php" ]]'
 check "no replaced-slot block" '! grep -q "Replaced slots" "$d.sync.log"'
 # (init removes the live demo at birth: LiveController.php is the only backend file an app differs on)
@@ -166,6 +173,7 @@ for kind in custom default; do
   d="$(born "s9$kind" v1.12.0 "$kind" new)"
   synth "$d" v1.12.0 up-notes "$mk_notes"
   sync_to "$d" up-notes
+  check "$kind app: the sync ran to its end" 'finished "$d"'
   if [[ "$kind" == custom ]]; then
     check "custom app: the default-only step is shown AND marked" 'grep -q "only for backend=default apps: not this one" <<< "$(grep "DEFAULT-ONLY-STEP" "$d.sync.log")"'
   else
@@ -179,6 +187,7 @@ for kind in custom default; do
   d="$(born "s10$kind" v1.12.0 "$kind" new)"
   synth "$d" v1.12.0 up-override "sed -i 's/^  backend:\$/&\\n    # synthetic: a new dev option of the default backend/' docker-compose.override.yml && grep -q 'synthetic: a new dev option' docker-compose.override.yml"
   sync_to "$d" up-override
+  check "$kind app: the sync ran to its end (a notice check is only meaningful then)" 'finished "$d"'
   if [[ "$kind" == custom ]]; then
     check "custom app: the override notice is printed" 'grep -q "docker-compose.override.yml: Oliva changed it, and this app has backend=custom" "$d.sync.log"'
   else
