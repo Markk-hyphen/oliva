@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase D step 0 (M2, M3, M5, M13): what a given Docker Compose resolves, statically
+# Phase D step 0 (M2, M3, M5, M13, M17, M18): what a given Docker Compose resolves, statically
 # (`docker compose config`, no container, nothing pulled). One line per case. Run it on
 # each Compose version that matters (the runner via a throwaway workflow_dispatch branch).
 # Usage: tests/compose-semantics-probe.sh   (needs docker compose and jq)
@@ -192,6 +192,91 @@ mkdir backend; row "same, from backend/" "$(cd backend && dc)"
 row "same, explicit -f compose.yaml (no discovery)" "$(dc -f compose.yaml)"
 printf 'services:\n  stale:\n    image: busybox\n' > docker-compose.override.yml
 row "both override names present" "$(dc) [warn lines: $(wn)]"
+
+echo "== M18 N1: relative paths from compose/<slot>/dev.yml (two levels down), include vs -f vs bake"
+# The layout OD1/OD5 decided: compose.base.yml at the root, one dev file per slot under compose/<slot>/,
+# the app's layer at the root, compose.yaml including them. Every relative path below is written as the
+# real files will write it: relative to the PROJECT (the root), never to the file's own directory.
+slotlayout() {
+  local d="$W/$1"; rm -rf "$d"; mkdir -p "$d"; cd "$d" || exit 1
+  mkdir -p compose/backend compose/gateway backend/src gateway scripts/oliva pdf
+  printf 'FROM busybox\n' > gateway/Dockerfile; printf 'FROM busybox\n' > pdf/Dockerfile
+  echo ROOTENV=root > backend.env; echo OPTENV=root > opt.env
+  # Decoys: same names next to the slot file. A path resolved against the FILE's directory would find
+  # these and report "slotdir" instead of "root"; a missing optional file would vanish silently.
+  echo ROOTENV=slotdir > compose/backend/backend.env
+  printf 'services:\n  backend:\n    image: busybox\n  gateway:\n    image: busybox\n' > compose.base.yml
+  cat > compose/backend/dev.yml <<'Y'
+services:
+  backend:
+    env_file:
+      - backend.env
+      - path: ./opt.env
+        required: false
+    volumes:
+      - type: bind
+        source: ./backend/src
+        target: /app/src
+        bind: { create_host_path: false }
+Y
+  cat > compose/gateway/dev.yml <<'Y'
+services:
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+      additional_contexts:
+        oliva: ./scripts/oliva
+Y
+  printf 'services:\n  pdf:\n    build: ./pdf\n' > compose.app.yml
+  printf 'include:\n  - path: [compose.base.yml, compose/backend/dev.yml, compose/gateway/dev.yml, compose.app.yml]\n' > compose.yaml
+}
+# root / slotdir / missing per path; the project dir is $PWD.
+qp='[(.services.backend.volumes[0].source // "-"), (.services.backend.environment.ROOTENV // "-"), (.services.backend.environment.OPTENV // "MISSING"), (.services.gateway.build.context // "-"), (.services.gateway.build.additional_contexts.oliva // "-"), (.services.pdf.build.context // "-")] | join(" ")'
+norm() { sed "s#$PWD/compose/backend#<slotdir>#g; s#$PWD/compose/gateway#<slotdir>#g; s#$PWD#<root>#g"; }
+hdr="bind | env_file ROOTENV | optional env_file | gw context | gw oliva ctx | layer build"
+row "(columns)" "$hdr"
+slotlayout n1a
+row "include list, bare call" "$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose config --format json 2>"$W/e3" | jq -r "$qp" 2>/dev/null | norm || echo "ERROR $(head -c 150 "$W/e3")")"
+row "-f list (the helper's)" "$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose -f compose.base.yml -f compose/backend/dev.yml -f compose/gateway/dev.yml -f compose.app.yml config --format json 2>"$W/e3" | jq -r "$qp" 2>/dev/null | norm || echo "ERROR $(head -c 150 "$W/e3")")"
+mkdir -p compose/backend/deeper
+row "include list, called from compose/backend/deeper" "$(cd compose/backend/deeper && env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose config --format json 2>"$W/e3" | jq -r "$qp" 2>/dev/null | (cd "$W/n1a" && norm) || echo "ERROR $(head -c 150 "$W/e3")")"
+row "💥 -f with a slot file FIRST (no base first)" "$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose -f compose/gateway/dev.yml -f compose.base.yml config --format json 2>"$W/e3" | jq -r '.services.gateway.build.context // "-"' 2>/dev/null | norm || echo "ERROR $(head -c 150 "$W/e3")")"
+bq='[.target.gateway.context, (.target.gateway.contexts.oliva // "-"), .target.pdf.context] | join(" ")'
+row "bake --print -f list: gw ctx | oliva ctx | pdf ctx" "$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME docker buildx bake -f compose.base.yml -f compose/backend/dev.yml -f compose/gateway/dev.yml -f compose.app.yml --print gateway pdf 2>"$W/e3" | jq -r "$bq" 2>/dev/null | norm || echo "ERROR $(head -c 150 "$W/e3")")"
+row "bake --print -f compose.yaml: same" "$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME docker buildx bake -f compose.yaml --print gateway pdf 2>"$W/e3" | jq -r "$bq" 2>/dev/null | norm || echo "ERROR $(head -c 150 "$W/e3")")"
+row "bake --print, own discovery: same" "$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME docker buildx bake --print gateway pdf 2>"$W/e3" | jq -r "$bq" 2>/dev/null | norm || echo "ERROR $(head -c 150 "$W/e3")")"
+
+echo "== M18 N2: which entry and override names Compose discovers (services listed = what loaded)"
+# Each file defines a marker service named after itself; the services listed say which files loaded.
+disc() { # $1 label; the files to create follow, each one a name
+  local label="$1"; shift
+  local d="$W/n2$RANDOM"; mkdir -p "$d/sub"; cd "$d" || exit 1
+  printf 'services:\n  base:\n    image: busybox\n' > compose.base.yml
+  local f m
+  for f in "$@"; do
+    m=$(echo "$f" | tr '.-' '__')
+    case "$f" in
+      compose.yaml|compose.yml) printf 'include:\n  - path: [compose.base.yml]\nservices:\n  %s:\n    image: busybox\n' "$m" > "$f" ;;
+      *) printf 'services:\n  %s:\n    image: busybox\n' "$m" > "$f" ;;
+    esac
+  done
+  local r; r=$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose config --services 2>"$W/e4" | sort | tr '\n' ',')
+  local rs; rs=$(cd sub && env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose config --services 2>/dev/null | sort | tr '\n' ',')
+  local w; w=$(grep -ci 'warn\|multiple\|found' "$W/e4")
+  [ -z "$r" ] && r="ERROR $(head -c 100 "$W/e4")"
+  row "$label" "root: $r sub/: $rs [warn lines: $w]"
+}
+disc "compose.yaml + compose.override.yaml"                compose.yaml compose.override.yaml
+disc "compose.yaml + compose.override.yml"                 compose.yaml compose.override.yml
+disc "compose.yml + compose.override.yml"                  compose.yml compose.override.yml
+disc "compose.yml + compose.override.yaml"                 compose.yml compose.override.yaml
+disc "compose.yaml + both override extensions"             compose.yaml compose.override.yaml compose.override.yml
+disc "compose.yml + both override extensions"              compose.yml compose.override.yml compose.override.yaml
+disc "compose.yaml + a stray compose.yml"                  compose.yaml compose.yml
+disc "compose.yml + a stray compose.yaml"                  compose.yml compose.yaml
+disc "compose.yml + leftover docker-compose.override.yml"  compose.yml docker-compose.override.yml
+disc "compose.yml + stray docker-compose.yml"              compose.yml docker-compose.yml
 
 echo "== M3 on this Compose (layer last, one key at a time)"
 m3() { # $1 label, $2 layer yaml, $3 jq on the resolved config

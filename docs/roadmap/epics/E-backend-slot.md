@@ -799,6 +799,48 @@ Draft placement, one line per fact (for OD10, to read with the maintainer):
 | `doctor` | one line | `layer  2 added (mailpit, pdf), backend modified (environment)`, plus each `!!` |
 | `env check` | per M16 | each app row checked on the service its slot names; an Oliva secret reaching a layer service: `!! pdf receives JWT_PASSPHRASE (Oliva's)` unless declared |
 
+**M18 — the risks the decisions of 2026-12-03 introduced (2026-12-03).** Added after OD1/OD5/OD3 to
+`tests/compose-semantics-probe.sh` (static: `config` and `buildx bake --print`), run on the maintainer's
+2.26.0 and on the runner (throwaway branch, `workflow_dispatch`) on 2.26.0, 2.40.0, 5.0.0, 5.1.3 (the
+runner's) and 5.8.1: **identical on all five**, only the number of warning lines differs (4 up to 2.27, 2 after).
+
+*N1, relative paths from `compose/<slot>/dev.yml`* (two levels down; decoy files with the same names next
+to the slot file, so a path resolved against the file's own directory would show):
+
+| How it is resolved | bind source | `env_file` | optional `env_file` | `build.context` | named context `oliva` | the layer's build |
+|---|---|---|---|---|---|---|
+| `compose.yaml` include list, bare call | project | project | project (found, not dropped) | project | project | project |
+| the helper's `-f` list, base first | project | project | project | project | project | project |
+| include list, called from `compose/backend/deeper/` | project | project | project | project | project | project |
+| `buildx bake --print`: `-f` list, `-f compose.yaml`, its own discovery | — | — | — | project | project | project |
+| 💥 a `-f` list with a slot file **first** | — | — | — | `compose/gateway/gateway`, **no error from `config`** | — | — |
+
+The project directory is the directory of the first file: with the base first (the include list, the
+helper) every path resolves against the project, on every version. A list that starts with a slot file
+resolves against that file's directory, silently in `config` (the build fails later). Rule for the helper,
+with a test: the base is always first.
+
+*N2, which names Compose discovers* (each file defines a marker service; the services listed are the files
+that loaded; from the root and from a subdirectory, same result):
+
+| Files present | Loaded | Reading |
+|---|---|---|
+| `compose.yaml` + `compose.override.yml` | both, no warning | the `.yml` override is discovered too |
+| `compose.yaml` + `compose.override.yaml` | both, no warning | |
+| `compose.yml` + either override | both, no warning | |
+| either entry + **both** override extensions | the entry + `compose.override.yml`; **`compose.override.yaml` dropped**, warning only | **Compose loads one override**, and `.yml` takes precedence |
+| `compose.yaml` + a stray `compose.yml` | `compose.yaml`; `compose.yml` dropped, warning | `compose.yaml` takes precedence over every other entry name |
+| `compose.yml` + a stray `docker-compose.yml` | `compose.yml`; the other dropped, warning | |
+| `compose.yml` + a leftover `docker-compose.override.yml` | both, **no warning** | as M17 found next to `compose.yaml` |
+
+**Reading:** the per-slot layout holds on every version and through bake. Names: `compose.yaml` as the
+entry is right (no stray entry file of an app can beat it); the app's dev file is better named
+**`compose.override.yml`** than `.yaml`: it is the override Compose prefers, so a stray file of the other
+extension is the one dropped, never the app's, and it matches Oliva's `.yml` everywhere. Any second
+override name, and any other entry name next to `compose.yaml` (the old `docker-compose.yml` after the
+migration, included), must be named by the guards: Compose either drops one with a mere warning or loads a
+hidden fifth file silently.
+
 **Step 0 status (2026-12-02):** M1–M17 done. Next: OD1–OD11 with the maintainer (runbook D,
 "Decisions").
 
