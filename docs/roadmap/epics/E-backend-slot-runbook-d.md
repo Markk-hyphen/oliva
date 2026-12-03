@@ -287,3 +287,51 @@ after a deploy that says the build failed: `SKIP_PULL=1 ./scripts/deploy.sh`, sa
 deploys re-exec after a pull that moved HEAD (future crossings run the new code) and stop on an unresolvable
 stack at `env check` (the hole closed). Script: the session's scratch `n1/n1.sh` (not kept: the live suite of
 step 9 carries the case).
+
+## Ledger for the phase's `agent-commits.md` entry
+
+Decided: phase D gets **one** entry in `agent-commits.md`, written in the commit that closes the phase. Each step adds
+its line here as it lands, so nothing is reconstructed from memory at the end. The entry must list every file
+(`git diff --stat <main at the branch point>..<closing commit>`), answer *why*, and name explicitly what was found
+during execution and not foreseen by the plan. This section is deleted (folded into the entry) at the close.
+
+**Step 1** (`700e2da`): the compose layout and the one helper, no layer behaviour yet.
+- What: `docker-compose*.yml` renamed to `compose.{base,prod,staging,shared-infra}.yml`; dev split into
+  `compose/<slot>/dev.yml`, loaded by `compose.yaml` (one `include` list: base, six slot files, `compose.app.yml`
+  last); `compose.app.yml` (the app's layer, every stack) and `compose.override.yml` (the app's dev-only file);
+  `scripts/lib/compose-files.sh` (`oliva_compose <stack>`, the only place a file list is built; `OLIVA_STACK`
+  inside the command, never exported; staging with `--env-file .env --env-file .env.staging`; Compose >= 2.26.0
+  guard; refuses a pre-1.14.0 checkout naming `./oliva init --adopt`); `slot-services.txt` (R3 map) read by
+  `backend-slot.sh`; ownership lists; root `.dockerignore` (a layer service built from `.` would take `.env` and
+  `secrets/`); every caller (deploys, downs, verify, `oliva`, env, deps, init) through the helper; conformance
+  stays hermetic (`# oliva-compose-list: hermetic`); CI steps take the list from `./oliva compose-files`.
+- Why: OD1/OD2 (b′/b″), OD11, M18–M20. One helper so no stack definition can drift (drift test in
+  `tests/compose-layout.sh`).
+- Proven: prod, shared and staging `config` byte-identical to 1.13.2; bare `docker compose` = the helper's dev
+  view; suites green (compose-layout, verify-slot, sync-slot-rule, bind-mounts, custom-guards, gateway-upstreams,
+  gateway-upstreams-live, init-custom, image-gate, probes, deps-base-images). Only diff in dev: the top-level
+  `x-backend-build` (include does not propagate `x-*`; nothing reads it).
+- Found during execution: an exported `OLIVA_STACK` clobbers between two stacks (moved into the command);
+  rendering a template to `/dev/stdout` truncated the custom dev file (O_TRUNC; 17 failures; temp file + concat);
+  sourcing `backend-slot.sh` without `slot-services.txt` killed `sync.sh` with rc 2 and no output (the function
+  never fails now; 💥 red on the old code); N3 overstated (no Oliva image builds from the root: the risk is a
+  layer service, hence `.dockerignore`); **N7** (git pairs the old override with `compose/backend/dev.yml` as a
+  rename: edits carried silently into an Oliva file in default apps, file deleted by the slot rule in custom
+  apps) → step 5.
+
+**Step 2** (`42cd9fb`, `eeed9bc`, `fc021f1`): the layer in every stack; the deploys made safe for the crossing.
+- What: N1 measured (Results above); deploys re-exec once after a pull that moved HEAD (`SKIP_PULL=1
+  OLIVA_DEPLOY_REEXEC=1`); X34 `pull --policy missing --ignore-buildable` after the build, before `down`, both
+  deploys; `env_check` returns 1 on an unresolvable stack, quoting Compose and naming the YAML file that does not
+  parse (also inside `compose.yaml`'s includes); queue, realtime, bind and backend guards fail too (X32 fixed;
+  `cron_guard` and `run_upgrade_guards` keep returning 0 on purpose: they run after `up`); deploy banners say
+  "configuration or environment"; `tests/app-layer-live.sh` (L1–L8, 24 checks, the simulation).
+- Why: N1 (the crossing runs the previous `deploy.sh`), X34 (an unpullable image after `down` = outage), X32 (a
+  guard that cannot read the stack said nothing and let the deploy through).
+- Proven: app-layer-live 24/24, gateway-upstreams, custom-guards, compose-layout green. `verify-slot` not re-run
+  after the `env_check` change (resolvable stacks only; step 9's battery runs it, agreed).
+- Found during execution: the first live run's L6 failed because Compose names a YAML line, not the file, and
+  the banner sent the user to `./oliva env init` (fixed: the file is found by loading each one alone); gotcha 39
+  (`| grep -q` under pipefail) hit three times while writing → **X37**; two `| head` added by this phase against
+  X17's rule (fixed in `eeed9bc`); `deploy-staging.sh` skips the production comparison when production's config
+  does not resolve (fail open) → step 6.
