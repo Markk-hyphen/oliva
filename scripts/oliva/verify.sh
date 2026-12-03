@@ -68,6 +68,7 @@ source "$(dirname "$0")/../lib/queue-guard.sh"
 source "$(dirname "$0")/../lib/backend-guard.sh"
 source "$(dirname "$0")/../lib/bind-guard.sh"
 source "$(dirname "$0")/../lib/compose-files.sh"
+source "$(dirname "$0")/../lib/layer-guard.sh"
 require_repo_root
 # The two stacks verify checks, from the one helper (scripts/lib/compose-files.sh): dev as a bare
 # `docker compose up` resolves it (the app's dev-only file included), and production standalone.
@@ -193,6 +194,19 @@ do_gateway() {
   hdr="$(curl -sI "$base/" | tr -d '\r' | grep -i '^content-security-policy:' | sed -n 1p)"
   [[ -n "$hdr" ]] || { warn "no Content-Security-Policy header through the gateway"; return 1; }
   echo "/gateway-health ok; /health JSON; / HTML; CSP present (this stack's gateway, $base)"
+}
+# The app's compose layer (scripts/lib/layer-guard.sh), dev and production: PASS with what it adds, FAIL on
+# anything a layer may not do, SKIP (set below) when compose.app.yml and compose.override.yml add nothing.
+LAYER_EMPTY=0
+do_layer() {
+  local rc=0 dev prod
+  layer_guard verify dev || rc=1
+  dev="$LG_SUMMARY"; (( LG_WARN )) && STEP_WARN=1
+  layer_guard verify prod || rc=1
+  prod="$LG_SUMMARY"; (( LG_WARN )) && STEP_WARN=1
+  if (( rc == 0 )) && [[ -z "$dev$prod" ]]; then LAYER_EMPTY=1; return 0; fi
+  (( rc == 0 )) && echo "layer: dev ${dev:-nothing}; prod ${prod:-nothing}"
+  return $rc
 }
 do_worker_mode() {
   local fcfg
@@ -350,6 +364,8 @@ step_default schema do_schema
 step tests       do_tests
 step prod-build  do_prod_build
 step gate        do_gate
+step layer       do_layer
+(( LAYER_EMPTY )) && RESULTS[-1]="SKIP  layer (compose.app.yml adds nothing)"
 step_default prod-worker do_prod_worker
 if [[ "$BACKEND_SLOT" == custom ]]; then RESULTS+=("SKIP  ci-build (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
 elif fork_has_extensions; then step ci-build do_ci_build

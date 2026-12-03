@@ -64,6 +64,44 @@ oliva_compose_files() {
   printf '%s\n' "${OLIVA_COMPOSE_ARGS[@]}"
 }
 
+# oliva_compose_views <stack> [-p NAME]: the same stack seen without the app's files and with each of
+# them, for the layer guard (scripts/lib/layer-guard.sh), which compares what each file changes:
+#   OLIVA_VIEW_OLIVA  Oliva's files only
+#   OLIVA_VIEW_APP    + compose.app.yml (every stack)
+#   OLIVA_VIEW_DEV    + compose.override.yml (dev only, when it exists; otherwise empty)
+# Each is a whole command, like OLIVA_COMPOSE. Dev without the layer is the include list of
+# compose.yaml minus compose.app.yml, written out with the base first (the project directory stays the
+# root, M18): compose.yaml is Oliva's, so its list is the one place the slot files are named.
+oliva_compose_views() {
+  local stack="${1:-}"; shift || true
+  local tag f; local -a envf=() slots=()
+  OLIVA_VIEW_OLIVA=(); OLIVA_VIEW_APP=(); OLIVA_VIEW_DEV=()
+  oliva_compose_args "$stack" || return 1
+  tag="$(oliva_stack_tag "$stack")"
+  case "$stack" in
+    dev)
+      while IFS= read -r f; do
+        [[ "$f" == compose.base.yml || "$f" == compose.app.yml ]] && continue
+        slots+=(-f "$f")
+      done <<< "$(awk '/^include:/ { i = 1; next } i && /^[^ #]/ { i = 0 } i && /^[[:space:]]+- [^ ]+\.ya?ml[[:space:]]*$/ { print $2 }' compose.yaml)"
+      (( ${#slots[@]} )) || { echo "!! compose: no slot files in compose.yaml's include list" >&2; return 1; }
+      OLIVA_VIEW_OLIVA=(env "OLIVA_STACK=$tag" docker compose "$@" -f compose.base.yml "${slots[@]}")
+      OLIVA_VIEW_APP=(env "OLIVA_STACK=$tag" docker compose "$@" -f compose.yaml)
+      [[ -f compose.override.yml ]] && OLIVA_VIEW_DEV=(env "OLIVA_STACK=$tag" docker compose "$@" -f compose.yaml -f compose.override.yml)
+      ;;
+    *)
+      [[ "${OLIVA_COMPOSE_ARGS[0]}" == --env-file ]] && envf=("${OLIVA_COMPOSE_ARGS[@]:0:4}")
+      OLIVA_VIEW_APP=(env "OLIVA_STACK=$tag" docker compose "$@" "${OLIVA_COMPOSE_ARGS[@]}")
+      for f in "${OLIVA_COMPOSE_ARGS[@]:${#envf[@]}}"; do
+        [[ "$f" == compose.app.yml ]] && { unset 'slots[-1]'; continue; }   # drops the -f before it
+        slots+=("$f")
+      done
+      OLIVA_VIEW_OLIVA=(env "OLIVA_STACK=$tag" docker compose "$@" "${envf[@]}" "${slots[@]}")
+      ;;
+  esac
+  return 0
+}
+
 # ── The minimum Compose (OD11) ──────────────────────────────────────────────────────────────────
 # 2.26.0: the lowest version on which the layout was measured identical to the latest (M13, M18, M20).
 # Older versions are not promised; below it, verify is red and a deploy aborts before `down`.

@@ -21,6 +21,7 @@ source "$(dirname "$0")/lib/env-check.sh"
 source "$(dirname "$0")/lib/queue-guard.sh"
 source "$(dirname "$0")/lib/backend-guard.sh"
 source "$(dirname "$0")/lib/bind-guard.sh"
+source "$(dirname "$0")/lib/layer-guard.sh"
 assert_not_staging_name "$APP_NAME"
 assert_project_owned_here "$APP_NAME"
 
@@ -148,6 +149,15 @@ fi
 # SIGTERM stops it. Any of them failing would surface only after `down` (a service that never
 # starts, a backend never healthy) or never (a production image that can seed). Same for the
 # default backend and a custom one. It replaces 1.11.0's grep for a Symfony /health route.
+# The app's compose layer (lib/layer-guard.sh, phase D): what compose.app.yml adds and changes, checked
+# against what a layer may do (OD3, OD4, OD7, OD8), after build and pull (an image's own healthcheck is only
+# known with the image on the host) and before `down`. Silent with no layer.
+if ! layer_guard deploy shared -p "$APP_NAME"; then
+  echo "!! DEPLOY ABORTED: compose.app.yml asks for something a layer may not do (above). Nothing was stopped: the current stack is still running." >&2
+  echo "!! After the fix: SKIP_PULL=1 $0" >&2
+  exit 1
+fi
+
 echo ">> image gate"
 if ! "$(dirname "$0")/lib/image-gate.sh" "${COMPOSE[@]}"; then
   echo "!! DEPLOY ABORTED: the image about to be deployed fails the gate (above). Nothing was stopped: the current stack is still running." >&2
@@ -184,6 +194,7 @@ fi
 
 echo ">> estado:"
 "${COMPOSE[@]}" ps
+layer_status "${COMPOSE[@]}"
 
 # La imagen que se acaba de reemplazar queda sin tag: sin esto, cada deploy suma ~750 MB.
 prune_build_leftovers

@@ -12,8 +12,12 @@
 #            layer: the deploy stops at env check, before `down`, the stack serving · L7 💥 an image that
 #            cannot be pulled: the deploy stops before `down` (X34) · L8 the deploy re-executes itself
 #            after a pull that moved HEAD (N1), once
+#   step 3:  L2/L3 the layer block before `down` and the status line after `up` · L9 💥 one of Oliva's
+#            variables on the backend: stopped at the layer check, after build and pull, before `down`, the
+#            stack serving · L10 💥 a restart policy with no healthcheck: same · L11 💥 a writable bind of the
+#            checkout: the staging deploy stops before `down` · L12 an empty layer: nothing about it printed
 #
-#   tests/app-layer-live.sh [workdir]      about 10 minutes (builds the prod and staging images)
+#   tests/app-layer-live.sh [workdir]      about 15 minutes (builds the prod and staging images)
 #
 # Creates the docker networks proxy_net and data_net (refuses to run if they exist: a real shared infra
 # might be on this host) and removes everything it made on exit.
@@ -119,7 +123,9 @@ PRODC=(docker compose -p lylive -f compose.base.yml -f compose.prod.yml -f compo
 r="$(cd "$A" && from_backend "${PRODC[@]}")"
 check "L2 production's backend reaches pdf (\"$r\")" '[[ "$r" == "pdf greeting=from-prod-env" ]]'
 check "L2 health through the app's gateway" '[[ "$(health lylive)" == *"\"status\":\"ok\""* ]]'
-check "L2 the deploy pulled before down (X34: the pull line comes before the down)" '(( $(grep -n "^>> pull" "$WORK/l2.log" | cut -d: -f1) < $(grep -n "^>> down\|Stopping\|Removing\|Container lylive-.*Stopp" "$WORK/l2.log" | head -n1 | cut -d: -f1) ))'
+check "L2 the layer block, before down: 1 added, the pdf line" 'grep -q "^>> layer (compose.app.yml, shared): 1 service(s) added, 0 of Oliva" "$WORK/l2.log" && grep -q "^   + pdf  busybox:1.36  networks: app_network  healthcheck$" "$WORK/l2.log" && (( $(grep -n "^>> layer (" "$WORK/l2.log" | cut -d: -f1) < $(grep -n "^>> down" "$WORK/l2.log" | cut -d: -f1) ))'
+check "L2 after up: layer: pdf healthy" 'grep -qx "   layer: pdf healthy" "$WORK/l2.log"'
+check "L2 the deploy pulled before down (X34: the pull line comes before the down)" '(( $(grep -n "^>> pull" "$WORK/l2.log" | cut -d: -f1) < $(grep -n "^>> down" "$WORK/l2.log" | cut -d: -f1) ))'
 
 echo "── L3 deploy-staging.sh: staging's own pdf, staging's value (M20)"
 ( cd "$A" && SKIP_PULL=1 timeout 1500 ./scripts/deploy-staging.sh > "$WORK/l3.log" 2>&1 ); rc=$?
@@ -129,6 +135,7 @@ r="$(cd "$A" && from_backend "${STGC[@]}")"
 check "L3 staging's backend reaches staging's pdf, with staging's value (\"$r\")" '[[ "$r" == "pdf greeting=from-staging-env" ]]'
 r="$(cd "$A" && from_backend "${PRODC[@]}")"
 check "L3 production's pdf untouched (\"$r\")" '[[ "$r" == "pdf greeting=from-prod-env" ]]'
+check "L3 the staging layer block and status line" 'grep -q "^>> layer (compose.app.yml, staging): 1 service(s) added" "$WORK/l3.log" && grep -qx "   layer: pdf healthy" "$WORK/l3.log"'
 
 echo "── L4 a service removed from the layer is gone after the next deploy (orphans)"
 layer '  extra:
@@ -185,6 +192,52 @@ check "L8 the deploy succeeds (rc $rc)" '(( rc == 0 ))'
 check "L8 it says it runs the new script, once" '[[ "$(grep -c "running the new" "$WORK/l8.log")" == 1 ]]'
 check "L8 the new script's code ran (its marker)" 'grep -q "MARKER: the new deploy.sh is running" "$WORK/l8.log"'
 check "L8 one git pull only" '[[ "$(grep -c "^>> git pull" "$WORK/l8.log")" == 1 ]]'
+
+# refused <id> <log> <reason needle>: aborted at the layer check, after build and pull, before down, serving
+refused() {
+  local log="$2" needle="$3"
+  check "$1 the deploy aborts at the layer check (rc $rc)" '(( rc != 0 )) && grep -q "DEPLOY ABORTED: compose.app.yml asks for something a layer may not do" "$WORK/$log"'
+  check "$1 for its reason" 'grep -qF -- "$needle" "$WORK/$log"'
+  check "$1 after build and pull, before down" 'grep -q "^>> pull" "$WORK/$log" && ! grep -q "^>> down" "$WORK/$log"'
+}
+echo "── L9 💥 one of Oliva's variables on the backend: stopped before down, the stack serving"
+( cd "$A" && git checkout -q -- compose.app.yml 2>/dev/null; true )
+cp "$WORK/layer.good" "$A/compose.app.yml"
+layer '  backend:
+    environment:
+      APP_ENV: dev'
+( cd "$A" && SKIP_PULL=1 timeout 1500 ./scripts/deploy.sh > "$WORK/l9.log" 2>&1 ); rc=$?
+refused L9 l9.log "backend: compose.app.yml sets APP_ENV, one of Oliva's variables"
+check "L9 the stack still serves" '[[ "$(health lylive)" == *"\"status\":\"ok\""* ]]'
+
+echo "── L10 💥 a restart policy with no healthcheck: stopped before down"
+layer '  loop:
+    image: busybox:1.36
+    command: ["sh", "-c", "exit 1"]
+    restart: unless-stopped
+    networks: [app_network]'
+( cd "$A" && SKIP_PULL=1 timeout 1500 ./scripts/deploy.sh > "$WORK/l10.log" 2>&1 ); rc=$?
+refused L10 l10.log "loop: restart: unless-stopped with no healthcheck in compose.app.yml"
+check "L10 the stack still serves" '[[ "$(health lylive)" == *"\"status\":\"ok\""* ]]'
+
+echo "── L11 💥 a writable bind of the checkout: the staging deploy stops before down"
+mkdir -p "$A/pdf-data"
+layer '  writer:
+    image: busybox:1.36
+    command: ["sleep", "infinity"]
+    healthcheck: {test: ["CMD", "true"], interval: 2s}
+    restart: unless-stopped
+    volumes: ["./pdf-data:/data"]
+    networks: [app_network]'
+( cd "$A" && SKIP_PULL=1 timeout 1500 ./scripts/deploy-staging.sh > "$WORK/l11.log" 2>&1 ); rc=$?
+refused L11 l11.log "writer: a writable bind of the checkout (pdf-data → /data) in compose.app.yml"
+r="$(cd "$A" && from_backend "${STGC[@]}")"
+check "L11 staging still serves (\"$r\")" '[[ "$r" == "pdf greeting=from-staging-env" ]]'
+
+echo "── L12 an empty layer: the deploy says nothing about it"
+printf 'services: {}\n' > "$A/compose.app.yml"
+( cd "$A" && SKIP_PULL=1 timeout 1500 ./scripts/deploy.sh > "$WORK/l12.log" 2>&1 ); rc=$?
+check "L12 the deploy succeeds (rc $rc), no layer line before or after up" '(( rc == 0 )) && ! grep -qE "^>> layer|^   layer:" "$WORK/l12.log"'
 
 echo
 if (( FAILS )); then echo "app-layer-live: $FAILS FAILED (logs in $WORK)"; exit 1; fi

@@ -148,6 +148,10 @@ case "$cmd" in
       esac
     }
     step "migrate (last run)" migrate_state
+    # The app's compose layer (scripts/lib/layer-guard.sh): one line (dev), and each refusal of dev and of
+    # production (a value equal to dev's, APP_ENV: dev, changes nothing in dev and flips production).
+    lout="$( ( source scripts/lib/layer-guard.sh && { layer_guard doctor dev; layer_guard doctor prod 2>&1 >/dev/null; } ) 2>&1 | awk '!seen[$0]++' )" || true
+    [[ -n "$lout" ]] && step "layer" sed 's/^!!/   !!/' <<< "$lout"
     # The default backend's own tooling: not a custom backend's (phase C), said once per check.
     custom_backend() { grep -qsx 'backend=custom' .oliva-app; }
     skip_custom() { echo "   SKIP (backend=custom: outside Oliva's net)"; }
