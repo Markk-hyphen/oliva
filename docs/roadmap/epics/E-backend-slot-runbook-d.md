@@ -349,3 +349,21 @@ during execution and not foreseen by the plan. This section is deleted (folded i
 - Found during execution: the 8th `grep -q` (migrate.sh) and the 3 `awk … exit`, missing from X37's inventory;
   verify's worker-mode was never exposed with Caddy's one-line JSON; known false positive of the CI regex:
   `grep -e -q` (loud). `| sed …q` is not covered (none in the product; its regex would be fragile).
+
+**Step 3** (`e658ce9`): the layer's rules, one implementation for the four tools.
+- What: `scripts/lib/layer-guard.sh` (views from `oliva_compose_views` in the helper: Oliva only, + `compose.app.yml`,
+  + `compose.override.yml`; an awk flattener of the normalized `config` and a facts diff, keys only); wired into
+  `deploy.sh`/`deploy-staging.sh` after build and pull, before the image gate and `down`, with `layer_status` after
+  `up`; `verify` step `layer` (dev + prod, SKIP when empty); `doctor` (one line, refusals of dev and prod);
+  `scripts/oliva/layer-data.txt` (Oliva's variables no file names, reserved service names); X31 (frontend HEALTHCHECK);
+  `tests/layer-guard.sh`; L9–L12 in `tests/app-layer-live.sh`.
+- Why: OD3 (with the amended variables rule), OD4-A/B, OD7, OD8-E/F, OD10 1–4; X31.
+- Proven: layer-guard 72/72; 22/22 mutants killed, each by its own test; app-layer-live 40/40; compose-layout 56,
+  gateway-upstreams 50, custom-guards 37. Not run: verify-slot (step 9).
+- Found during execution: `config` folds `env_file` even with `--no-normalize`, `--no-interpolate` fails on Oliva's
+  files (→ OD3's variables amended, the maintainer's decision); awk creates elements on a bare read (every added
+  service "had" a healthcheck: R13 passed until the suite's first run); doctor on dev alone missed `APP_ENV: dev`;
+  Compose reads `v:/v` as a Windows path and drops unused named volumes; L2's X34 check matched composer's
+  "Removing" on a cold build (fragile since step 2, anchored on `>> down`). Not done here, by the runbook: the
+  `env check` per-service rules (step 6), `deps.sh audit` of the layer's images (OD4-C), the guide's section on
+  the layer that `compose.app.yml` points to (step 8).
