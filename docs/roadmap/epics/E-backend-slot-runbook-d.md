@@ -15,9 +15,9 @@ compose file has exactly one owner. **Design is decided after measuring** (step 
 fixes the questions, the measurements and the proofs, not the answers.
 
 **State:** reviewed with the maintainer, point by point (2026-12-02): QD1–QD7 confirmed; OD1–OD10,
-M1–M16 and the steps accepted as framed. Step 0 started 2026-12-02: **M1–M11, M13, M15, M16 and M17 are done**
-(results in the epic, "Phase D measurements"). M13 on the runner added OD11 and M17 (below). Next: the
-rest of step 0, in the order below. The static probe behind M2, M3, M5 and M13 is
+M1–M16 and the steps accepted as framed. Step 0 started 2026-12-02: **M1–M17 are done**
+(results in the epic, "Phase D measurements"). M13 on the runner added OD11 and M17 (below). Next: decide
+OD1–OD11 with the maintainer (the gate of step 0). The static probe behind M2, M3, M5 and M13 is
 `tests/compose-semantics-probe.sh`: re-run it on any Compose version in question.
 Branch to create: `feat/backend-slot-d`, from `main` at 1.13.1. **Size:** larger than X26 (34 lists,
 every guard, the sync, `init`, CI, the apps' migration): about one session for step 0, two or three
@@ -85,7 +85,7 @@ never to skip it.
 | OD8 | Staging: the layer in the staging stack, per-stack differences, and staging never inheriting production's out-of-stack targets (the X26 rule). Today `.env.staging` reaches the backend only, as an `env_file` | M7 | after M7: the staging stack interpolates from `--env-file .env --env-file .env.staging` (the helper adds it; Oliva's own staging `config` measured byte-identical with it), so `${VAR}` in the layer takes staging's value; `COMPOSE_PROFILES` in `.env.staging` then applies to staging (decide). `env_file: .env.staging` on an app service is forbidden (it reaches production on a shared checkout) |
 | OD9 | CI (`ci.yml` is Oliva's): the layer's services built and started in the jobs; how an app tests its own services. Only `ci.yml` is Oliva's: an app can already add workflows of its own | M11 | Oliva's job starts the stack with the layer and checks its services start and become healthy; domain tests of a service are the app's, in its own workflow |
 | OD11 | The minimum Compose version Oliva supports from 1.14.0, how it is checked (`doctor`, `verify`, the deploys before `down`), and how CI tests both ends (the runner has v5, a host may have 2.x) | M13, M11 | the layer relies only on behaviour measured identical from the minimum to the latest; a version guard that names the fix; CI runs the semantics probe (or the static suite) on the minimum too |
-| OD10 | What `verify`, `doctor`, `env check` and the deploys say about the layer: services added, Oliva services modified (which keys), the secrets of the app's services, isolation errors before `down`. An app with no layer sees nothing new; one line per fact | M14, M16 | as listed; drafts read by the maintainer before implementing |
+| OD10 | What `verify`, `doctor`, `env check` and the deploys say about the layer: services added, Oliva services modified (which keys), the secrets of the app's services, isolation errors before `down`. An app with no layer sees nothing new; one line per fact | M14, M16 | drafts measured (M14): one block before `down` (added, modified with keys, `!!` per broken rule, aborting), one status line after `up`, a `verify` step `layer`, one `doctor` line; `env_file` rules read the layer's text (config inlines it); healthcheck known only after build/pull |
 
 ## Pre-flight (done 2026-12-02)
 

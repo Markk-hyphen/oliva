@@ -735,8 +735,72 @@ read each row from **the service its slot names** when that service is the app's
 service outside the slots of `docs/roadmap.md` as a non-owner for Oliva's secrets (a leak unless the app
 declares it, a decision for OD10).
 
-**Step 0 status (2026-12-02):** M1–M11, M13, M15, M16 and M17 done. Next: M12,
-M14 (runbook D, "Order").
+**M12 — cost (2026-12-02, 2.26, this machine).** Measured with a `docker` shim that logs every call
+and its time; no helper exists yet, so its cost is bounded by what it would add: more files per
+`config`, one more `-f` on the deploy's list, and a layer report (M14).
+
+| What | Measured |
+|---|---|
+| `docker compose config -q`, 40 interleaved rounds, median (p90) | today base + override: **151 ms** (166); (b′) `compose.yaml` include, empty layer: **181** (195); include + finanzas's layer: **187** (198); the same four files as `-f`: **168** (185) |
+| `./oliva doctor` (no stack running) | 1.8 s total; 8 `compose` calls, 3 of them `config` |
+| `./oliva verify` (1.13.1 clone, warm build cache) | 66 s total; 20 `compose` calls, **11 `config`, 1.65 s**; `up --build --wait` alone 55 s |
+| `deploy.sh`, shared infra simulated, warm cache, ×2 interleaved | without layer 26.1 / 14.6 s, 8 `config` 1.1 s; with a layer of 2 services + 1 modified on the `-f` list 15.8 / 15.8 s, 8 `config` 1.3–1.5 s |
+| the M14 report (2 `config` + jq) | 390 ms per run |
+
+Reading: include costs **~30 ms per `config`** (the `-f` list ~17 ms), about 0.35 s on `verify`'s
+eleven calls (0.5% of 66 s) and 0.3 s on a deploy; the report adds 0.4 s where it runs. The deploy's
+extra second with the layer is the two containers it starts, the app's own work, inside the noise of
+two runs (26 s vs 15 s on the same command). Not measured: a cold build, the shared-infra stack on v5,
+`doctor` with the stack up.
+
+**M14 — what the tools say (2026-12-02, 2.26).** Today, with the layer appended to the deploy's `-f`
+list (pdf with a healthcheck, mailpit, `MAILER_DSN`/`PDF_URL` on `backend`): the deploy succeeds and
+**says nothing about it**; the two services appear only in the final `ps` table, the backend's
+modification nowhere. The lines below are not invented: a prototype (`tests/phase-d/layer-report.sh`)
+computes them from `config` with and without the layer, keys only (a value may be a secret).
+
+```
+>> layer (compose.app.yml, prod): 2 service(s) added, 1 of Oliva's modified
+   + mailpit  axllent/mailpit:v1.27  networks: app_network  healthcheck (image)
+   + pdf  busybox:1.36  networks: app_network  healthcheck
+   ~ backend  environment: MAILER_DSN,PDF_URL
+```
+
+The 💥 layer (pdf on `proxy_net` only, `render` built with `image: alpine:3.20` and `env_file:
+.env.staging`, `ports` added to `backend`):
+
+```
+   + pdf  busybox:1.36  networks: proxy_net  no healthcheck: up --wait cannot tell a crash loop (X31)
+   + render  built here  networks: app_network  no healthcheck: up --wait cannot tell a crash loop (X31)
+   ~ backend  ports
+!! pdf: not on app_network: Oliva's services cannot reach it (OD7). Add  networks: [app_network]
+   pdf joins proxy_net: shared by every app on this host; its name "pdf" is an alias there (OD7)
+!! backend: the layer adds ports to Oliva's service; ports append and cannot be removed by Oliva (OD3)
+!! render: builds with image: alpine:3.20: that tag is host-wide; name it "${COMPOSE_PROJECT_NAME}-render:${OLIVA_STACK}" (OD4)
+!! bad.yml:10 mentions .env.staging: on shared infra the layer is in production's stack too (OD8)
+```
+
+An empty layer prints nothing (checked), the same layer prints the same lines on dev and prod. Two
+things the prototype showed that the design must carry:
+- **`env_file` is not in `config`'s output**: Compose inlines it into `environment` (2.26; also with
+  `--no-normalize`). The first run of the 💥 missed the `.env.staging` rule silently; a rule about
+  `env_file` has to read the layer's text, and a check of what a service receives has to read its
+  `environment` (where `.env.staging`'s keys do appear: measured with a marker variable).
+- **"Has a healthcheck" depends on the image being on the host**: mailpit's comes from its image;
+  with the image removed the same layer reports "no healthcheck". The report runs after `build`/pull.
+
+Draft placement, one line per fact (for OD10, to read with the maintainer):
+
+| Tool | When | Says |
+|---|---|---|
+| `deploy*.sh` | after `build` and pull, **before `down`** | the block above; any `!!` aborts with the old stack serving |
+| `deploy*.sh` | after `up --wait` | `   layer: pdf healthy, mailpit healthy` (a service with no healthcheck: `running, not checked`) |
+| `verify` | step `layer`, dev and prod | PASS with the summary line; FAIL on any `!!`; SKIP when the layer is empty |
+| `doctor` | one line | `layer  2 added (mailpit, pdf), backend modified (environment)`, plus each `!!` |
+| `env check` | per M16 | each app row checked on the service its slot names; an Oliva secret reaching a layer service: `!! pdf receives JWT_PASSPHRASE (Oliva's)` unless declared |
+
+**Step 0 status (2026-12-02):** M1–M17 done. Next: OD1–OD11 with the maintainer (runbook D,
+"Decisions").
 
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
