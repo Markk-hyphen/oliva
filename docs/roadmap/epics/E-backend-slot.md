@@ -4,7 +4,7 @@
 > [`E-backend-slot-runbook.md`](E-backend-slot-runbook.md)). Phase B ✅ released in **1.12.0**
 > (2026-11-20, CI green on the branch, run 44810961331; decisions QB1–QB4, runbook
 > [`E-backend-slot-runbook-b.md`](E-backend-slot-runbook-b.md)). Phase C: step 0 done (inventory,
-> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions QC1–QC10 taken (2026-11-27; QC10 from step 6), runbook [`E-backend-slot-runbook-c.md`](E-backend-slot-runbook-c.md); ✅ released in **1.13.0**, fixed in **1.13.1** (X29, X30). **Phase D** (services of the app's own in every stack, friction X27; 1.14.0): reviewed plan, runbook [`E-backend-slot-runbook-d.md`](E-backend-slot-runbook-d.md); next is its step 0 (measurements M1–M16) ·
+> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions QC1–QC10 taken (2026-11-27; QC10 from step 6), runbook [`E-backend-slot-runbook-c.md`](E-backend-slot-runbook-c.md); ✅ released in **1.13.0**, fixed in **1.13.1** (X29, X30). **Phase D** (services of the app's own in every stack, friction X27; 1.14.0): runbook [`E-backend-slot-runbook-d.md`](E-backend-slot-runbook-d.md); step 0 measured (M1–M17), deciding OD1–OD11 ("Decisions for phase D"); X33 ships first as 1.13.2 ·
 > Branch `feat/backend-slot` · **Origin:** roadmap item 2, "The backend: the
 > hardest slot", and friction X16 (the phase-3 probe of `E-unbundle-roles.md`). Written
 > 2026-11-20 against `main` at `6230607` (1.10.0), after reading the code, measuring the
@@ -801,6 +801,54 @@ Draft placement, one line per fact (for OD10, to read with the maintainer):
 
 **Step 0 status (2026-12-02):** M1–M17 done. Next: OD1–OD11 with the maintainer (runbook D,
 "Decisions").
+
+### Decisions for phase D (the maintainer's, from 2026-12-03)
+
+**Releases.** X33 ships alone as **1.13.2**, before phase D: the sync to a version is run by the
+previous version's `sync.sh`, so the fix has to be in a version of its own (an app on 1.13.0/1.13.1
+syncing straight to a release that also renames the compose files would die after the merge, before
+the identity rule). Phase D stays **1.14.0** (QD4: a feature with an upgrade action is a minor); the
+scaffolding epic moves to **1.15.0**.
+
+**OD2 + OD1 (2026-12-03): how dev loads the layer, and the files.** Decided:
+
+| File | Owner | What |
+|---|---|---|
+| `compose.yaml` | Oliva | the entry point: one `include` entry with the path list `[compose.base.yml, compose.dev.yml, backend/compose.dev.yml, compose.app.yml]` (b′) |
+| `compose.base.yml` | Oliva | today's `docker-compose.yml` |
+| `compose.dev.yml` | Oliva | today's override, without the five backend-image services |
+| `backend/compose.dev.yml` | slot | the default backend's dev blocks; the app's own in a custom app (OD5) |
+| `compose.app.yml` | app | the layer, loaded last in every stack; empty is valid; `init` writes it commented |
+| `compose.override.yaml` | app | optional, dev only; Compose discovers it and applies it last (b″) |
+| `compose.prod.yml`, `compose.staging.yml`, `compose.shared-infra.yml` | Oliva | the three overlays, renamed for one family (Compose never discovers them: consistency only; owned files, so a clean rename in a sync) |
+
+Reasons: (b′) is the only option that resolved like `-f` on every version measured (2.26 to v5.8.1)
+and from a subdirectory (M2, M13); (a) goes silent from `backend/` on Compose ≥2.40; a wrapper turns
+~21 printed commands and every app's README into wrong advice (M1, group D). The rename of the base and
+the override is required, not cosmetic: next to `compose.yaml` the old override would load twice, above
+the layer (M17). Two app files because a profile can keep a service out of production but never a
+modification (M5). **No staging file**, after checking the measurements again (below).
+
+**Staging, checked against the measurements (not re-run).** M7 measured *values* only; no case was
+built to probe *structure*. Going through every way a layer could make staging reach production:
+
+| Path | What staging does | Status |
+|---|---|---|
+| the layer service itself (`http://pdf:3000` from the backend) | its own `pdf`, in `<app>-staging` on its own `app_network` | measured (M8): safe by construction |
+| `proxy_net` | an unprefixed alias shared with production and every app | measured (M8, 6/4): refused by OD7 |
+| `data_net` | same mechanism as `proxy_net`: production's backend could resolve staging's `pdf` | **not measured, inferred**: same rule (OD7); a 💥 in step 2 |
+| `${VAR}` in the layer | staging's value if `.env.staging` sets it, **production's, silently, if not** | measured (M7, with `--env-file .env --env-file .env.staging`): **not safe by construction** → guard (OD8) |
+| `env_file: .env` on a layer service | always production's; the double `--env-file` changes interpolation only | measured (M7) → forbidden; per-stack values go through `environment: {VAR: "${VAR}"}` |
+| literal values | the same in both stacks | measured (M7): announced |
+| named volume | per project, unless `name:` is fixed | `name:` measured silent (M4) → forbidden |
+| bind mount of the checkout (`./pdf-data:/data`) | **production and staging share the directory** (one checkout on a host) | **not measured, not on the list before**: the mechanism is the path itself → OD3/OD8; a 💥 in step 2 |
+| a service staging must not run, or only staging runs | a profile on it, `COMPOSE_PROFILES` in `.env.staging` (works only with the double `--env-file`) | mechanism measured on Oliva's `worker` (M7), **not on a layer service**: a 💥 in step 2 |
+| an Oliva service modified in staging only | by value: `.env.staging` already reaches the backend-image services | measured (M7, first row) |
+
+So a staging file is not needed: structure differs through profiles, values through interpolation, and
+a staging file would close none of the four gaps. But **staging not pointing at production is not given
+by the layout**: it needs guards for the four gaps (an interpolated variable `.env.staging` does not set,
+`env_file: .env` on a layer service, bind mounts, `data_net`), routed to OD8, OD3 and OD7.
 
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
