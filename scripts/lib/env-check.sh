@@ -215,7 +215,7 @@ env_check() {
   local cerr; cerr="$(mktemp)"
   if ! cfg="$("$@" config 2>"$cerr")"; then
     echo "!! env: Compose cannot resolve this stack's configuration, so nothing can be checked:" >&2
-    grep -v '^[[:space:]]*$' "$cerr" | head -n 3 | sed 's/^/!!   /' >&2
+    grep -v '^[[:space:]]*$' "$cerr" | sed -n '1,3s/^/!!   /p' >&2
     # Compose's YAML errors name a line, not the file ("yaml: line 2: …"): find it by loading each file
     # of the list alone. A file alone may fail for other reasons (a network the base defines): only a
     # YAML error counts.

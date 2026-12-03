@@ -80,7 +80,7 @@ oliva_compose_version_guard() {
     return 1
   fi
   v="${BASH_REMATCH[0]}"
-  if [[ "$(printf '%s\n%s\n' "$OLIVA_COMPOSE_MIN" "$v" | sort -V | head -n1)" != "$OLIVA_COMPOSE_MIN" ]]; then
+  if [[ "$(printf '%s\n%s\n' "$OLIVA_COMPOSE_MIN" "$v" | sort -V | sed -n 1p)" != "$OLIVA_COMPOSE_MIN" ]]; then
     echo "!! compose: Docker Compose $v is older than $OLIVA_COMPOSE_MIN, the minimum Oliva supports since 1.14.0." >&2
     echo "!!          Upgrade it (https://docs.docker.com/compose/install/), then run this again." >&2
     return 1
