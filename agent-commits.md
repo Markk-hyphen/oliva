@@ -1548,3 +1548,22 @@ Phase 2 (realtime hub, target 1.10.0) starts at the runbook's step 1 and must de
 - *Why layers + config and not another ID:* it is what the image is. A cached rebuild of the same code gives the same identity on both stores; changed code or a changed command gives another one (measured). The fallback keeps 1.13.0 verdicts valid on the classic store, so nobody re-runs conformance after the upgrade without a reason.
 - *Proven, not argued:* X29 reproduced locally in dind with the snapshotter turned on, the ID-only reader red there (💥); X30 reproduced with `COMPOSE_PROJECT_NAME=oliva-ci tests/custom-backend/ci.sh`, green after the fix with and without the variable; the real job green on a `workflow_dispatch` run of the branch before the cut, then on `main`.
 - *Lesson kept in the phase D runbook:* the runner differs from the maintainer's machine (image store, environment), so a release now gets a CI run on its branch first; and test helpers are never named after a system command.
+
+## [friction · X33] `sync.sh start` ran to its end only in custom apps (1.13.2)
+**Hash:** `9347507` (fix), release commit below
+**Branch:** `main`
+**Date:** 2026-12-03
+
+### Changes
+| File | Type | Description |
+|---|---|---|
+| `scripts/oliva/sync.sh` | modified | `slot_paths_custom` ends with `return 0`. |
+| `tests/sync-slot-rule.sh` | modified | `sync_to` keeps each sync's exit code; `finished` asserts rc 0 and the last step printed, in default and custom apps (S2, S4, S9, S10). |
+| `docs/oliva/UPGRADING.md` | modified | `## 1.13.2`: a `[merge, slot: backend=default]` action for an app on 1.13.0/1.13.1, whose old script still stops after the merge. |
+| `docs/friction-log.md` | modified | X33 fixed. |
+
+### Why
+- *Found by phase D's M9, not by any test.* The loop's status is its last command, `[[ "$(oliva_slot …)" == custom ]] && printf …`, false in a default app. `set -e` ignores a failure inside an `&&` list, so the loop does not stop the script; but the function returns 1 and `rows="$(slot_paths_custom)"` is a plain assignment, which `set -e` does not forgive. The sync stopped right after git's merge: rc 1, no message, the identity rule's files never amended into the merge commit, no conflict or drift list, no next steps.
+- *Why the suite never saw it:* it checked files, never the exit code, and the default apps it already synced died silently; "no override notice" held precisely because the script never reached the notice. With the rc kept: 4 FAIL without the fix (all default apps, custom green), every assertion held with it.
+- *Why alone, before phase D:* the sync to a version is run by the previous version's `sync.sh`. Shipped together with 1.14.0's compose rename, an app on 1.13.0/1.13.1 would cross the biggest change with the broken script. No app is on 1.13.x today; the note covers the first that gets there.
+- *Audit before the cut* (the maintainer's rule): composer 0; yarn 1; base-image CVEs waiting on upstream tags (caddy, frankenphp, mercure, node, pgvector), for the next deps cycle.
