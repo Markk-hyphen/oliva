@@ -570,6 +570,61 @@ topology-aware (Oliva providing it, as it does for its own services, rather than
 `proxy_net` in a layer refused (or allowed only with an alias derived from `${COMPOSE_PROJECT_NAME}`,
 as Oliva does for `<app>-gateway`, a decision for OD7). Not run: the same on the runner's v5.
 
+**M10 — custom backends (2026-12-02, 2.26, static).** A custom app born from `release` (1.13.1, `./oliva
+init "M Ten" --backend=custom`). Reference **R**: base + the override `init` rewrote. Oliva's override
+**O** taken from `release` (a first run read it from the born app's `HEAD`, which `init` had already
+rewritten: R was compared with itself and came out identical; caught by line counts, then guarded by a
+check that O and R differ). Resolved `config` with every profile, `jq -S`, compared whole. The comparator
+was checked both ways before reading any result: R vs O **different**; one mount target renamed in the
+split **different, on exactly that line** (a first 💥 that deleted lines broke the YAML and differed for
+the wrong reason; replaced).
+
+| Design | Result |
+|---|---|
+| **(S) split**: Oliva's override without the five backend-image services (**NB**, 89 lines) + those blocks in a default-only Oliva file (**DB**, 257 lines) loaded by the helper for `backend=default` only; a custom app's layer holds `init`'s template (33 lines) | custom: **identical to R**; default (NB + DB): **identical to O** |
+| **(L) cancel**: Oliva's whole override + a layer with `!reset` of `user`, `volumes`, `environment`, `tty`, `depends_on` | **different**: resetting `scheduler`'s `depends_on` also drops `migrate`, which comes from the base. Cancelling exactly what the override adds means restating Oliva's base inside the app's layer |
+| 💥 Oliva's next version adds `working_dir`, `cap_add` and an environment variable to the default backend's dev block | (S) custom: **still identical to R**; (S) default: gets all three. (L) custom: **`working_dir` and `cap_add` leak in silently** (the variable did not, only because `environment` was reset) |
+| 💥 the helper loads DB in a custom app by mistake | `bind_guard` errors (rc 1): `backend/.env`, `backend/src`… do not exist. With those directories present (a backend that happens to use `src/`), still caught, by the four FrankenPHP files on `backend` only: `migrate`, `worker`, `scheduler` would get Symfony's mounts silently. The choice of file by slot needs its own test |
+
+**Reading for OD5:** OD5's leaning holds, now measured: the default backend's dev blocks move to an
+Oliva file the helper loads only for `backend=default`; `init --backend=custom` writes its template into
+the app's layer instead of rewriting an Oliva file. Cancelling from the layer is out: it needs Oliva's
+internals and leaks every key Oliva adds later.
+
+**M11 — CI (2026-12-02; `ci.yml` read job by job, the risky steps measured locally with buildx 0.26.1
+and Compose 2.26).**
+
+| Job | Builds/starts a stack how | With a layer |
+|---|---|---|
+| `tests` | `bake-action` with **fixed** `files:` (base + override) and **fixed** `targets:` (backend, frontend, gateway, realtime); then a bare `up --wait --no-build` | the layer's built services are never built; `up --no-build` then tries to **pull** `oliva-ci-pdf:dev` and fails (`No such image`): loud, misleading. Needs: the files from the helper (a step writing them to an output, since an action cannot call a shell function) and no fixed target list |
+| `tests`, `up --wait` | bare call | with (b′) it loads the layer by itself. **A service with no healthcheck in a restart loop passes `--wait` as `Healthy`, rc 0** (below) |
+| `prod-config`, `env-contract` | hand-written lists (`ci.yml:289`, `:337`), `env check` and `env check --prod` (`env.sh`'s lists) | the helper; `env check` has M16's gaps |
+| `conformance` | hermetic, Oliva's backend images only | unchanged (M1 group C) |
+| `custom-backend` | a born custom app (`tests/custom-backend/ci.sh`) | the natural place for a born app **with a layer service**: built, started, reached from the backend |
+| `lint` (hadolint) | a fixed matrix of Oliva's Dockerfiles | an app's own Dockerfiles are not linted: the app's workflow, or a decision for OD9 |
+| `image-scan` (Trivy) | Oliva's base images (`deps.sh`) | the layer's images are not scanned: same |
+
+*bake and (b′):* `docker buildx bake --print` resolves `-f compose.yaml` with an `include` path list, its
+own discovery (no `-f`), and the helper's `-f` list identically: every service with `build:`, the layer's
+included, with the `image:` names as tags. With explicit targets, only those (today's CI shape drops the
+layer). Not run: the runner's buildx (v0.39.1).
+
+*`up --wait` and services without a healthcheck* (the deploys use `--wait` too):
+
+| Layer service | `up --wait` |
+|---|---|
+| exits 1 at once, no restart policy | **red**: `container … exited (1)` |
+| exits 1 at once, `restart: unless-stopped` (a restart loop), no healthcheck | **green**: `Healthy`, rc 0 |
+| the same loop **with** a healthcheck | **red**: `is unhealthy`, rc 1 |
+| control: a healthy long-running service, no healthcheck | green |
+
+So without a healthcheck, `--wait` cannot tell a running service from a crash-looping one. **Reading for
+OD4/OD9:** a layer service must declare a healthcheck (or be refused/announced before `down`); CI's job
+builds from the helper's files with every build target, starts the stack with the layer, and is red on a
+layer service that is unhealthy. *Found on the way, outside the layer:* Oliva's own `frontend` has no
+healthcheck in production (neither in compose nor in its image), so a crash-looping frontend would
+leave a deploy green: same mechanism, inferred, not run on the frontend itself. For the friction log.
+
 **M16 — the secrets of the app's services (2026-12-02, 2.26).** A layer service `pdf` with
 `PDF_API_KEY`, a row in the app's `env.manifest`, the production stack + the layer, `env_check quiet`:
 
@@ -588,7 +643,7 @@ read each row from **the service its slot names** when that service is the app's
 service outside the slots of `docs/roadmap.md` as a non-owner for Oliva's secrets (a leak unless the app
 declares it, a decision for OD10).
 
-**Step 0 status (2026-12-02):** M1–M8, M13, M16 and M17 done. Next: M10, M11, then M9, M15, M12,
+**Step 0 status (2026-12-02):** M1–M8, M10, M11, M13, M16 and M17 done. Next: M9, M15, M12,
 M14 (runbook D, "Order").
 
 ## Phase C step 0 (2026-11-27, on 1.12.1)
