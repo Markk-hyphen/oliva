@@ -21,7 +21,7 @@
 _bind_warn() { echo "!! $*" >&2; }
 bind_guard() {
   local cfg svc src tgt bad=0 root rel
-  cfg="$("$@" config 2>/dev/null)" || return 0    # an unresolvable config is env_check's to report
+  cfg="$("$@" config 2>/dev/null)" || { echo "!! mounts: Compose cannot resolve this stack (env check names the error)." >&2; return 1; }
   root="$(pwd -P)"
   while IFS=$'\x1f' read -r svc src tgt; do
     rel="${src#"$root"/}"

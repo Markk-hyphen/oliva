@@ -34,7 +34,7 @@
 _bg_warn() { echo "!! $*" >&2; }
 build_guard() {
   local cfg svc ctx df target ctxs dockerfile bad=0
-  cfg="$("$@" --profile '*' config 2>/dev/null)" || return 0   # an unresolvable config is env_check's to report
+  cfg="$("$@" --profile '*' config 2>/dev/null)" || { echo "!! backend: Compose cannot resolve this stack (env check names the error)." >&2; return 1; }
   # \x1f, not a tab: tab is IFS whitespace, so `read` collapsed an empty target and shifted the
   # contexts into its place (measured on realtime, which has no target).
   while IFS=$'\x1f' read -r svc ctx df target ctxs; do

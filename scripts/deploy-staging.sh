@@ -41,9 +41,19 @@ echo ">> Deploy de STAGING '$STAGING_PROJECT' desde $PWD"
 # Antes del pull: mismo motivo que en deploy.sh (sembrar el estado de acciones de upgrade).
 seed_acked_version
 
+PRE_PULL_HEAD="$(git rev-parse HEAD)"
 if [[ "${SKIP_PULL:-0}" != "1" ]]; then
   echo ">> git pull"
   git pull
+fi
+
+# The pull may have brought a new version of this script and of the libraries sourced above, but bash
+# goes on running the copy it already read: the previous version would deploy the new tree (N1 of
+# E-backend-slot phase D: 1.13.x's deploy.sh building a stack from compose files 1.14.0 renamed). When
+# the pull moved HEAD, start again from the new files, once, without pulling.
+if [[ "${SKIP_PULL:-0}" != "1" && "$(git rev-parse HEAD)" != "$PRE_PULL_HEAD" && -z "${OLIVA_DEPLOY_REEXEC:-}" ]]; then
+  echo ">> the pull brought $(git rev-parse --short "$PRE_PULL_HEAD")..$(git rev-parse --short HEAD): running the new $0"
+  exec env SKIP_PULL=1 OLIVA_DEPLOY_REEXEC=1 "$0" "$@"
 fi
 
 # The environment, before `down`, as deploy.sh does. Staging never ran it until 1.13.0 (E5): a
@@ -51,8 +61,8 @@ fi
 # Resolved with the staging overlay, so .env.staging is what is checked.
 echo ">> env check"
 if ! env_check quiet "${COMPOSE[@]}"; then
-  echo "!! STAGING DEPLOY ABORTED: the environment is not fit (above). Nothing was stopped." >&2
-  echo "!! Fix: .env.staging / ./oliva env init, then: SKIP_PULL=1 ./scripts/deploy-staging.sh" >&2
+  echo "!! STAGING DEPLOY ABORTED: the configuration or the environment is not fit (above). Nothing was stopped." >&2
+  echo "!! Fix: what the lines above name (a compose file, .env.staging, ./oliva env init), then: SKIP_PULL=1 ./scripts/deploy-staging.sh" >&2
   exit 1
 fi
 
@@ -78,6 +88,13 @@ fi
 echo ">> build"
 if ! "${COMPOSE[@]}" build; then
   echo "!! STAGING DEPLOY ABORTED: the build failed. Nothing was stopped." >&2
+  exit 1
+fi
+
+# Pull BEFORE `down` (friction X34): what `up` would pull after `down` (missing images only).
+echo ">> pull"
+if ! "${COMPOSE[@]}" pull --policy missing --ignore-buildable; then
+  echo "!! STAGING DEPLOY ABORTED: an image could not be pulled. Nothing was stopped." >&2
   exit 1
 fi
 

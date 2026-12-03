@@ -37,9 +37,19 @@ echo ">> Deploy de '$APP_NAME' desde $PWD"
 # versión que corre ahora, así las acciones [host] de lo que traiga el pull quedan pendientes.
 seed_acked_version
 
+PRE_PULL_HEAD="$(git rev-parse HEAD)"
 if [[ "${SKIP_PULL:-0}" != "1" ]]; then
   echo ">> git pull"
   git pull
+fi
+
+# The pull may have brought a new version of this script and of the libraries sourced above, but bash
+# goes on running the copy it already read: the previous version would deploy the new tree (N1 of
+# E-backend-slot phase D: 1.13.x's deploy.sh building a stack from compose files 1.14.0 renamed). When
+# the pull moved HEAD, start again from the new files, once, without pulling.
+if [[ "${SKIP_PULL:-0}" != "1" && "$(git rev-parse HEAD)" != "$PRE_PULL_HEAD" && -z "${OLIVA_DEPLOY_REEXEC:-}" ]]; then
+  echo ">> the pull brought $(git rev-parse --short "$PRE_PULL_HEAD")..$(git rev-parse --short HEAD): running the new $0"
+  exec env SKIP_PULL=1 OLIVA_DEPLOY_REEXEC=1 "$0" "$@"
 fi
 
 # The guards that ABORT a deploy, both before `down` (every other guard only warns, see
@@ -51,11 +61,12 @@ if ! env_check quiet "${COMPOSE[@]}"; then
   cat >&2 <<EOF
 
 !! ================================================================
-!! DEPLOY ABORTED: the environment of '$APP_NAME' is not fit for
-!! production (see above). Nothing was stopped: the current stack
-!! is still running.
+!! DEPLOY ABORTED: the configuration or the environment of '$APP_NAME'
+!! is not fit for production (see above). Nothing was stopped: the
+!! current stack is still running.
 !!
-!! Fix: ./oliva env init     (generates what is missing in .env)
+!! Fix: what the lines above name (a compose file Compose cannot read;
+!!      a secret: ./oliva env init generates what is missing in .env)
 !!      ./oliva env check    (to see it again)
 !! then: SKIP_PULL=1 ./scripts/deploy.sh
 !! ================================================================
@@ -119,6 +130,16 @@ echo ">> build"
 if ! "${COMPOSE[@]}" build; then
   echo "!! DEPLOY ABORTED: the build failed. Nothing was stopped: the current stack is still running." >&2
   echo "!! After the fix: SKIP_PULL=1 ./scripts/deploy.sh" >&2
+  exit 1
+fi
+
+# Pull BEFORE `down` (friction X34): the images the stack does not build and this host does not have
+# (a new database tag, an image of the app's layer) are what `up` would pull after `down`. A registry
+# down or a tag gone would then leave the app down. Same policy as `up` (missing only).
+echo ">> pull"
+if ! "${COMPOSE[@]}" pull --policy missing --ignore-buildable; then
+  echo "!! DEPLOY ABORTED: an image could not be pulled. Nothing was stopped: the current stack is still running." >&2
+  echo "!! After the fix (the registry, the tag): SKIP_PULL=1 ./scripts/deploy.sh" >&2
   exit 1
 fi
 

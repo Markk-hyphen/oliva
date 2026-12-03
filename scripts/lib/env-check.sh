@@ -208,11 +208,38 @@ env_check() {
   else
     rows="$(oliva_manifest_rows)" || { echo "!! env: fix the manifest errors above and run again." >&2; return 1; }
   fi
-  # If Compose can't resolve the configuration there is nothing reliable to assert.
-  if ! cfg="$("$@" config 2>/dev/null)"; then
-    echo "!! env: could not resolve the configuration ($* config failed): not checked." >&2
-    return 0
+  # A configuration Compose cannot resolve is an ERROR, never "not checked": until 1.14.0 this returned 0
+  # and every guard after it did the same, so a deploy reached its build with nothing checked (N1 of
+  # E-backend-slot phase D: the previous deploy.sh crossing to a renamed layout). The first guard of
+  # every deploy and of verify is this one: it stops there, naming Compose's own error.
+  local cerr; cerr="$(mktemp)"
+  if ! cfg="$("$@" config 2>"$cerr")"; then
+    echo "!! env: Compose cannot resolve this stack's configuration, so nothing can be checked:" >&2
+    grep -v '^[[:space:]]*$' "$cerr" | head -n 3 | sed 's/^/!!   /' >&2
+    # Compose's YAML errors name a line, not the file ("yaml: line 2: …"): find it by loading each file
+    # of the list alone. A file alone may fail for other reasons (a network the base defines): only a
+    # YAML error counts.
+    # Captured, never piped into grep -q: under pipefail Compose's own non-zero exit would win (gotcha 39).
+    local a prev="" bad="" one
+    for a in "$@"; do
+      if [[ "$prev" == -f && -f "$a" ]]; then
+        # compose.yaml includes the others: test each file it lists, not the entry point.
+        local -a cand=("$a")
+        [[ "$a" == compose.yaml ]] && mapfile -t cand < <(sed -nE 's/^[[:space:]]+-[[:space:]]+(compose[A-Za-z0-9._/-]*\.ya?ml)[[:space:]]*$/\1/p' "$a")
+        local c
+        for c in "${cand[@]}"; do
+          [[ -f "$c" ]] || continue
+          one="$(docker compose --project-directory "$PWD" -f "$c" config --no-interpolate -q 2>&1 || true)"
+          [[ "$one" == yaml:* || "$one" == *$'\n'yaml:* ]] && bad+=" $c"
+        done
+      fi
+      prev="$a"
+    done
+    [[ -n "$bad" ]] && echo "!! The YAML that does not parse:$bad" >&2
+    echo "!! Fix the file it names (a compose file, .env, .env.staging), then run this again." >&2
+    rm -f "$cerr"; return 1
   fi
+  rm -f "$cerr"
   services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"
 
   while IFS=$'\t' read -r name val; do [[ -n "$name" ]] && RES[$name]="$val"; done < <(_ec_service_env backend <<< "$cfg")

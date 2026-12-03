@@ -233,7 +233,9 @@ probes of M9, M14, M15, M19). Not re-run unless a step changes what they measure
 - `env check` per OD10-5; the `share` KIND in the manifest parser (both manifests' header documents it); `env init`
   writes staging's secrets into `.env.staging` and its key pair into `secrets/jwt-staging`, mounted by
   `compose.staging.yml`; the `[host, guard: env]` action. X35's static check per OD10-6 with the allowed owners as
-  data (N6).
+  data (N6). **Fail closed on production's config** (found in step 2): `deploy-staging.sh` skips
+  `queue_guard_staging` when production's `config` does not resolve (`PROD_CONFIG=""`); the staging-vs-production
+  checks of this step (equal secrets, inherited variables, vhost) must stop the staging deploy instead.
 - Proof: M16's table flipped; staging and production resolve different secrets and key mounts; a login token from
   staging rejected by production (live, the simulation).
 - 💥 every row of the sensitive table for step 6; **every output of the step grepped for each secret's value and any
@@ -273,4 +275,15 @@ behind the shared edge; its image pulled from a registry; X35's check on a host 
 
 ## Results
 
-(filled during the phase)
+**N1, measured (step 2, 2026-12-03, the shared-infra simulation, Compose 2.26.0):** a bare origin and a host
+clone; `deploy.sh` of `main` (1.13.2's code): rc 0, `/health` ok. Origin moved to step 1's commit; the host's
+**1.13.2 `deploy.sh`, with its pull**: the pull succeeds (the deleted `*.md`/`docs/` of the previous deploy do not
+block it); `env check` prints "could not resolve the configuration … not checked" and lets it through (the hole);
+the docs cleanup runs; **the build fails on the missing `docker-compose.yml` and the deploy aborts before `down`**
+("Nothing was stopped"); `/health` still ok, the previous containers untouched. Then `SKIP_PULL=1
+./scripts/deploy.sh` (the new script): rc 0, `/health` ok. **The harmless outcome**: no outage; the price is a
+misleading message ("the build failed"). So the `## 1.14.0` note carries a `[host]` action (after the pull, or
+after a deploy that says the build failed: `SKIP_PULL=1 ./scripts/deploy.sh`, same for staging), and 1.14.0's
+deploys re-exec after a pull that moved HEAD (future crossings run the new code) and stop on an unresolvable
+stack at `env check` (the hole closed). Script: the session's scratch `n1/n1.sh` (not kept: the live suite of
+step 9 carries the case).
