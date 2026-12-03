@@ -1026,6 +1026,27 @@ so they follow Oliva as it adds variables.
 - **X34 in 1.14.0**: `docker compose pull --policy missing --ignore-buildable` before `down` in the deploys (both
   flags exist on 2.26.0; exactly what `up` would pull afterwards); a failed pull aborts with the old stack serving.
 
+**OD7 (2026-12-03): networks of the app's services**, after M8 and M19.
+1. **`app_network` required** on every layer service (written by `init`'s template); without it, an error before
+   `down` (M8: unreachable, and `up --wait` green).
+2. **`data_net` and `proxy_net` refused in every form** for the app's services. A project-derived alias does not
+   help: the bare name stays registered (M19), and one app's service there takes the name over for others. The edge
+   reaches an app service only through the gateway (`gateway/app.d/*.caddy`).
+3. **Networks of the project's own** (an internal network between a service and its sidecar) allowed, never with
+   `name:` or `external`.
+4. **Reserved names**: a layer service may not be named like an infra service on `data_net` (`postgres`,
+   `rabbitmq`): with the app network sorting first it would take that name over in its own app's `DATABASE_URL`
+   (M19). The list is data.
+5. **A stated limit**: on shared infra a layer service cannot reach the shared Postgres (standalone it can:
+   `database` is on `app_network`, M8). Announced in the docs and in the layer report; lifted by X35's fix.
+
+**X35 (decided 2026-12-03, option a):** 1.14.0 carries a **check** where the agent acts (`doctor`, `verify`, the
+deploys): from each service on a shared network, Oliva's service names must resolve to this project's containers
+only. It detects a collision when it appears and stays after the real fix. The real fix, **a shared network per
+project** (infra connects `postgres`/`rabbitmq` to `<project>_data` and the edge to `<project>_edge`), is an item of
+its own. Shared infra is Oliva's to decide (the maintainer, 2026-12-03: it will be a kit Oliva offers,
+`oliva-shared-infra`), so that design belongs to Oliva, together with the kit.
+
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
 Read-only inventory of everything that assumes PHP, Symfony or composer, run against `main`

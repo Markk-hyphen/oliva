@@ -18,7 +18,7 @@ fixes the questions, the measurements and the proofs, not the answers.
 M1–M16 and the steps accepted as framed. Step 0 started 2026-12-02: **M1–M17 are done**
 (results in the epic, "Phase D measurements"). M13 on the runner added OD11 and M17 (below). Deciding
 OD1–OD11 with the maintainer (the gate of step 0) started 2026-12-03: decisions and reasons in the epic,
-"Decisions for phase D". **Decided: OD1, OD2, OD11, OD5, OD3, OD4** (OD5 refines OD1's file list: `compose/<slot>/dev.yml`). X33 ships first, alone, as 1.13.2. The static probe behind M2, M3, M5 and M13 is
+"Decisions for phase D". **Decided: OD1, OD2, OD11, OD5, OD3, OD4, OD7** (OD5 refines OD1's file list: `compose/<slot>/dev.yml`). X33 ships first, alone, as 1.13.2. The static probe behind M2, M3, M5 and M13 is
 `tests/compose-semantics-probe.sh`: re-run it on any Compose version in question.
 Branch to create: `feat/backend-slot-d`, from `main` at 1.13.1. **Size:** larger than X26 (34 lists,
 every guard, the sync, `init`, CI, the apps' migration): about one session for step 0, two or three
