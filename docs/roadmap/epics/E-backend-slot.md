@@ -1128,6 +1128,30 @@ action in `UPGRADING.md`; the message of the `compose-layout` guard, which names
 closing lines when the merge brought the new layout (from 1.14.0's script on; the 1.14.0 crossing itself relies on
 the action and the guard, since the previous script runs it).
 
+**OD9 (2026-12-03): CI.**
+1. **File lists from the helper:** a step runs `./oliva compose-files <stack>` (prints the list; not a wrapper, the
+   same command feeds the commands printed for people). bake-action gets it in `files:` with **no fixed `targets:`**,
+   so it builds every service with `build:`, the layer's included (M11: with today's fixed targets the layer is not
+   built and `up --no-build` fails confusingly). `prod-config` and `env-contract` use the same helper.
+2. **The smoke stack starts the layer** (the bare `up --wait` loads it through `compose.yaml`); with OD4-B a layer
+   service in a crash loop turns CI red. The log prints the layer report's line (OD10).
+3. **The layer's rules run in CI:** `verify`'s static step `layer` (OD3, OD4, OD7, OD8) on every push.
+4. **`conformance` unchanged:** hermetic, never loads the layer (M1, group C).
+5. **A positive control, job `app-layer`** (the `custom-backend` pattern): births an app, adds a layer service the
+   backend calls, with a healthcheck; builds and starts it through the helper, checks it is reached from the backend,
+   then the static 💥. In an app it finds no `tests/` and says so.
+6. **Both ends of Compose (OD11):** a job runs the semantics probe and the layer's static suite on a downloaded
+   2.26.0 and on the runner's version; Oliva's only (skipped with a notice in an app).
+7. **`lint`:** hadolint also on the Dockerfiles of the services the layer builds, **not blocking** (the app's file;
+   as `backend/Dockerfile` in a custom app today).
+8. **`image-scan`:** stays report-only; with OD4-C `deps.sh scan-images`' list includes the layer's images.
+9. **Domain tests of the app's services are the app's**, in a workflow of its own (`.github/workflows/<app>.yml`);
+   the guide shows an example.
+
+New risk, not measured before deciding: bake-action on the runner's buildx (0.39.1) with the helper's list (M11
+measured one include level, M18 two, both with the local buildx 0.26.1 or `--print`). The proof is the branch's CI
+run in the method (point 7): no release without a green `workflow_dispatch` of the branch.
+
 ## Phase C step 0 (2026-11-27, on 1.12.1)
 
 Read-only inventory of everything that assumes PHP, Symfony or composer, run against `main`
