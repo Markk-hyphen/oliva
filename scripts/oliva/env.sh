@@ -468,7 +468,9 @@ cmd_check() {
   esac
   # The stack's command from the one helper (scripts/lib/compose-files.sh).
   oliva_compose "$stack" "${proj[@]}" || die "cannot build the $stack stack's command"
-  env_check full "${OLIVA_COMPOSE[@]}"
+  # Called the way the deploys (if !), verify (|| rc=1) and the suites call it: out of set -e's reach. As a
+  # plain command a function returning 1 halfway killed this script printing nothing (1.14.0, step 9).
+  env_check full "${OLIVA_COMPOSE[@]}" || exit 1
 }
 
 case "${1:-}" in

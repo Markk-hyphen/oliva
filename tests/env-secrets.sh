@@ -363,6 +363,32 @@ check "C9 💥 verify red on staging running production's APP_SECRET" 'grep -qE 
 check "C9 💥 doctor says it too" 'has "staging (.env.staging):" && has "staging: APP_SECRET in .env.staging is production'"'"'s value"'
 restore "$d"
 
+echo "── X: the command as people run it (./oliva env check: its own process, under set -e)"
+# Every case above calls env_check inside an && chain, like the deploys (if !) and verify (|| rc=1): there `set -e`
+# does not apply, so a function returning 1 halfway is harmless. ./oliva env check (and doctor, through it) ran it
+# as a plain command under env.sh's `set -e`: with the realtime profile on, _ec_svc_covers returned 1 and env.sh
+# exited 1 printing NOTHING (found in step 9: doctor's env section was empty). A guard that says nothing is the bug.
+cli() { ( cd "$d" && shift && ./oliva env check "$@" ) > "$OUT" 2>&1; RC=$?; keep; }
+setv "$d/.env" COMPOSE_PROFILES "realtime,realtime-relay"
+for st in "" --prod; do
+  cli "$d" $st
+  check "X1 realtime on, ./oliva env check ${st:-(dev)}: rc 0 and it reports, the hub included" '(( RC == 0 )) && has "realtime  default  ok" && has "backend   default  ok"'
+done
+[[ -f "$d/.env.staging" ]] || init "$d" --staging
+setv "$d/.env.staging" COMPOSE_PROFILES "realtime,realtime-relay"
+cli "$d" --staging
+check "X1 realtime on, ./oliva env check --staging: it reports (whatever staging still needs is said, never silence)" '[[ -s "$OUT" ]] && has "realtime"'
+layer "$d" "services:
+$PDF
+    labels:
+      k: \"\${APP_SECRET}\""
+echo 'APP_SECRET pdf share -' >> "$d/env.manifest"; cli "$d" --prod
+check "X2 a share row (APP_SECRET is not the last secret): rc 0 and the share announced" '(( RC == 0 )) && has "pdf receives APP_SECRET (share, env.manifest)"'
+restore "$d"; setv "$d/.env" COMPOSE_PROFILES "realtime,realtime-relay"
+setv "$d/.env" APP_SECRET changeme; cli "$d" --prod
+check "X3 💥 an error with realtime on: rc 1 AND the error printed" '(( RC == 1 )) && has "APP_SECRET"'
+restore "$d"
+
 echo "── O: nothing of a secret printed (every output of this suite: $N runs)"
 # Every secret value of both apps' env files (and the hand-set ones above), and every 8-character substring.
 { for f in "$d/.env" "$d/.env.staging" "$c/.env" "$c/.env.staging" "$WORK/stg.good"; do

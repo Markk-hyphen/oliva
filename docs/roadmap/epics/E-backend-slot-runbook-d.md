@@ -607,6 +607,17 @@ during execution and not foreseen by the plan. This section is deleted (folded i
     the 1.13.1 app 21). The first runs were red only where a guard asked what the app owes: the realtime profile
     (1.10.0's action) for finanzas-ong and crypto-pulse, and crypto-pulse's known HNSW schema drift (its memory: red
     on purpose, skipped).
+  - Found at the next session's start (`doctor`'s env section empty): **`./oliva env check` exited 1 printing
+    nothing** whenever the stack had `realtime` (every app that followed 1.10.0's action, every `--demo` app) or a
+    `share` row. Step 6's `_ec_svc_covers` ended on a loop whose last `[[ ]]` was false, and `env.sh` ran
+    `env_check` as a plain command under `set -e`; the deploys (`if !`), `verify` (`|| rc=1`) and every suite
+    (`&&` chains) call it out of `set -e`'s reach, so all of them, the four copies' `verify` included, were right
+    and blind to it. Fixed twice, independently (the function returns 0; `env.sh` calls it like the others), each
+    half alone enough (both reverted: rc 1, 0 lines). `tests/env-secrets.sh` section X runs the command as people
+    do (its own process; realtime on in dev, prod, staging; a share row; an error printed with rc 1): 5/5 red on
+    the old code with empty output, the suite 90/90 after. A scan of every function ending in a short-circuit
+    found two more of the same shape, both from before the phase and harmless today (`_qg_load_env`, `deps.sh`'s
+    EOL lines): left, noted.
   - Not done yet: M12's gaps (a cold build, `doctor` with the stack up), the rest of the battery on the final code,
     the audit, merging into `main`, `UPGRADING.md` dated, the `agent-commits.md` entry, `release.sh 1.14.0`, the
     branch's CI run (needs a push).

@@ -669,6 +669,9 @@ env_check() {
     for n in "$@"; do
       for i in "${!SEC_N[@]}"; do [[ "${SEC_N[$i]}" == "$n" ]] && COVER+=("${SEC_V[$i]}"); done
     done
+    # The loop's status is its last [[ ]]'s: 1 whenever the last secret is not a cover. Under a caller's set -e
+    # that killed ./oliva env check with no output (step 9; tests/env-secrets.sh X).
+    return 0
   }
   # _ec_leaks <service> <strict 0|1>: one line per scalar carrying an uncovered secret, naming them all.
   _ec_leaks() {
