@@ -586,3 +586,27 @@ during execution and not foreseen by the plan. This section is deleted (folded i
     hand-written list; 💥 ×2) and the six places of `init --adopt`'s second job (💥 guide and help in the suite;
     each of the other five removed alone in scratch: named alone). `lint_upgrade_actions 1.14.0` rc 0. 12
     static suites green; shellcheck: no new warning.
+- **Step 9** (in progress, 2026-12-04; the release part not done yet):
+  - Suites: the static half of the planned `tests/app-layer.sh` is `tests/layer-guard.sh` + `tests/compose-layout.sh`
+    (not duplicated). `tests/app-layer-live.sh` gains **L13**, standalone production by the README's commands (no
+    deploy script exists for it): 43/43. Found: **two live suites had gone stale since step 6** (never re-run after
+    it): their simulated infra postgres was a `docker run` with no project, which X35's check rightly refuses, and
+    staging was made with `cp .env.staging.example`, which X36's check rightly refuses. Fixed in the suites (infra's
+    project label, decision S5; `env init --staging`, the runbook's step 2), not in the product: both refusals are
+    the design. `gateway-upstreams-live` green after the same two fixes.
+  - The four copies by the real path, the final code as a test release 1.14.0 cut like `release.sh`: viri-engine
+    (its own 1.10.0 `sync.sh`: its `check` dies with 141, X17, fixed in 1.11.0 and already noted; `start` works),
+    finanzas-ong and crypto-pulse (1.7.0's tooling step, then 1.14.0's `sync.sh`: `[LAYOUT]` named), an app born at
+    1.13.1 with its own dev edit (its `sync.sh` died after the merge, X33, as N5 predicted; 1.13.2's and 1.14.0's
+    notes followed: git paired the old override with `compose/backend/dev.yml`, `--theirs` + `git rm`). Every
+    conflict resolved as its label says (crypto-pulse's `.env.backend` per 1.6.0's action: its tracked secrets
+    dropped, never printed). `init --adopt` on each: viri-engine (backend volume), finanzas-ong (mailpit +
+    `MAILER_DSN` to `compose.override.yml`, its old AGENTS.md set aside), crypto-pulse (nothing to carry), the
+    1.13.1 app (its mail catcher); each proof passed. `sync.sh verify`, each on other host ports in parallel with
+    the live suites: **all four green** (viri 22, finanzas 22, crypto-pulse 19 with its own `OLIVA_VERIFY_SKIP=schema`,
+    the 1.13.1 app 21). The first runs were red only where a guard asked what the app owes: the realtime profile
+    (1.10.0's action) for finanzas-ong and crypto-pulse, and crypto-pulse's known HNSW schema drift (its memory: red
+    on purpose, skipped).
+  - Not done yet: M12's gaps (a cold build, `doctor` with the stack up), the rest of the battery on the final code,
+    the audit, merging into `main`, `UPGRADING.md` dated, the `agent-commits.md` entry, `release.sh 1.14.0`, the
+    branch's CI run (needs a push).

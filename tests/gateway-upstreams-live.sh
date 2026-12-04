@@ -102,15 +102,18 @@ knob GATEWAY_FRONTEND_UPSTREAM; knob GATEWAY_PORT
 
 echo "── shared infra: networks, a Postgres, another project's gateway on proxy_net"
 docker network create proxy_net >/dev/null && docker network create data_net >/dev/null
-docker run -d --name gwpg --network data_net --network-alias postgres -e POSTGRES_USER=app -e POSTGRES_PASSWORD=gw-pw-not-public \
+# Infra's postgres carries infra's project label, as a real one does (Compose project `infra`, decision S5):
+# since phase D step 6 a container answering `postgres` on data_net under any other owner stops the deploy (X35).
+docker run -d --name gwpg --label com.docker.compose.project=infra --network data_net --network-alias postgres -e POSTGRES_USER=app -e POSTGRES_PASSWORD=gw-pw-not-public \
   -e POSTGRES_DB=gwlive pgvector/pgvector:pg15 >/dev/null
 docker run -d --name gwother --network proxy_net --network-alias gwother-gateway \
   -v "$WORK/probe.Caddyfile:/etc/caddy/Caddyfile:ro" "$GWIMG" >/dev/null
 for _ in $(seq 30); do docker exec gwpg pg_isready -U app >/dev/null 2>&1 && break; sleep 1; done
 docker exec gwpg createdb -U app gwlive_staging
 sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgresql://app:gw-pw-not-public@postgres:5432/gwlive|' "$A/.env"
-cp "$A/.env.staging.example" "$A/.env.staging"
-sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgresql://app:gw-pw-not-public@postgres:5432/gwlive_staging|' "$A/.env.staging"
+# Staging gets its own secrets and key pair (the runbook's step 2; X36, required since phase D step 6).
+( cd "$A" && ./oliva env init --staging >/dev/null 2>&1 ) || { echo "!! env init --staging failed" >&2; exit 1; }
+sed -i '/^DATABASE_URL=/d' "$A/.env.staging"; echo 'DATABASE_URL=postgresql://app:gw-pw-not-public@postgres:5432/gwlive_staging' >> "$A/.env.staging"
 knob COMPOSE_PROFILES realtime,realtime-relay
 
 echo "── L3 deploy.sh routes / to another project's alias on proxy_net"

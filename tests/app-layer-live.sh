@@ -16,6 +16,7 @@
 #            variables on the backend: stopped at the layer check, after build and pull, before `down`, the
 #            stack serving · L10 💥 a restart policy with no healthcheck: same · L11 💥 a writable bind of the
 #            checkout: the staging deploy stops before `down` · L12 an empty layer: nothing about it printed
+#   step 9:  L13 standalone production by the README's commands (no deploy script): the layer service runs
 #
 #   tests/app-layer-live.sh [workdir]      about 15 minutes (builds the prod and staging images)
 #
@@ -107,13 +108,16 @@ check "L1 from backend/src, a bare docker compose sees the layer service (M13)" 
 
 # ── Shared infra ──
 docker network create proxy_net >/dev/null && docker network create data_net >/dev/null
-docker run -d --name lypg --network data_net --network-alias postgres -e POSTGRES_USER=app -e POSTGRES_PASSWORD=ly-pw-not-public \
+# Infra's postgres carries infra's project label, as a real one does (Compose project `infra`, decision S5):
+# since phase D step 6 a container answering `postgres` on data_net under any other owner stops the deploy (X35).
+docker run -d --name lypg --label com.docker.compose.project=infra --network data_net --network-alias postgres -e POSTGRES_USER=app -e POSTGRES_PASSWORD=ly-pw-not-public \
   -e POSTGRES_DB=lylive pgvector/pgvector:pg15 >/dev/null
 for _ in $(seq 30); do docker exec lypg pg_isready -U app >/dev/null 2>&1 && break; sleep 1; done
 docker exec lypg createdb -U app lylive_staging
 knob DATABASE_URL postgresql://app:ly-pw-not-public@postgres:5432/lylive
-cp "$A/.env.staging.example" "$A/.env.staging"
-sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgresql://app:ly-pw-not-public@postgres:5432/lylive_staging|' "$A/.env.staging"
+# Staging gets its own secrets and key pair (the runbook's step 2; X36, required since phase D step 6).
+( cd "$A" && ./oliva env init --staging >/dev/null 2>&1 ) || { echo "!! env init --staging failed" >&2; exit 1; }
+sed -i '/^DATABASE_URL=/d' "$A/.env.staging"; echo 'DATABASE_URL=postgresql://app:ly-pw-not-public@postgres:5432/lylive_staging' >> "$A/.env.staging"
 echo "GREETING=from-staging-env" >> "$A/.env.staging"
 
 echo "── L2 deploy.sh: the layer service runs in production; the backend reaches it"
@@ -238,6 +242,20 @@ echo "── L12 an empty layer: the deploy says nothing about it"
 printf 'services: {}\n' > "$A/compose.app.yml"
 ( cd "$A" && SKIP_PULL=1 timeout 1500 ./scripts/deploy.sh > "$WORK/l12.log" 2>&1 ); rc=$?
 check "L12 the deploy succeeds (rc $rc), no layer line before or after up" '(( rc == 0 )) && ! grep -qE "^>> layer|^   layer:" "$WORK/l12.log"'
+
+echo "── L13 standalone production (the README's commands, no deploy script): the layer service runs"
+( cd "$A" && ./scripts/down.sh > "$WORK/l13-down.log" 2>&1; ./scripts/down-staging.sh >> "$WORK/l13-down.log" 2>&1 )
+layer
+knob DATABASE_URL                                  # standalone: derived from POSTGRES_* by env init, like a new app
+( cd "$A" && ./oliva env init > "$WORK/l13-env.log" 2>&1 \
+  && OLIVA_STACK=prod docker compose $(./oliva compose-files prod) build > "$WORK/l13.log" 2>&1 \
+  && OLIVA_STACK=prod docker compose $(./oliva compose-files prod) up -d --wait --wait-timeout 300 >> "$WORK/l13.log" 2>&1 ); rc=$?
+STDC=(docker compose -f compose.base.yml -f compose.prod.yml -f compose.app.yml)   # project: the directory's name
+r="$(cd "$A" && from_backend "${STDC[@]}")"
+check "L13 up --wait (rc $rc); the backend reaches the layer service (\"$r\")" '(( rc == 0 )) && [[ "$r" == "pdf greeting=from-prod-env" ]]'
+check "L13 no data_net, no proxy_net: the standalone topology" '[[ -z "$(cd "$A" && "${STDC[@]}" ps -q | xargs -r docker inspect --format "{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}} {{end}}" | tr " " "\n" | grep -E "^(data_net|proxy_net)$")" ]]'
+st="$(cd "$A" && source scripts/lib/compose-files.sh && source scripts/lib/layer-guard.sh && layer_guard verify prod >/dev/null 2>&1; oliva_compose prod && layer_status "${OLIVA_COMPOSE[@]}" 2>&1)"
+check "L13 the layer's status line: \"$st\"" '[[ "$st" == *"layer: pdf healthy"* ]]'
 
 echo
 if (( FAILS )); then echo "app-layer-live: $FAILS FAILED (logs in $WORK)"; exit 1; fi
