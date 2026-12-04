@@ -2,8 +2,8 @@
 #
 # The environment contract of this checkout (docs/roadmap/epics/E-config-contract.md).
 #
-#   scripts/oliva/env.sh init            # create or repair .env: generate secrets, derive values
-#   scripts/oliva/env.sh check [--prod]  # read-only: is what Compose resolves a sound environment?
+#   scripts/oliva/env.sh init [--staging]  # create or repair .env: generate secrets, derive values
+#   scripts/oliva/env.sh check [--prod|--staging]  # read-only: is what Compose resolves a sound environment?
 #
 # `check` looks at the stack `docker compose` resolves here (dev: base + override, or
 # COMPOSE_FILE); --prod looks at the standalone production stack. Exits 1 on an error.
@@ -16,6 +16,11 @@
 #                      value. A healthy value is never rewritten.
 # It never prints a secret, and it keeps the previous file in .oliva/env.backup.
 #
+# Staging (since 1.14.0, X36): where .env.staging exists, `init` also gives staging secrets of its own
+# there (APP_SECRET, JWT_PASSPHRASE, the Mercure keys, the app's generated ones) and its own JWT key pair
+# in secrets/jwt-staging. A staging secret equal to production's is replaced. `init --staging` creates
+# .env.staging from .env.staging.example first. Without .env.staging, staging is left alone, and said.
+#
 # What each variable is comes from the manifests: scripts/oliva/env.manifest (Oliva's)
 # and ./env.manifest (the app's). Needs bash, awk, openssl and sha256sum; Docker only to
 # reach a JWT key that the container created as root.
@@ -27,6 +32,7 @@ require_repo_root
 
 ENV_FILE=".env"
 ENV_TEMPLATE=".env.example"
+ENV_BACKUP=".oliva/env.backup"
 # Tracked files that have carried secret values: their git history is where a passphrase
 # that still encrypts an existing key can come from.
 SECRET_HISTORY_FILES=(.env.backend .env.example backend/.env)
@@ -69,7 +75,7 @@ write_env() {
   rm -f "$kv"
   mkdir -p .oliva
   if [[ -f "$ENV_FILE" && "${FRESH:-0}" != 1 ]]; then
-    cp -p "$ENV_FILE" .oliva/env.backup; chmod 600 .oliva/env.backup
+    cp -p "$ENV_FILE" "$ENV_BACKUP"; chmod 600 "$ENV_BACKUP"
   fi
   cat "$tmp" > "$ENV_FILE"; rm -f "$tmp"
   chmod 600 "$ENV_FILE"
@@ -113,6 +119,8 @@ key_reencrypt() {
 # variable ever had in a tracked file (before 1.6.0 the committed one was the effective one).
 passphrase_candidates() {
   [[ -n "${1:-}" ]] && printf '%s\n' "$1"
+  # Staging's pair never had a passphrase in a tracked file (it exists since 1.14.0).
+  [[ "$ENV_FILE" == .env ]] || return 0
   git log --all -p --format= -- "${SECRET_HISTORY_FILES[@]}" 2>/dev/null \
     | sed -nE 's/^[+-]JWT_PASSPHRASE=//p' | sed -E 's/^"(.*)"$/\1/' | awk 'NF && !seen[$0]++'
 }
@@ -122,7 +130,11 @@ handle_jwt_passphrase() {
   local -a keys=() plan=() blocked=()
 
   if why="$(unhealthy "$current")"; then desired="$(generate "$rule")"; else desired="$current"; fi
-  for key in "${OLIVA_JWT_KEYS[@]}"; do [[ -e "$key" ]] && keys+=("$key"); done
+  # Staging: production's passphrase is not staging's (C7), whatever the file says.
+  if [[ -n "${PRODV[JWT_PASSPHRASE]:-}" && "$current" == "${PRODV[JWT_PASSPHRASE]}" ]]; then
+    desired="$(generate "$rule")"; why="was production's"
+  fi
+  for key in "${JWT_KEYS[@]}"; do [[ -e "$key" ]] && keys+=("$key"); done
 
   for key in "${keys[@]}"; do
     oliva_key_opens "$key" "$desired" && continue
@@ -139,8 +151,8 @@ handle_jwt_passphrase() {
     warn_later "JWT_PASSPHRASE not changed: no known passphrase opens ${blocked[*]}.
 !!   If the key is owned by root, Docker must be running for this command to reach it.
 !!   Otherwise the key is unusable as it is. To start over (logs every user out):
-!!     delete the key pair (private.pem and public.pem) and run ./oliva env init again;
-!!     ./oliva env init then generates a new pair."
+!!     delete the key pair (private.pem and public.pem) and run $INIT_CMD again;
+!!     it then generates a new pair."
     note JWT_PASSPHRASE "NOT changed (see below)"
     return 1
   fi
@@ -165,6 +177,9 @@ handle_jwt_passphrase() {
 # backend never started had none.
 JWT_DIR="secrets/jwt"
 JWT_LEGACY_DIR="backend/config/jwt"   # where dev kept it before 1.11.0
+JWT_KEYS=("${OLIVA_JWT_KEYS[@]}")     # where a private key can be (staging: its own directory only)
+INIT_CMD="./oliva env init"
+declare -A PRODV=()                   # staging pass: production's values (.env), never written
 
 # A directory the backend container created as root (older production stacks, or a
 # `docker compose up` that ran before this): give it back to the host user, through a
@@ -188,7 +203,7 @@ provision_jwt_keys() {
   local pass="${ENVV[JWT_PASSPHRASE]:-}"
   if [[ -e "$JWT_DIR/private.pem" ]]; then reclaim_dir "$JWT_DIR"; return 0; fi
   # A dev pair from before 1.11.0: move it, same keys, nobody is logged out.
-  if [[ -f "$JWT_LEGACY_DIR/private.pem" ]]; then
+  if [[ -n "$JWT_LEGACY_DIR" && -f "$JWT_LEGACY_DIR/private.pem" ]]; then
     reclaim_dir "$JWT_LEGACY_DIR"; mkdir -p "$JWT_DIR"; reclaim_dir "$JWT_DIR"
     mv "$JWT_LEGACY_DIR/private.pem" "$JWT_DIR/private.pem"
     [[ -f "$JWT_LEGACY_DIR/public.pem" ]] && mv "$JWT_LEGACY_DIR/public.pem" "$JWT_DIR/public.pem"
@@ -202,7 +217,7 @@ provision_jwt_keys() {
     OLIVA_PIN="$pass" openssl rsa -pubout -in "$JWT_DIR/private.pem" -passin env:OLIVA_PIN -out "$JWT_DIR/public.pem" 2>/dev/null
   ) || die "could not generate the JWT key pair in $JWT_DIR"
   chmod 600 "$JWT_DIR/private.pem"; chmod 644 "$JWT_DIR/public.pem"
-  note "$JWT_DIR" "key pair generated (encrypted with JWT_PASSPHRASE)"
+  note "$JWT_DIR" "key pair generated (encrypted with $ENV_FILE's JWT_PASSPHRASE)"
 }
 
 # ── Data volumes ─────────────────────────────────────────────────────────────────
@@ -336,21 +351,137 @@ cmd_init() {
   return $failed
 }
 
+# ── init: staging's own secrets (since 1.14.0, X36 of the friction log) ──────────────
+# Until 1.14.0 staging ran on production's APP_SECRET, JWT_PASSPHRASE, Mercure keys and key pair: a token
+# staging signed (seeded users, testers) was valid in production. Staging is set up where .env.staging
+# exists (decision S1 of phase D step 6); this pass never runs silently: it says what it did, or why not.
+# Checks around it (C7, C8): a staging secret equal to production's counts as unhealthy and is replaced;
+# a healthy value of staging's own is never rewritten; .env.staging and secrets/jwt-staging must be ignored
+# by git and never tracked; a secrets/jwt-staging that is a copy of production's pair stops it.
+_in_app_manifest() { awk -v n="$1" '!/^[[:space:]]*#/ && $1 == n && $3 != "share" { f = 1 } END { exit !f }' env.manifest 2>/dev/null; }
+
+cmd_init_staging() {
+  local create="${1:-0}" rows name slot kind rule why failed=0 bslot f
+  if [[ ! -f .env.staging ]]; then
+    if [[ "$create" != 1 ]]; then
+      echo "   staging: not set up here (.env.staging absent): left alone. To set it up: ./oliva env init --staging"
+      return 0
+    fi
+  fi
+  # C8: never committed. Checked before anything is written.
+  if git rev-parse --git-dir >/dev/null 2>&1; then
+    for f in .env.staging secrets/jwt-staging/private.pem; do
+      if git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+        die "$f is tracked by git: staging's secrets would be public from the next push. git rm --cached $f, rotate what it held, then run this again."
+      fi
+      git check-ignore -q "$f" || die "$f is not ignored by git: staging's secrets would be committed. Add it to .gitignore (Oliva's ignores .env.staging and secrets/), then run this again."
+    done
+  fi
+  # A copy of production's pair is not staging's own: re-encrypting it would hide that (C3).
+  if [[ -f secrets/jwt-staging/public.pem && -f secrets/jwt/public.pem ]] && cmp -s secrets/jwt-staging/public.pem secrets/jwt/public.pem; then
+    die "secrets/jwt-staging holds production's key pair (a copy of secrets/jwt): staging's tokens would be valid in production. Delete it (rm -r secrets/jwt-staging; staging's users log in again) and run this again. Nothing was written."
+  fi
+
+  bslot="$(oliva_slot backend)" || die "fix .oliva-app first."
+  [[ "$bslot" == custom ]] && export OLIVA_MANIFEST_SKIP_SLOTS="backend"
+  rows="$(oliva_manifest_rows)" || die "fix the manifest and run again."
+
+  # Production's values, to compare (never written). Then the same machinery on staging's files.
+  load_env .env
+  PRODV=(); for name in "${!ENVV[@]}"; do PRODV[$name]="${ENVV[$name]}"; done
+  ENV_FILE=".env.staging"; ENV_TEMPLATE=".env.staging.example"; ENV_BACKUP=".oliva/env.staging.backup"
+  JWT_DIR="secrets/jwt-staging"; JWT_LEGACY_DIR=""; JWT_KEYS=("secrets/jwt-staging/private.pem")
+  INIT_CMD="./oliva env init --staging"
+  REPORT=(); WARNINGS=(); CHANGED=(); FRESH=0
+  if [[ ! -f "$ENV_FILE" ]]; then
+    [[ -f "$ENV_TEMPLATE" ]] || die "$ENV_TEMPLATE not found: nothing to start staging from."
+    cp "$ENV_TEMPLATE" "$ENV_FILE"; chmod 600 "$ENV_FILE"; FRESH=1
+    info "$ENV_FILE created from $ENV_TEMPLATE"
+  fi
+  [[ -n "$(find "$ENV_FILE" -perm 600 2>/dev/null)" ]] || { chmod 600 "$ENV_FILE"; note "$ENV_FILE" "mode set to 600 (it holds secrets)"; }
+  load_env "$ENV_FILE"
+
+  # 1. Staging's own secrets: Oliva's (the backend's and the hub's) and the app's generated ones (S2).
+  while IFS=$'\t' read -r name slot kind rule; do
+    case "$kind" in
+      secret)
+        if [[ "$rule" == "-" ]]; then
+          _in_app_manifest "$name" && [[ -z "${ENVV[$name]+x}" ]] \
+            && note "$name" "NEEDS A VALUE in $ENV_FILE (a person provides it; production's too, if staging should share it)"
+          continue
+        fi
+        if [[ "$name" == JWT_PASSPHRASE ]]; then handle_jwt_passphrase "$rule" || failed=1; continue; fi
+        [[ "$rule" == same:* ]] && continue
+        if why="$(unhealthy "${ENVV[$name]:-}")"; then :
+        elif [[ "${ENVV[$name]}" == "${PRODV[$name]:-}" ]]; then why="was production's"
+        else continue; fi
+        env_set "$name" "$(generate "$rule")"; note "$name" "generated for staging ($why)" ;;
+      plain|derived|stateful)
+        # The app's other variables: staging sets its own (OD8-C); never copied from production.
+        if _in_app_manifest "$name" && [[ -z "${ENVV[$name]+x}" ]]; then
+          note "$name" "NEEDS A VALUE in $ENV_FILE (staging inherits nothing of production's unseen)"
+        fi ;;
+    esac
+  done <<< "$rows"
+  # 2. Values that must equal another (MERCURE_JWT_SECRET = MERCURE_PUBLISHER_JWT_KEY), staging's own.
+  local target
+  while IFS=$'\t' read -r name slot kind rule; do
+    [[ "$kind" == secret && "$rule" == same:* ]] || continue
+    target="${rule#same:}"
+    [[ "${ENVV[$name]:-}" == "${ENVV[$target]:-}" ]] && continue
+    env_set "$name" "${ENVV[$target]:-}"; note "$name" "= $target"
+  done <<< "$rows"
+  # 3. The database: a person provisions it (provision-postgres.sh); a placeholder is said, never guessed.
+  if [[ -z "${ENVV[DATABASE_URL]:-}" || "${ENVV[DATABASE_URL]}" =~ (\<[a-z_]+\>|your_|changeme) ]]; then
+    note DATABASE_URL "NEEDS staging's own database in $ENV_FILE (~/infra/scripts/provision-postgres.sh <app>_staging_db <app>_staging_user)"
+  fi
+
+  if (( ${#CHANGED[@]} )); then write_env; fi
+
+  # 4. Staging's key pair, once its passphrase is final.
+  if [[ "$bslot" == custom ]]; then
+    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=custom: compose.staging.yml mounts this directory)"; fi
+  else
+    (( failed )) || provision_jwt_keys
+  fi
+
+  echo "   staging ($ENV_FILE, $JWT_DIR):"
+  if (( ${#REPORT[@]} )); then printf '%s\n' "${REPORT[@]}"
+  else echo "   nothing to do: staging has secrets and a key pair of its own."; fi
+  if (( ${#WARNINGS[@]} )); then echo; printf '!! %s\n' "${WARNINGS[@]}" >&2; echo; fi
+  if (( ${#CHANGED[@]} )) && (( ! FRESH )); then
+    info "previous $ENV_FILE kept in $ENV_BACKUP. A running staging stack reads it when recreated: SKIP_PULL=1 ./scripts/deploy-staging.sh"
+  fi
+  return $failed
+}
+
 # ── check ────────────────────────────────────────────────────────────────────────
 cmd_check() {
   local stack=dev
+  local -a proj=()
   case "${1:-}" in
     --prod) stack=prod ;;
+    # Staging is its own project (<app>-staging, as deploy-staging.sh runs it): its production is <app>.
+    --staging) stack=staging; proj=(-p "$(basename "$PWD")-staging") ;;
     "") ;;
-    *) die "usage: scripts/oliva/env.sh check [--prod]" ;;
+    *) die "usage: scripts/oliva/env.sh check [--prod|--staging]" ;;
   esac
   # The stack's command from the one helper (scripts/lib/compose-files.sh).
-  oliva_compose "$stack" || die "cannot build the $stack stack's command"
+  oliva_compose "$stack" "${proj[@]}" || die "cannot build the $stack stack's command"
   env_check full "${OLIVA_COMPOSE[@]}"
 }
 
 case "${1:-}" in
-  init)  cmd_init ;;
+  init)
+    case "${2:-}" in
+      --staging) staging_create=1 ;;
+      "") staging_create=0 ;;
+      *) die "usage: scripts/oliva/env.sh init [--staging]" ;;
+    esac
+    rc=0
+    cmd_init || rc=$?
+    cmd_init_staging "$staging_create" || rc=1
+    exit $rc ;;
   check) shift; cmd_check "$@" ;;
   *) sed -n '3,20p' "$0"; exit 1 ;;
 esac

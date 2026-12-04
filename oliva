@@ -161,6 +161,15 @@ case "$cmd" in
     # production (a value equal to dev's, APP_ENV: dev, changes nothing in dev and flips production).
     lout="$( ( source scripts/lib/layer-guard.sh && { layer_guard doctor dev; layer_guard doctor prod 2>&1 >/dev/null; } ) 2>&1 | awk '!seen[$0]++' )" || true
     [[ -n "$lout" ]] && step "layer" sed 's/^!!/   !!/' <<< "$lout"
+    # X35 (scripts/lib/shared-names.sh): only where a shared network exists (a host), on the shared stack.
+    if docker network inspect data_net >/dev/null 2>&1 || docker network inspect proxy_net >/dev/null 2>&1; then
+      names_board() {
+        ( source scripts/lib/compose-files.sh && source scripts/lib/shared-names.sh \
+          && oliva_compose shared -p "$(basename "$PWD")" && shared_names_guard doctor "${OLIVA_COMPOSE[@]}" \
+          && echo "   ok: nothing else answers this app's names on the shared networks" ) 2>&1 | sed 's/^!!/   !!/'
+      }
+      step "names (shared networks)" names_board
+    fi
     # The default backend's own tooling: not a custom backend's (phase C), said once per check.
     custom_backend() { grep -qsx 'backend=custom' .oliva-app; }
     skip_custom() { echo "   SKIP (backend=custom: outside Oliva's net)"; }
@@ -267,7 +276,17 @@ case "$cmd" in
     step "colas" queue_board
     # Lo que Compose RESUELVE para cada servicio (no lo que dice el .env): secretos
     # faltantes/públicos, slots reemplazados. Informa; el exit code no corta a doctor.
-    env_board() { scripts/oliva/env.sh check || true; }
+    # Staging where it is set up here (.env.staging); a host running a staging project without the file
+    # cannot redeploy it (env check stops), and says so here first (C9 of E-backend-slot phase D step 6).
+    env_board() {
+      scripts/oliva/env.sh check || true
+      if [[ -f .env.staging ]]; then
+        echo "   staging (.env.staging):"
+        scripts/oliva/env.sh check --staging || true
+      elif [[ -n "$(docker ps -a --filter "label=com.docker.compose.project=$(basename "$PWD")-staging" -q 2>/dev/null)" ]]; then
+        echo "   !! a staging stack ($(basename "$PWD")-staging) runs on this host, but there is no .env.staging here: its next deploy stops → ./oliva env init --staging"
+      fi
+    }
     step "env" env_board
     step "deps due" scripts/oliva/deps.sh due
     # Acciones de UPGRADING.md sin guard que esta máquina no reconoció (./oliva ack).

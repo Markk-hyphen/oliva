@@ -50,7 +50,7 @@ oracle() {   # oracle missing|docker COMPOSE...
   echo "$n"
 }
 echo "── this checkout's stacks (a default app)"
-d0="$(cutapp default)"; ( cd "$d0" && ./oliva init "Default App" >/dev/null 2>&1 && touch .env.staging )
+d0="$(cutapp default)"; ( cd "$d0" && ./oliva init "Default App" >/dev/null 2>&1 && ./oliva env init --staging >/dev/null 2>&1 )
 for i in 0 1 2 3; do
   read -ra C <<< "${STACKS[$i]}"
   a="$(cd "$d0" && "${C[@]}" config 2>/dev/null | binds_awk)"; j="$(cd "$d0" && "${C[@]}" config --format json 2>/dev/null | jq '[.services[] | (.volumes // [])[] | select(.type=="bind")] | length')"
@@ -88,7 +88,7 @@ mv "$d0/gateway/app.d.off" "$d0/gateway/app.d"
 ( cd "$d0" && docker compose -p bmtest down >/dev/null 2>&1; docker rmi -f bmtest-gateway:dev >/dev/null 2>&1 )
 
 echo "── a custom birth: the backend slot's dev file it writes (compose/backend/dev.yml)"
-d1="$(cutapp custom)"; ( cd "$d1" && ./oliva init "Custom App" --backend=custom >/dev/null 2>&1 && touch .env.staging )
+d1="$(cutapp custom)"; ( cd "$d1" && ./oliva init "Custom App" --backend=custom >/dev/null 2>&1 && ./oliva env init --staging >/dev/null 2>&1 )
 check "the dev stack resolves (valid YAML, every profile)" '( cd "$d1" && docker compose --profile "*" config -q )'
 # Since 1.14.0 a custom birth writes compose/backend/dev.yml only: every other slot's dev file is left
 # exactly as Oliva ships it (R2: slots never edit each other's files).

@@ -28,6 +28,7 @@ source "$(dirname "$0")/lib/backend-guard.sh"
 source "$(dirname "$0")/lib/bind-guard.sh"
 source "$(dirname "$0")/lib/layer-guard.sh"
 source "$(dirname "$0")/lib/compose-layout.sh"
+source "$(dirname "$0")/lib/shared-names.sh"
 assert_not_staging_name "$APP_NAME"
 assert_project_owned_here "$STAGING_PROJECT"
 
@@ -96,14 +97,21 @@ fi
 # broker, so the staging worker consumed production's messages (measured in the queue-slot
 # epic). Production's configuration is resolved to compare: no container is touched.
 echo ">> queue check"
-PROD_CONFIG="$(oliva_compose shared -p "$APP_NAME" && "${OLIVA_COMPOSE[@]}" config 2>/dev/null)" || PROD_CONFIG=""
+# Fail closed (phase D step 6): until 1.14.0 a production that did not resolve skipped this comparison, and
+# staging went on, possibly on production's vhost. env check already stops on it; this is the second lock.
+if ! PROD_CONFIG="$(oliva_compose shared -p "$APP_NAME" && "${OLIVA_COMPOSE[@]}" config 2>/dev/null)" || [[ -z "$PROD_CONFIG" ]]; then
+  echo "!! STAGING DEPLOY ABORTED: production's configuration (project $APP_NAME) does not resolve, so staging cannot be compared with it. Nothing was stopped." >&2
+  echo "!! Fix production's first (./oliva env check), then: SKIP_PULL=1 ./scripts/deploy-staging.sh" >&2
+  exit 1
+fi
 queue_ok=1
 queue_guard "${COMPOSE[@]}" || queue_ok=0
 realtime_guard "${COMPOSE[@]}" || queue_ok=0
-if [[ -n "$PROD_CONFIG" ]]; then queue_guard_staging "$PROD_CONFIG" "${COMPOSE[@]}" || queue_ok=0; fi
+queue_guard_staging "$PROD_CONFIG" "${COMPOSE[@]}" || queue_ok=0
 build_guard "${COMPOSE[@]}" || queue_ok=0
 backend_card_guard "${COMPOSE[@]}" || queue_ok=0
 bind_guard "${COMPOSE[@]}" || queue_ok=0
+shared_names_guard deploy "${COMPOSE[@]}" || queue_ok=0
 if (( ! queue_ok )); then
   echo "!! STAGING DEPLOY ABORTED (see above). Nothing was stopped." >&2
   exit 1

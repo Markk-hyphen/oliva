@@ -347,7 +347,8 @@ adopt_layout_plan() {
     (( have_ovr )) && continue
     while IFS=$'\t' read -r kind id; do
       name="${id#"$tk".}"; name="${name%%.*}"
-      if git show "$AL_PRE:$ovr" | _al_block /dev/stdin "$tk" "$name" | grep -q .; then
+      # Captured, never piped into grep -q (X37: under pipefail a reader that stops early can report false).
+      if [[ -n "$(git show "$AL_PRE:$ovr" | _al_block /dev/stdin "$tk" "$name")" ]]; then
         if [[ "$kind" == ADD ]] && ! grep -q "^$tk\.$name\(\.\|	\)" "$AL_WORK/oo.canon"; then echo "$tk $name" >> "$AL_WORK/top"; continue; fi
       fi
       _al_stop "top-level $tk.$name: changed against Oliva's: decide by hand"
@@ -355,7 +356,7 @@ adopt_layout_plan() {
   done
   [[ -f "$AL_WORK/top" ]] && sort -u -o "$AL_WORK/top" "$AL_WORK/top"
   for s in "${added_svcs[@]:+${added_svcs[@]}}"; do
-    _al_block "$ovr_text" services "$s" | grep -qE '(^|[[:space:]:,\[{])[&*][A-Za-z0-9_-]+|<<:' \
+    grep -qE '(^|[[:space:]:,\[{])[&*][A-Za-z0-9_-]+|<<:' <<< "$(_al_block "$ovr_text" services "$s")" \
       && _al_stop "$s: its block uses a YAML anchor or alias, which does not resolve once copied out of the file it was defined in. Write it out in full in compose.override.yml by hand, commit, and run this again"
   done
   (( ${#AL_STOP[@]} )) && return 1
@@ -450,7 +451,7 @@ _al_prove() {
     (( ${#AL_DIFF[@]} > 20 )) && AL_STOP+=("    … $(( ${#AL_DIFF[@]} - 20 )) more")
   fi
   if (( ${#AL_KEEP[@]} )); then
-    _al_say "keep      compose.app.yml (yours since the crossing: $(printf '%s\n' "${AL_KEEP[@]}" | sed 's/^[a-z]*: //' | sort -u | head -5 | tr '\n' ' '))"
+    _al_say "keep      compose.app.yml (yours since the crossing: $(printf '%s\n' "${AL_KEEP[@]}" | sed 's/^[a-z]*: //' | sort -u | sed -n '1,5p' | tr '\n' ' '))"
   fi
   return 0
 }
@@ -497,7 +498,7 @@ _al_write_backend() {
     echo "# dev-only ones in compose.override.yml."
     echo "services:"
     for s in $AL_BACKEND_SERVICES; do
-      _al_block "$AL_WORK/override.pre" services "$s" | grep -q . || continue
+      [[ -n "$(_al_block "$AL_WORK/override.pre" services "$s")" ]] || continue
       _al_block "$AL_WORK/override.pre" services "$s"; found+=("$s")
     done
   } > "$out"

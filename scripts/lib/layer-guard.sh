@@ -28,11 +28,14 @@ LG_DATA="scripts/oliva/layer-data.txt"
 # _lg_flatten: a normalized `config` (YAML) on stdin → one line per scalar, "path<TAB>value", the path
 # joined with "." and list items as "[n]". A block scalar (|, >) is one value, its lines joined. The shape Compose
 # prints (2.26 to v5: sorted keys, two-space indent, flow only for {} [] null) is all it has to read.
+# `_lg_flatten raw` keeps each scalar as printed (quotes and escapes), for a caller that decodes it exactly
+# (env-check.sh compares values with secrets: `x\y` printed plain and `"x\\y"` are the same value).
 _lg_flatten() {
-  awk '
+  awk -v raw="${1:-0}" '
     function lead(s,   n) { n = match(s, /[^ ]/); return n ? n - 1 : length(s) }
     function path(d,   i, p) { p = K[1]; for (i = 2; i <= d; i++) p = p "." K[i]; return p }
     function unq(v,   q) {
+      if (raw == "raw") return v
       q = substr(v, 1, 1)
       if (length(v) >= 2 && (q == "\"" || q == SQ) && substr(v, length(v), 1) == q) v = substr(v, 2, length(v) - 2)
       return v
@@ -189,7 +192,9 @@ _lg_oliva_vars() {
   } | sort -u
 }
 
-_lg_app_vars() { awk '!/^[[:space:]]*#/ && NF { print $1 }' env.manifest 2>/dev/null | sort -u; }
+# A `share` row (env-check.sh) never widens the allowlist: it lets a service of the app receive one of Oliva's
+# secrets, it does not make the variable the app's.
+_lg_app_vars() { awk '!/^[[:space:]]*#/ && NF && $3 != "share" { print $1 }' env.manifest 2>/dev/null | sort -u; }
 
 # _lg_text_rules <file> <strict 0|1>: rules read from the layer's text. `env_file` is folded into
 # `environment` by `config` (M14), and `!reset`/`!override` leave no trace there either.

@@ -18,6 +18,8 @@
 #   [env]         el entorno que Compose resuelve es sano: ningún secreto faltante, placeholder
 #                 o públicamente conocido, ninguno en un archivo trackeado ni en el frontend
 #                 (scripts/lib/env-check.sh). Fix habitual: ./oliva env init
+#                 Since 1.14.0 also, where .env.staging exists, the staging stack: its own secrets and
+#                 key pair (not production's), every app variable set there, its own database
 #   [queue]       messages routed to an asynchronous transport have a worker to consume them
 #                 (profile `queues`), or OLIVA_QUEUE_CONSUMER=external says they are consumed
 #                 elsewhere (scripts/lib/queue-guard.sh). Not to be confused with prod-worker.
@@ -46,6 +48,9 @@
 #   [tests]       `oliva-test` in the dev backend (the contract's Tests hook, since 1.13.0; the
 #                 default's runs PHPUnit, preparing the test database when a test boots the kernel).
 #                 Absent: WARN "no tests declared". Was `phpunit`: OLIVA_VERIFY_SKIP=phpunit still skips it
+#   [names]       X35 (since 1.14.0, scripts/lib/shared-names.sh): on the shared and staging stacks, no other
+#                 project's container answers a name they resolve on data_net/proxy_net. SKIP when this
+#                 machine has no shared network
 #   [conformance] backend=custom only (1.13.0): the ./oliva conformance verdict for the prod image just
 #                 built. PASS conformant, FAIL a mandatory clause failed, WARN not tested for this image
 #
@@ -74,6 +79,7 @@ source "$(dirname "$0")/../lib/bind-guard.sh"
 source "$(dirname "$0")/../lib/compose-files.sh"
 source "$(dirname "$0")/../lib/layer-guard.sh"
 source "$(dirname "$0")/../lib/compose-layout.sh"
+source "$(dirname "$0")/../lib/shared-names.sh"
 require_repo_root
 # The two stacks verify checks, from the one helper (scripts/lib/compose-files.sh): dev as a bare
 # `docker compose up` resolves it (the app's dev-only file included), and production standalone.
@@ -110,7 +116,19 @@ step_default() {
 
 be() { "${DEV[@]}" exec -T backend "$@"; }
 
-do_env()        { env_check full "${DEV[@]}"; }
+# Staging too where it is set up here (.env.staging): until 1.14.0 only deploy-staging.sh checked it, on the
+# host, so a staging on production's secrets (X36) or an app variable it lacked was found at deploy time.
+do_env() {
+  local rc=0
+  env_check full "${DEV[@]}" || rc=1
+  if [[ -f .env.staging ]]; then
+    local -a stg=()
+    echo "staging (.env.staging):"
+    oliva_compose staging -p "$(basename "$PWD")-staging" && stg=("${OLIVA_COMPOSE[@]}")
+    env_check full "${stg[@]}" || rc=1
+  fi
+  return $rc
+}
 # Static, before `up`: an app that routes messages and runs no worker fails every dispatch
 # in dev too (no broker either). Same check the deploys abort on.
 do_queue() {
@@ -221,6 +239,19 @@ do_layer() {
   prod="$LG_SUMMARY"; (( LG_WARN )) && STEP_WARN=1
   if (( rc == 0 )) && [[ -z "$dev$prod" ]]; then LAYER_EMPTY=1; return 0; fi
   (( rc == 0 )) && echo "layer: dev ${dev:-nothing}; prod ${prod:-nothing}"
+  return $rc
+}
+# X35 (lib/shared-names.sh): the shared and staging stacks, where the shared networks exist on this machine
+# (a host, or a dev machine running the simulation); SKIP otherwise, said.
+do_names() {
+  local rc=0 any=0
+  docker network inspect data_net >/dev/null 2>&1 || docker network inspect proxy_net >/dev/null 2>&1 \
+    || { echo "names: no shared network (data_net, proxy_net) on this machine: nothing to collide with"; NAMES_SKIP=1; return 0; }
+  oliva_compose shared -p "$(basename "$PWD")" && { any=1; shared_names_guard verify "${OLIVA_COMPOSE[@]}" || rc=1; }
+  if [[ -f .env.staging ]]; then
+    oliva_compose staging -p "$(basename "$PWD")-staging" && { shared_names_guard verify "${OLIVA_COMPOSE[@]}" || rc=1; }
+  fi
+  (( any )) || rc=1
   return $rc
 }
 do_worker_mode() {
@@ -382,6 +413,9 @@ step prod-build  do_prod_build
 step gate        do_gate
 step layer       do_layer
 (( LAYER_EMPTY )) && RESULTS[-1]="SKIP  layer (compose.app.yml adds nothing)"
+NAMES_SKIP=0
+step names       do_names
+(( NAMES_SKIP )) && RESULTS[-1]="SKIP  names (no shared network on this machine)"
 step_default prod-worker do_prod_worker
 if [[ "$BACKEND_SLOT" == custom ]]; then RESULTS+=("SKIP  ci-build (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
 elif fork_has_extensions; then step ci-build do_ci_build

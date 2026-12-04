@@ -49,7 +49,7 @@ ec() { run "$1" "$2" "env_check full $(stack "$3")"; }
 
 d="$(cutapp default)"; ( cd "$d" && ./oliva init "Gw App" >/dev/null 2>&1 )
 c="$(cutapp custom)";  ( cd "$c" && ./oliva init "Gw Custom" --backend=custom >/dev/null 2>&1 )
-for a in "$d" "$c"; do cp "$a/.env.staging.example" "$a/.env.staging"; profiles "$a" ""; cp "$a/.env" "$a/.env.orig"; done
+for a in "$d" "$c"; do ( cd "$a" && ./oliva env init --staging >/dev/null 2>&1 ); profiles "$a" ""; cp "$a/.env" "$a/.env.orig"; done
 reset_env() { cp "$1/.env.orig" "$1/.env"; }
 # Shared infra and staging have no local database: point it outside, as their runbooks say.
 EXTDB='postgresql://app_user:s3cr3t-not-public@postgres:5432/app_db'

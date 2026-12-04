@@ -55,6 +55,14 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   with it. Kept, the old override is loaded silently by a bare `docker compose` next to the new
   files; your edits are carried from history either way.
 
+- [host, guard: env] **Where staging runs** (a host with `.env.staging`): `./oliva env init`, then
+  `SKIP_PULL=1 ./scripts/deploy-staging.sh`. Until 1.14.0 staging ran on production's `APP_SECRET`,
+  `JWT_PASSPHRASE`, Mercure keys and JWT key pair, so a token staging signed was valid in production.
+  `env init` gives staging its own, in `.env.staging` and `secrets/jwt-staging` (staging's users log in
+  again). Also set in `.env.staging` every variable of the app's `env.manifest` (and what
+  `compose.app.yml` interpolates), even to production's value: staging no longer inherits them unseen.
+  Until then `env check --staging`, `verify`, `doctor` and the staging deploy (before `down`) say which.
+
 **What changed**
 
 - The compose layout (phase D of the backend slot). `scripts/lib/compose-files.sh` builds every
@@ -66,6 +74,16 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   `scripts/oliva/compose-layout.sha256`: an edit there (git can carry one with no conflict) is red.
 - `sync.sh start` labels a conflict in an old compose file `[LAYOUT]` and names `init --adopt`.
 - `compose.app.yml` is an identity path: a sync keeps the app's.
+- `env check` reads each of the app's manifest rows on the service its SLOT names, and refuses a value of
+  an app's service (or of the frontend, gateway, hub) that equals or contains one of Oliva's secrets, under
+  any name and anywhere in the service, and a bind of `./secrets`, unless a `share` row declares it.
+- Staging's own secrets and key pair (X36): `env init` (`--staging` creates `.env.staging`),
+  `compose.staging.yml` mounts `secrets/jwt-staging`; `env check --staging`; staging checked against
+  production (secrets, the app's variables, the database), failing closed when production does not resolve.
+- `scripts/lib/shared-names.sh` (X35): on shared infra, another project's container answering a name this
+  stack resolves (its database and broker hosts, `MERCURE_URL`, the gateway's upstreams, the app's services)
+  stops the deploys before `down`; `verify` step `names`, a `doctor` line. Infra's project: `infra`, or
+  `OLIVA_INFRA_PROJECT` in `.env`.
 
 ## 1.13.2 — 2026-12-03
 

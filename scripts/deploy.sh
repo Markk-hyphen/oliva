@@ -23,6 +23,7 @@ source "$(dirname "$0")/lib/backend-guard.sh"
 source "$(dirname "$0")/lib/bind-guard.sh"
 source "$(dirname "$0")/lib/layer-guard.sh"
 source "$(dirname "$0")/lib/compose-layout.sh"
+source "$(dirname "$0")/lib/shared-names.sh"
 assert_not_staging_name "$APP_NAME"
 assert_project_owned_here "$APP_NAME"
 
@@ -136,6 +137,12 @@ fi
 # Bind mounts (lib/bind-guard.sh, since 1.13.0): a missing source fails the `up` below, after
 # `down` (long syntax), or becomes a root-owned directory hiding the image's files (short syntax).
 if ! bind_guard "${COMPOSE[@]}"; then
+  echo "!! DEPLOY ABORTED (see above). Nothing was stopped: the current stack is still running." >&2
+  exit 1
+fi
+# Names on the shared networks (lib/shared-names.sh, X35): another project's container answering one of the
+# names this stack resolves there would take its connections, depending only on how the networks sort.
+if ! shared_names_guard deploy "${COMPOSE[@]}"; then
   echo "!! DEPLOY ABORTED (see above). Nothing was stopped: the current stack is still running." >&2
   exit 1
 fi

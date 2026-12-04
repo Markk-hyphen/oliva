@@ -255,6 +255,73 @@ probes of M9, M14, M15, M19). Not re-run unless a step changes what they measure
   name, infra's own `postgres` (allowed), a pre-1.9.0 frontend alias on `proxy_net`, production and its staging. Each
   red or green as it should; any case the static check cannot see is written down with what covers it.
 
+**Step 6 — decisions and plan (with the maintainer, 2026-12-04, after reading the code).** Decisions:
+- **S1 `env init` and staging:** staging is touched only where `.env.staging` exists; `./oliva env init --staging`
+  creates it from `.env.staging.example`. The maintainer asked for **checks around this**, so that skipping it can
+  never fail silently: see C1–C9.
+- **S2 the app's `gen:` secrets** get a staging value of their own too (else OD8-C stops the deploy and the app
+  copies production's, which X36 forbids). `-` and `plain` rows: "needs a value in .env.staging", never copied.
+- **S3 by value: equal, or contained when the secret has 16+ characters** (refines OD10-5: a hand-built
+  `postgresql://u:${POSTGRES_PASSWORD}@…` is not equal to anything). Only healthy values are compared (missing,
+  placeholder, publicly known: not secrets). **Repeated values** are a case of their own: `MERCURE_JWT_SECRET` equals
+  `MERCURE_PUBLISHER_JWT_KEY` by design (`same:`), and a derived value contains its sources. Rule: a `share` covers
+  every Oliva secret whose value equals, or is contained in, the shared variable's value, and **says which**
+  ("sharing MERCURE_JWT_SECRET also gives MERCURE_PUBLISHER_JWT_KEY: same value"); a message names every secret a
+  value matches. The value is searched in the **whole resolved block** of the service (environment, command,
+  entrypoint, labels, healthcheck, build args), not only `environment`.
+- **S4** a service of `compose.override.yml` (dev only) receiving an Oliva secret: announced (`!`), not an error; in
+  `compose.app.yml`: error. Oliva's `frontend`, `gateway` and `realtime` (except its own key) get the value check too.
+- **S5 X35's allowed owner** of `postgres`/`rabbitmq` on `data_net`: the Compose project `infra` (data, in
+  `layer-data.txt`; a host overrides it with `OLIVA_INFRA_PROJECT` in `.env`). Two owners of one name: red, always.
+  A container with no project label is another owner (N6), so the simulation runs its `postgres` as project `infra`.
+
+Found reading the code (not in the step's text): `env_check` opens the JWT key at a fixed path (`secrets/jwt`) with
+the resolved passphrase: in staging that is a false red → the key directory is read from the resolved mount of
+`/app/config/jwt`. `_fix`/`FILEV` read `.env` only: in staging a value correctly coming from `.env.staging` would be
+reported as "overridden" → the stack's env files. `env.sh init` is wired to `.env` and `secrets/jwt` → parametrized.
+The parser refuses an unknown KIND and a NAME that is a path (`secrets/jwt … share`) → both accepted for `share`;
+`env init` skips `share` rows; a `share` row never widens `layer-guard`'s allowlist. A custom backend needs
+`secrets/jwt-staging` created empty (`create_host_path: false`). Staging's mount goes on the four services that mount
+the pair (`migrate` has none).
+
+Checks around S1 (C1–C9), each with its 💥:
+- **C1** the staging stack's `env check` without `.env.staging`: an error naming `./oliva env init --staging` (today
+  Compose's own "file not found").
+- **C2** each Oliva secret of staging (backend, realtime rows; the app's `gen:` rows) **absent** from `.env.staging`
+  (it would inherit production's), equal to production's, missing, a placeholder or public: error → `env init`.
+- **C3** `secrets/jwt-staging` missing; staging's passphrase not opening it; **the same key pair as production's**
+  (public keys compared: not secret, never printed): error.
+- **C4** in the staging `config`, every service that mounts `/app/config/jwt` mounts `secrets/jwt-staging`; one still
+  on `secrets/jwt` (a layer or an edited overlay): error.
+- **C5** staging's `DATABASE_URL` resolving to production's host and database: error (staging on production's data;
+  the vhost has its check, the database had none).
+- **C6** OD8-C: an app variable (app manifest, or interpolated by `compose.app.yml`) that `.env.staging` does not
+  set: error naming it.
+- **C7** `env init` treats a staging secret **equal to production's** as unhealthy and replaces it (the host path of
+  X36: today's `.env.staging` inherits); idempotent otherwise (a healthy value is never rewritten); backup in
+  `.oliva/env.staging.backup`; the passphrase change re-encrypts `secrets/jwt-staging` (same pair).
+- **C8** `env init` says what it did with staging on every run (`staging: not set up here (.env.staging absent)` or
+  the list); `.env.staging` mode 600 and git-ignored (`git check-ignore`), or error.
+- **C9** `doctor` and `verify` run the staging check when `.env.staging` exists (today only the deploy does); a host
+  whose Docker has a `<app>-staging` project and no `.env.staging`: `doctor` says so.
+- **Fail closed:** `deploy-staging.sh` stops when production's `config` does not resolve (C2, C5 and the vhost check
+  need it).
+
+X35 (OD10-6, S5): from `docker inspect` of the containers on each shared network a service of this stack joins
+(`DNSNames`, `Aliases`, the project label), the names this stack resolves (hosts of `DATABASE_URL`, `RABBITMQ_DSN`,
+`MERCURE_URL`, the gateway's upstreams, the layer's services): a name of this stack's own registered there by another
+owner, or an infra name with an owner other than the allowed one or with two owners → red. An engine without
+`DNSNames` (Docker < 25): red, never "passed". `doctor`, `verify` (shared and staging stacks, when the shared networks
+exist on this host), the deploys before `down`.
+
+Tests for S3 (the maintainer: "check that every case works, repeated values included"): equality and containment
+each alone; a secret under 16 characters contained in a longer value (silent) and equal (red); a layer value
+contained in a secret (silent); `same:` pair with one shared (covered, announced) and with none (red, both named);
+`DATABASE_URL` shared (its password covered) and only `POSTGRES_PASSWORD` shared while the service gets
+`DATABASE_URL` (red); two unrelated secrets set to one value by hand (both named); a secret in `command`, a label, a
+healthcheck, a build arg; quotes and `$$`; placeholder, public and empty secrets (never matched); `env_file: .env` in
+the dev-only file (announced); output grepped for every secret value and every 8-character substring of one.
+
 **Step 7 — CI and the audit.**
 - OD9 1–9; `./oliva compose-files --github-env` (N4); OD4-C in `deps.sh scan-images`/`audit`.
 - Proof: the branch's `workflow_dispatch` run green, `app-layer` exercising a real layer, both Compose ends.
@@ -391,7 +458,7 @@ during execution and not foreseen by the plan. This section is deleted (folded i
   service changes); O5 measured N7's custom half: the old `sync.sh` leaves the app without `compose/backend/dev.yml`
   while `compose.yaml` includes it (step 5).
 
-**Step 5** (this commit): the migration, `init --adopt` and the guard `compose-layout`.
+**Step 5** (`b343284`): the migration, `init --adopt` and the guard `compose-layout`.
 - What: `scripts/oliva/adopt-layout.sh` (the crossing found on the first-parent history; Oliva's base and version
   from `oliva-upstream`; the app's old dev deltas from canonical configs; added services copied as written, changes to
   Oliva's services in five families as resolved lines; every other case a named stop; the result built in a scratch
@@ -422,3 +489,33 @@ during execution and not foreseen by the plan. This section is deleted (folded i
   an adopted app whose old file came back; adopt resolves `config` with empty env files, so a copy of a real app
   under its own directory name shares the real dev stack's project (and volumes) — copies are renamed before `up`.
   `init --help` printed a line of code (a fixed line range under a grown header: now up to `set -euo`).
+
+**Step 6** (this commit): environment per service, `share`, staging's own secrets (X36), X35's check.
+- What: `env_check` reads each row on the service its SLOT names (M16 flipped); the `share` KIND (app manifest only,
+  a variable or a `secrets/` path, VALUE `-`); Oliva's secrets searched by value in the whole resolved block of every
+  app service and of `frontend`/`gateway`/`realtime` (S3: equal, or contained at 16+ characters; healthy values only;
+  a cover says what else it gives); binds of `./secrets` (or an ancestor); dev-only file announced, not refused (S4);
+  the JWT key directory read from the resolved mount. Staging: `env init` (`--staging` creates) writes staging's
+  secrets into `.env.staging` (mode 600, never tracked) and its pair into `secrets/jwt-staging`, mounted by
+  `compose.staging.yml` on the four services; `_ec_staging_checks` (C1–C6, C3 the copied pair), failing closed when
+  production's config does not resolve; `deploy-staging.sh` runs `queue_guard_staging` always. X35:
+  `scripts/lib/shared-names.sh` in both deploys before `down`, `verify` step `names`, `doctor`; infra's project as
+  data (`layer-data.txt`, `OLIVA_INFRA_PROJECT`). `verify`/`doctor` check staging where `.env.staging` exists (C9).
+  UPGRADING `[host, guard: env]`. CI rule: 4 pipes of `adopt-layout.sh` (step 5) fixed.
+- Why: OD10-5/6, OD8, S1–S5 and C1–C9 above (the maintainer's decisions of 2026-12-04); X36; X35; step 2's fail-open.
+- Proven: `tests/env-secrets.sh` 84/84 (P, M, V incl. repeated values, D, B, I, S, C9; every output searched for each
+  secret and each 8-character substring of one: none, with a planted control found); 24/24 mutants killed, each by
+  its own case; `tests/staging-secrets-live.sh` (the simulation, real deploys): a token signed by staging's backend
+  INVALID in production and the reverse, controls VALID; each hub refuses the other's key; staging on production's
+  `APP_SECRET`, and on a copied pair, abort before `down` with staging serving; another project's `pdf` on `data_net`
+  stops `deploy.sh` before `down`; no secret fragment in 1439 lines of deploy output (22/22). `tests/shared-names-live.sh`
+  22/22 (the app sorting before and after `data_net`). Suites green: layer-guard, custom-guards, gateway-upstreams,
+  compose-layout, slot-ownership, init-custom, bind-mounts, image-identity, adopt-layout, sync-slot-rule.
+  Not run: verify-slot (step 9), a real host. Not testable here: Docker < 25 (no DNSNames) → the guard turns red by
+  construction (`docker inspect` template fails: "not checked, so not passed").
+- Found during execution: with the realtime profile off, `realtime` was not "this stack's", so another project's
+  `realtime` answering `MERCURE_URL` passed (Oliva's service names now always count); `IFS=$'\t'` collapses an empty
+  field (a container with no project label shifted the columns: `|` separator); the share suggestion listed both
+  rows of a `same:` pair (one row per distinct value now); the step-5 `adopt-layout.sh` carried 4 pipes the CI rule
+  forbids (caught by running the CI check locally); `bind-mounts`/`gateway-upstreams` set staging up by copying the
+  example, which C2 now refuses (they use `env init --staging`).

@@ -43,3 +43,8 @@ var MESSENGER_TRANSPORT_DSN
 
 reserved postgres
 reserved rabbitmq
+
+# infra-project NAME  the Compose project of the shared infra (~/infra): the only owner allowed to answer to a
+#                     reserved name on data_net (X35, lib/shared-names.sh). A host whose infra runs under another
+#                     project name sets OLIVA_INFRA_PROJECT in its .env.
+infra-project infra
