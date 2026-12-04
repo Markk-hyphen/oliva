@@ -11,6 +11,10 @@
 #
 # Exit 0 every assertion held, 1 otherwise. Oliva's own test: a project path, never in an app.
 set -uo pipefail
+# A COMPOSE_* exported by the caller (CI's workflow exports COMPOSE_PROJECT_NAME for every job) changes what the
+# stacks resolve: on 2.26.0 it wins over -p when interpolating ${COMPOSE_PROJECT_NAME} (measured in step 7's
+# first branch run). This suite's apps are named by their -p only.
+unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES OLIVA_STACK
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
@@ -132,7 +136,7 @@ SVC='  x:
     networks: [app_network]'
 refuse R1 prod "x: container_name in compose.app.yml: global to the Docker daemon" "services:
 $SVC
-    container_name: x"
+    container_name: fixed-name"
 refuse R2 prod "x: network_mode in compose.app.yml takes it out of the app's network" 'services:
   x:
     image: busybox:1.36
@@ -299,7 +303,7 @@ $SVC
     restart: unless-stopped"
 dev O4 1 "x: container_name in compose.override.yml" "services:
 $SVC
-    container_name: x"
+    container_name: fixed-name"
 dev O5 1 "backend: image: on Oliva's building service in compose.override.yml" 'services:
   backend:
     image: alpine:3.20'

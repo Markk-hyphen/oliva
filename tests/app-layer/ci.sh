@@ -98,6 +98,10 @@ check() {
   echo "   $out"
 
   step "💥 a crash-looping service with a restart policy and no healthcheck: refused by the layer step"
+  # Its image on the host first, as a deploy has it (the check runs after the pull): without it the image's own
+  # HEALTHCHECK cannot be known, and the rule announces instead of refusing (OD4-B, M14). Missed locally, where
+  # busybox was cached; the first branch run caught it.
+  docker pull -q busybox:1.36 >/dev/null
   cp compose.app.yml compose.app.yml.ok
   cat >> compose.app.yml <<'Y'
   crash:

@@ -550,3 +550,12 @@ during execution and not foreseen by the plan. This section is deleted (folded i
   checks the mutation happened); step 6's staging messages said "set … in .env" (production's file).
   Not run here: Compose v5 (downloading it to a side plugin directory was refused by the sandbox): the
   `compose-ends` job is the proof, on the branch's run.
+- The branch's first `workflow_dispatch` (run 47398841802, 2026-12-04): 13 of 16 jobs green on the first try,
+  `tests` building from the derived targets included. Red, all three in the new tests, none a guard letting
+  something through: (1) `layer-guard.sh` G1 on 2.26.0: the workflow exports `COMPOSE_PROJECT_NAME`, and on
+  2.26.0 it wins over `-p` when interpolating `${COMPOSE_PROJECT_NAME}` (the guard rightly refused the
+  resulting `oliva-ci-pdf:staging`; the suite now unsets `COMPOSE_*`); (2) R1/O4 on the runner's Compose: it
+  validates `container_name` against `[a-zA-Z0-9][a-zA-Z0-9_.-]+`, so `x` no longer resolves (a valid name
+  now); (3) `app-layer`'s first 💥: `busybox:1.36` not on the runner, so the image's own HEALTHCHECK could not
+  be known and the rule announced instead of refusing, as designed (OD4-B, M14: a deploy checks after the
+  pull); locally the image was cached. The script now pulls it first, as a deploy would.
