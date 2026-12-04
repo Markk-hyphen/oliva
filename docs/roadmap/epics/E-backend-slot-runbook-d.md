@@ -534,7 +534,7 @@ during execution and not foreseen by the plan. This section is deleted (folded i
   pulled by reference, built by name when present through the daemon's socket, a moving reference announced,
   an unreadable layer a failure). `tests/ci-helpers.sh`. `env-check`: staging's fixes name `.env.staging`.
 - Why: OD9 1–8, OD4-C, N4. OD9-9 (the guide's example workflow) is step 8's.
-- Proven (locally; the branch's `workflow_dispatch` run is still owed: it needs the push): `tests/ci-helpers.sh`
+- Proven locally, then on the branch's CI (below): `tests/ci-helpers.sh`
   28/28; 13/13 mutants killed, each by its own case (a mutant that ignored `OLIVA_VERIFY_ONLY` ran the whole verify
   and left a stack up: the suite now removes its project's containers on exit); `tests/app-layer/ci.sh all` (the N4
   control reproduced: a prod build with no `OLIVA_STACK` tags `:dev`; with the outputs, `:prod` and no `:dev`; `up
@@ -559,3 +559,7 @@ during execution and not foreseen by the plan. This section is deleted (folded i
   now); (3) `app-layer`'s first 💥: `busybox:1.36` not on the runner, so the image's own HEALTHCHECK could not
   be known and the rule announced instead of refusing, as designed (OD4-B, M14: a deploy checks after the
   pull); locally the image was cached. The script now pulls it first, as a deploy would.
+- **The branch's second run (47400027184, 2026-12-04): 16/16 green** — the proof the step asked for: `tests`
+  from the derived targets with the layer step, `app-layer` (N4 tags, `pdf healthy`, both 💥), `compose-ends` on
+  2.26.0 and on the runner's **v5.1.3** (layer-guard and env-secrets whole), `lint-layer` (nothing to lint in
+  Oliva, said), `env-contract` with staging, `image-scan` after `env init`.
