@@ -274,8 +274,8 @@ It needs nothing from the backend's code: it runs the image and makes HTTP reque
   dev stack, and it is always removed, volumes included. It never reads the app's `.env`: the
   backend gets `.env.example` with every generated secret of the manifests freshly made, then
   `.env.backend`, as a real stack would.
-- **The gateway's trust (K10)** is read from what `docker-compose.prod.yml` and
-  `docker-compose.shared-infra.yml` ship, not from this host's `.env`.
+- **The gateway's trust (K10)** is read from what `compose.prod.yml` and
+  `compose.shared-infra.yml` ship, not from this host's `.env`.
 - **Output:** one line per assertion, `PASS`, `FAIL` (mandatory, with the reason), `WARN`
   (recommended), `SKIP` (not tested, and why), `DECLARED`. Exit `0` when every mandatory
   assertion passed, `1` when one failed, `2` when none failed but one was not tested (for
@@ -332,9 +332,13 @@ should know before choosing it:
    it) and the card, `backend/CONTRACT.md`. The marker `.oliva-app` says `backend=custom`.
    `.env.backend` loses the default's FrankenPHP/Caddy variables; `env init` leaves out the
    default's `APP_SECRET`, `JWT_PASSPHRASE` and JWT keys (your backend's own variables go in
-   the app's `env.manifest`). The dev override's backend blocks have no PHP mounts; mount
-   your source for hot reload in the long syntax with `create_host_path: false`, as the
-   comments in it show.
+   the app's `env.manifest`). The backend's dev setup is `compose/backend/dev.yml` (since
+   1.14.0; the dev override's backend blocks before), **the app's file** in a custom app: a
+   sync never writes it. It holds only the five services that run the backend image (`migrate`,
+   `backend`, `worker`, `realtime-relay`, `scheduler`), with no PHP mounts; mount your source
+   for hot reload in the long syntax with `create_host_path: false`, as the comments in it
+   show. Your other services (a cache, a search engine) go in `compose.app.yml`, dev-only ones
+   in `compose.override.yml`: "The app's compose layer" in `agent-guide.md`.
 2. Fill the card: each clause's `Status: pending` becomes `done` once the backend honours it,
    and the three declarations (`Uses queues`, `Publishes realtime`, `Runs scheduled tasks`)
    get `yes` or `no`. The tools read it: a missing or unreadable card stops `verify` and the

@@ -25,3 +25,6 @@ goes here.
 - `docs/concepts.md`: this app's glossary. The framework's is `docs/oliva/concepts.md`.
 - `agent-commands.md`: commands the user can type in the chat. It is Oliva's.
 - `.oliva-app`: what this app is called and which Oliva it was born on.
+- `compose.app.yml`: this app's own services, in every stack; `compose.override.yml`: dev-only ones.
+  Oliva's compose files are never edited: rules in the guide, "The app's compose layer".
+- `env.manifest`: this app's own variables (format in its header).

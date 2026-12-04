@@ -49,6 +49,64 @@ sed -i 's|          files: \${{ steps.files.outputs.files }}|          files: \|
 # The mutation must have happened, or this case proves nothing (it silently stopped applying once, in step 7).
 check "💥 a bake files: list written by hand in ci.yml: caught" 'grep -q "^            compose.base.yml$" "$d/.github/workflows/ci.yml" && [[ -n "$(drift "$d")" ]]'
 
+# ── What people read (step 8): no old file name and no hand-written list ─────────────────────────
+# docs/oliva (UPGRADING.md's older sections describe their own versions: left out), the README, the
+# init templates and the app's files Oliva ships. An old name is allowed only on a line that says it is
+# the pre-1.14.0 layout. A compose file list there is a command a person copies: `$(./oliva compose-files
+# <stack>)` instead.
+readers() {   # readers <root>: the offending lines
+  local root="$1"
+  ( cd "$root" && {
+      grep -rnE '(docker-)compose[A-Za-z0-9._-]*\.ya?ml' docs/oliva README.md scripts/oliva/templates compose.app.yml env.manifest .env.example 2>/dev/null \
+        | grep -v '^docs/oliva/UPGRADING.md:' | grep -vE '1\.14\.0'
+      grep -rnE -- '-f[[:space:]]+"?(\./)?(docker-)?compose[A-Za-z0-9._/-]*\.ya?ml' docs/oliva README.md scripts/oliva/templates 2>/dev/null \
+        | grep -v '^docs/oliva/UPGRADING.md:'
+    } )
+}
+echo "── what people read: the current file names, commands from the helper"
+out="$(readers "$SRC")"
+check "no old file name, no hand-written list in docs/oliva, README.md, the templates" '[[ -z "$out" ]]' ; [[ -n "$out" ]] && sed 's/^/        /' <<< "$out"
+d="$(copytree readers)"
+printf '\n```bash\ndocker compose -f compose.base.yml -f compose.prod.yml up -d\n```\n' >> "$d/docs/oliva/qa-y-staging.md"
+check "💥 a hand-written production command added to qa-y-staging.md: caught" '[[ -n "$(readers "$d")" ]]'
+d="$(copytree readers2)"
+sed -i 's|^- `compose.base.yml`, `compose.prod.yml`, `compose.shared-infra.yml`, `compose.staging.yml`, `compose.yaml`|- `docker-compose.yml`, `compose.prod.yml`, `compose.shared-infra.yml`, `compose.staging.yml`, `compose.yaml`|' "$d/docs/oliva/agent-guide.md"
+check "💥 an old file name back in the guide's structure list: caught" 'grep -q "^- \`docker-compose.yml\`, \`compose.prod.yml\`" "$d/docs/oliva/agent-guide.md" && [[ -n "$(readers "$d")" ]]'
+
+# ── init --adopt's second job, stated in the six places (OD6) ────────────────────────────────────
+# Each place must name `init --adopt` together with the compose layout (within a few lines).
+adopt_places() {   # adopt_places <root>: the places that do not state it
+  local root="$1" f ctx
+  for f in scripts/oliva/init.sh oliva docs/oliva/agent-guide.md docs/oliva/actualizaciones.md \
+           docs/oliva/UPGRADING.md scripts/lib/compose-layout.sh scripts/oliva/sync.sh; do
+    if [[ "$f" == docs/oliva/UPGRADING.md ]]; then
+      ctx="$(awk '/^## 1\.14\.0/ { f = 1; next } f && /^## / { exit } f' "$root/$f" | grep -A4 -e 'init --adopt')"
+    elif [[ "$f" == docs/oliva/agent-guide.md ]]; then   # the place is the sync flow, not any mention
+      ctx="$(awk '/^## Versiones, actualizaciones y forks/ { f = 1; next } f && /^## / { exit } f' "$root/$f" | grep -A4 -e 'init --adopt')"
+    elif [[ "$f" == oliva ]]; then
+      ctx="$( cd "$root" && ./oliva help 2>&1 | grep -A2 -e 'init --adopt')"
+    else
+      ctx="$(grep -B4 -A4 -e 'init --adopt' "$root/$f")"
+    fi
+    ctx="$(tr -s '[:space:]' ' ' <<< "$ctx")"   # a sentence wrapped across lines still reads as one
+    [[ "$ctx" =~ compose\ layout|compose-layout|compose\.override\.yml ]] || echo "$f"
+  done
+}
+echo "── init --adopt's second job, in the six places"
+out="$(adopt_places "$SRC")"
+check "init.sh's header, ./oliva help, the guide's sync flow, actualizaciones.md, ## 1.14.0, the guard's message, sync.sh start" '[[ -z "$out" ]]' ; [[ -n "$out" ]] && sed 's/^/        /' <<< "$out"
+d="$(copytree adopt6)"
+python3 - "$d/docs/oliva/agent-guide.md" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a = s.index("- **After a sync that changes the compose layout**"); b = s.index("both deploys) stops until it is done.", a) + len("both deploys) stops until it is done.")
+open(p, "w").write(s[:a] + "- Then `./oliva init --adopt` if doctor asks." + s[b:])
+PY
+check "💥 the guide's sync-flow paragraph cut down to a bare mention: caught (names the guide)" '[[ "$(adopt_places "$d")" == docs/oliva/agent-guide.md ]]'
+d="$(copytree adopt6b)"
+sed -i 's|it also carries the app.s compose edits there, proven|it also writes the identity files|; s|after a sync that brings a new compose|plus|; s|layout (1.14.0), ||' "$d/oliva"
+check "💥 ./oliva help without the second job: caught (names oliva)" '[[ "$(adopt_places "$d")" == oliva ]]'
+
 # ── The helper ───────────────────────────────────────────────────────────────────────────────────
 echo "── the helper"
 # shellcheck source=/dev/null

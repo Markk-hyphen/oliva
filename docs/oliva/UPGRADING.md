@@ -55,6 +55,17 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   with it. Kept, the old override is loaded silently by a bare `docker compose` next to the new
   files; your edits are carried from history either way.
 
+- [merge] **If the app is on 1.13.0 or 1.13.1**, its `sync.sh` stops right after git's merge summary,
+  with no message, before anything of this section runs: follow `## 1.13.2`'s action first (the merge
+  happened; finish it by hand), then `./oliva init --adopt` as above.
+
+- [host] **The deploy that brings this version** is run by the previous `deploy.sh`, which still names
+  `docker-compose.yml`: after its `git pull` that file is gone, so its build fails and it aborts **before
+  `down`**, saying "the build failed" (measured: nothing stopped, the app kept serving). Then run
+  `SKIP_PULL=1 ./scripts/deploy.sh` (and `SKIP_PULL=1 ./scripts/deploy-staging.sh` where staging runs):
+  the new script deploys. Doing it straight after `git pull` skips the misleading failure. From 1.14.0
+  on, a deploy whose pull changed the scripts runs itself again with the new code.
+
 - [host, guard: env] **Where staging runs** (a host with `.env.staging`): `./oliva env init`, then
   `SKIP_PULL=1 ./scripts/deploy-staging.sh`. Until 1.14.0 staging ran on production's `APP_SECRET`,
   `JWT_PASSPHRASE`, Mercure keys and JWT key pair, so a token staging signed was valid in production.
@@ -94,6 +105,10 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   `:latest`) is announced.
 - `OLIVA_VERIFY_ONLY="<step> …"` runs only the steps of `./oliva verify` it names.
 - `./oliva compose-files <stack> --files` exited 1 on every stack (its output was right): it exits 0.
+- Docs: the guide's new section "The app's compose layer" (which file is whose, what is refused and why,
+  images, secrets and `share`, staging, a PDF-renderer example proven end to end); every command in
+  `docs/oliva/` and the README takes its files from `./oliva compose-files`; the services table no longer
+  says to remove a block of Oliva's file. `./oliva help` and an app's `AGENTS.md` name the new files.
 
 ## 1.13.2 — 2026-12-03
 

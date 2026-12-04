@@ -96,7 +96,7 @@ An app can be born with its own backend, in any language:
 
 Everything Compose creates is derived from the project name (images, networks, volumes, network aliases), so apps never collide on the same Docker host. Staging is just one more app on the same host, with its own throwaway database and seeded data.
 
-Going further, several apps can share one Postgres, RabbitMQ and reverse proxy instead of each running its own. That's the opt-in `docker-compose.shared-infra.yml` overlay. Today it's built around the maintainer's own server layout (the shared services live in a separate infra repo) and isn't packaged for general use; making it a self-contained option is on the roadmap. The runbooks are in [`docs/oliva/agent-guide.md`](docs/oliva/agent-guide.md).
+Going further, several apps can share one Postgres, RabbitMQ and reverse proxy instead of each running its own. That's the opt-in `compose.shared-infra.yml` overlay. Today it's built around the maintainer's own server layout (the shared services live in a separate infra repo) and isn't packaged for general use; making it a self-contained option is on the roadmap. The runbooks are in [`docs/oliva/agent-guide.md`](docs/oliva/agent-guide.md).
 
 ---
 
@@ -148,9 +148,11 @@ Two things worth knowing before they cost you an afternoon:
 ### Production
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml build
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait
+OLIVA_STACK=prod docker compose $(./oliva compose-files prod) build
+OLIVA_STACK=prod docker compose $(./oliva compose-files prod) up -d --wait
 ```
+
+`./oliva compose-files <stack>` prints a stack's compose arguments, from the one helper every Oliva tool uses: never write the list by hand.
 
 The gateway publishes **http://localhost**; backend, database and RabbitMQ are internal and never reachable from outside. On a server, redeploys are `./oliva deploy`: pull, the guards, build, the image gate, and only then `down` and `up --wait`, so a failure before `down` leaves the running app serving. What can only fail after it (a migration, say) fails the deploy loudly, with the logs that say why. `./oliva deploy-staging` does the same for staging and seeds it.
 
@@ -243,13 +245,14 @@ The reasoning, the slot contracts and the sequencing are in [`docs/roadmap.md`](
 
 | Command | What it does |
 |---|---|
-| `init "Name"` | the birth of an app (`--origin`, `--demo`, `--backend=custom`); `--adopt` for an app that already exists |
+| `init "Name"` | the birth of an app (`--origin`, `--demo`, `--backend=custom`); `--adopt` for an app that already exists, and to carry it to a new compose layout after a sync |
 | `doctor` | read-only status: branch, git, containers, migrations, resolved environment, bind mounts, deps/audit due, upgrade actions, sync status (in an app) |
-| `env <init\|check [--prod]>` | `init` creates or repairs `.env` (generates secrets and the JWT key pair, derives values, re-encrypts the key). `check` verifies what Compose resolves for each service |
+| `env <init\|check> [--prod\|--staging]` | `init` creates or repairs `.env` (generates secrets and the JWT key pair, derives values, re-encrypts the key); with `--staging`, `.env.staging` and staging's own secrets and key pair. `check` verifies what Compose resolves for each service, the app's own included |
+| `compose-files <stack>` | a stack's compose arguments (`dev`, `prod`, `shared`, `staging`), from the one helper; `--github-output` for CI |
 | `deps <due\|report\|update\|audit\|scan-images>` | the maintenance cycle and the CVE audit |
 | `sync <check\|start\|locks\|verify>` | pull Oliva into an app |
 | `ack` | mark this machine's pending upgrade actions as done |
-| `verify` | the full local check: environment, guards, bind mounts, the stack up, health and Mercure, migrations, schema, tests (`oliva-test`), the prod build and its image gate |
+| `verify` | the full local check (`OLIVA_VERIFY_ONLY=<step>` runs one): environment, guards, the app's compose layer, bind mounts, the stack up, health and Mercure, migrations, schema, tests (`oliva-test`), the prod build and its image gate |
 | `conformance [<image>]` | test a backend image against the backend contract, from outside (`--staging`, `--keep`, `--down`) |
 | `release X.Y.Z` | cut an Oliva version (refuses without its `UPGRADING.md` section) |
 | `deploy`, `deploy-staging`, `down`, `down-staging` | operate an app on a server |
@@ -259,12 +262,14 @@ The reasoning, the slot contracts and the sequencing are in [`docs/roadmap.md`](
 
 `.github/workflows/ci.yml` runs on every push to `main` (and on demand), skipping docs-only changes. It reads the app's backend from `.oliva-app`: with `backend=custom` the PHP-only steps are skipped and a notice says which. Its jobs:
 
-- **Env contract:** `./oliva env init`, then `env check` on the dev and prod stacks. Red when a tracked file carries a real secret or overrides `.env`.
-- **Tests:** build the images, bring up the stack, check `/health` and Mercure, check migrations, validate the Doctrine schema, run the backend's tests (`oliva-test`).
+- **Env contract:** `./oliva env init`, then `env check` on the dev, prod and staging stacks. Red when a tracked file carries a real secret or overrides `.env`.
+- **Tests:** build every image the stack builds (the app's layer included, files and targets from `./oliva compose-files`), bring up the stack, check the app's layer, check `/health` and Mercure, check migrations, validate the Doctrine schema, run the backend's tests (`oliva-test`).
 - **Backend conformance:** the backend contract tested from outside on the `prod` and `staging` images, probes included.
 - **Custom backend (the control):** in Oliva's own repository, an app born with `--backend=custom` and a Python backend, through conformance and `verify`.
+- **The app's layer (the control):** in Oliva's own repository, an app born with a service of its own, built under the right tag, healthy, reachable, and its crash loops caught.
+- **Compose 2.26.0 and the runner's:** the layer rules and the secret checks on both ends of the supported Compose range.
 - **Prod config guard:** the production stack resolves as intended (`APP_ENV`, the worker, healthchecks).
-- **Composer constraints guard**, **no pipe into head**, **Docker lint** (hadolint), **image scan** (Trivy, report-only).
+- **Composer constraints guard**, **no pipe into head**, **Docker lint** (hadolint; the app's layer too, not blocking), **image scan** (Trivy, report-only; the layer's pulled images too).
 
 An app can skip a step that legitimately doesn't apply to it, with `OLIVA_VERIFY_SKIP` locally or the `OLIVA_CI_SKIP` repo variable in CI. [`docs/oliva/qa-y-staging.md`](docs/oliva/qa-y-staging.md) covers what this verifies, the staging stack, and what Oliva deliberately does *not* check.
 
@@ -332,11 +337,14 @@ oliva/
 │   ├── lib/                # guards: env, queues, backend, bind mounts, image gate, upgrade
 │   └── deploy*.sh / down*.sh
 ├── tests/                  # Oliva's own tests and the control backend (does not ship to apps)
-├── docker-compose.yml               # base
-├── docker-compose.override.yml      # dev (auto-applied)
-├── docker-compose.prod.yml
-├── docker-compose.staging.yml
-├── docker-compose.shared-infra.yml  # opt-in: shared Postgres/RabbitMQ/proxy
+├── compose.base.yml          # Oliva's: every stack's base
+├── compose.yaml              # Oliva's: dev, loaded by a bare `docker compose`
+├── compose/<slot>/dev.yml    # Oliva's: each slot's dev setup
+├── compose.prod.yml
+├── compose.staging.yml
+├── compose.shared-infra.yml  # opt-in: shared Postgres/RabbitMQ/proxy
+├── compose.app.yml           # the app's own services, every stack (Oliva ships it empty)
+├── compose.override.yml      # the app's, dev only (optional; Oliva has none)
 └── secrets/                # the JWT key pair, made by ./oliva env init (gitignored)
 ```
 

@@ -563,3 +563,26 @@ during execution and not foreseen by the plan. This section is deleted (folded i
   from the derived targets with the layer step, `app-layer` (N4 tags, `pdf healthy`, both 💥), `compose-ends` on
   2.26.0 and on the runner's **v5.1.3** (layer-guard and env-secrets whole), `lint-layer` (nothing to lint in
   Oliva, said), `env-contract` with staging, `image-scan` after `env init`.
+- **Step 8** (docs):
+  - What: the guide's section "The app's compose layer" (whose file, what goes where, the refusals with their
+    reason, dev-only, images, secrets and `share`, staging, where it is checked, the app's own workflow
+    (OD9-9), the PDF-renderer example); every old file name and hand-written list replaced in `docs/oliva/`,
+    the README and the guide's runbooks (staging: `env init --staging`, its own secrets and key pair; shared
+    infra: Compose 2.26.0, X35's check); `## 1.14.0`: the `[merge]` 1.13.0/1.13.1 note (N5) and the crossing's
+    `[host]` action (N1, from step 2's measurement); `backend-contract.md` (custom dev = `compose/backend/dev.yml`,
+    the app's); `actualizaciones.md` (ownership, extension points, the adopt step); `./oliva help` (the second
+    job, `env --staging`, `--backend=custom`); the `AGENTS.md` template; roadmap; friction log X27, X34 fixed.
+  - Found: (1) **the example as first written was wrong**: `environment: PDF_URL` on `backend` is redundant
+    (Oliva's services load `.env` through `env_file`, which `config` folds in, so the layer step showed only
+    `depends_on`); measured that the guard still refuses an Oliva variable set to its own value (dev sees no
+    diff, prod does: `verify` reads both); the example now passes the variable through `.env` and says
+    `environment:` is for the app's own services. (2) The services table still told an app to remove the
+    `rabbitmq`/`scheduler` blocks from Oliva's file, which the `compose-layout` guard now stops on (and
+    `rabbitmq` has been behind `queues` with no dependents for a while): rewritten, concepts.md too. (3) The
+    writable-bind row overstated the rule (refused in staging only).
+  - Proven: the example extracted from the guide (not retyped) into a born app: layer step PASS dev and prod,
+    `up --wait` green with Gotenberg 8, `layer: pdf healthy`, the backend reads `PDF_URL` from `.env` and gets a
+    real `%PDF-` back. `tests/compose-layout.sh`: what people read (no old name outside a pre-1.14.0 line, no
+    hand-written list; 💥 ×2) and the six places of `init --adopt`'s second job (💥 guide and help in the suite;
+    each of the other five removed alone in scratch: named alone). `lint_upgrade_actions 1.14.0` rc 0. 12
+    static suites green; shellcheck: no new warning.

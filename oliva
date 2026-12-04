@@ -18,15 +18,16 @@ usage() {
 Uso: oliva <comando> [args...]
 
 Framework:
-  init "<name>" [--origin <url>] [--demo]       scripts/oliva/init.sh (the birth of an app, in a clone of `release`)
-  init --adopt                                 the same for an app that already exists
+  init "<name>" [--origin <url>] [--demo] [--backend=custom]  scripts/oliva/init.sh (the birth of an app, in a clone of `release`)
+  init --adopt                                 the same for an app that already exists; after a sync that brings a new compose
+                                               layout (1.14.0), it also carries the app's compose edits there, proven
   deps <due|report|update|audit|scan-images>   scripts/oliva/deps.sh
   sync <check|start|locks|verify|pending|ack>  scripts/oliva/sync.sh
   ack                                          = sync ack (acciones de upgrade hechas en esta máquina)
   verify                                       scripts/oliva/verify.sh
   release X.Y.Z                                scripts/oliva/release.sh
   compose-files <dev|prod|shared|staging> [--files|--github-output]  the compose arguments of a stack, from the one helper
-  env <init|check [--prod]>                    scripts/oliva/env.sh (.env: crearlo/repararlo, o chequear lo que resuelve Compose)
+  env <init|check> [--prod|--staging]          scripts/oliva/env.sh (.env: crearlo/repararlo, o chequear lo que resuelve Compose)
   conformance [<image> [--staging <image>]]    scripts/oliva/conformance.sh (test a backend image against docs/oliva/backend-contract.md)
 
 Operación:
