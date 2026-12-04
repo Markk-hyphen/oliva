@@ -485,6 +485,31 @@ layer_guard() {
   return 0
 }
 
+# layer_dockerfiles: the Dockerfiles the services the app adds (in compose.app.yml, and in compose.override.yml
+# for dev) build, one path per line, relative to the project when inside it; Oliva's own services are not
+# listed (Oliva lints those). For CI's hadolint, which is not blocking on them (OD9-7: the app's files).
+# → 1 when a stack does not resolve.
+layer_dockerfiles() {
+  local st cfg
+  for st in dev prod; do
+    oliva_compose "$st" || return 1
+    cfg="$("${OLIVA_COMPOSE[@]}" --profile '*' config 2>/dev/null)" || { echo "!! layer: the $st stack does not resolve" >&2; return 1; }
+    awk -v root="$PWD" -v map="scripts/oliva/slot-services.txt" '
+      BEGIN { while ((getline l < map) > 0) { if (l ~ /^#/) continue; n = split(l, f, /[ \t]+/); for (i = 2; i <= n; i++) oliva[f[i]] = 1 } }
+      /^[^ ]/ { top = $0; next } top != "services:" { next }
+      /^  [^ ]/ { flush(); s = $1; sub(/:$/, "", s); gsub(/"/, "", s); ctx = ""; df = ""; next }
+      /^      context: / { ctx = substr($0, index($0, ":") + 2) }
+      /^      dockerfile: / { df = substr($0, index($0, ":") + 2) }
+      function flush(  p) {
+        if (s == "" || ctx == "" || (s in oliva)) return
+        p = (df ~ /^\//) ? df : ctx "/" (df == "" ? "Dockerfile" : df)
+        if (index(p, root "/") == 1) p = substr(p, length(root) + 2)
+        print p
+      }
+      END { flush() }' <<< "$cfg"
+  done | sort -u
+}
+
 # layer_status <compose command…>: after `up --wait`, one line about the services the app's layer added
 # (LG_ADDED, from the layer_guard run before `down`). Silent with no layer.
 layer_status() {

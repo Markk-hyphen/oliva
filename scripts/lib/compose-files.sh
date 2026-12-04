@@ -8,6 +8,7 @@
 #                                    env OLIVA_STACK=<stack> docker compose [-p NAME] <arguments>
 #   oliva_compose_args <stack>       fills OLIVA_COMPOSE_ARGS with the arguments only
 #   oliva_compose_files <stack>      prints the arguments, one per line (`./oliva compose-files`)
+#   oliva_build_targets <stack>      the services a build must name, one per image (CI's bake, OD9-1)
 #
 # OLIVA_STACK names the images the app's layer builds (`${COMPOSE_PROJECT_NAME}-<svc>:${OLIVA_STACK:-dev}`,
 # OD4-A). It travels INSIDE each command, never exported: a script that builds two stacks (verify: dev and
@@ -57,6 +58,21 @@ oliva_compose() {
   local stack="${1:-}"; shift || true
   oliva_compose_args "$stack" || return 1
   OLIVA_COMPOSE=(env "OLIVA_STACK=$(oliva_stack_tag "$stack")" docker compose "$@" "${OLIVA_COMPOSE_ARGS[@]}")
+}
+
+# oliva_build_targets <stack>: the services a build of this stack must name, one per line: every service with
+# `build:` (profiles included: a profile decides what starts, not what an image must exist for), ONE per image
+# name (bake builds a target per service, and five of Oliva's share the backend's image). Nothing fixed: a
+# service the app's layer builds is listed by the same rule (OD9-1). → 1 when the stack does not resolve.
+oliva_build_targets() {
+  local cfg
+  oliva_compose "$1" || return 1
+  cfg="$("${OLIVA_COMPOSE[@]}" --profile '*' config 2>/dev/null)" || { echo "!! compose: the $1 stack does not resolve (./oliva env check names why)" >&2; return 1; }
+  awk '/^[^ ]/ { top = $0; next } top != "services:" { next }
+    /^  [^ ]/ { flush(); s = $1; sub(/:$/, "", s); b = 0; img = ""; next }
+    /^    build:/ { b = 1 } /^    image: / { img = $2 }
+    function flush() { if (s != "" && b && !((img == "" ? s : img) in seen)) { seen[img == "" ? s : img] = 1; print s } }
+    END { flush() }' <<< "$cfg"
 }
 
 oliva_compose_files() {

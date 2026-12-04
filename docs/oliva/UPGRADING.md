@@ -84,6 +84,16 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   stack resolves (its database and broker hosts, `MERCURE_URL`, the gateway's upstreams, the app's services)
   stops the deploys before `down`; `verify` step `names`, a `doctor` line. Infra's project: `infra`, or
   `OLIVA_INFRA_PROJECT` in `.env`.
+- CI (Oliva's workflow, synced): the builds take their files and targets from `./oliva compose-files <stack>
+  --github-output` (no fixed target list: a service your layer builds is built, `OLIVA_STACK` passed per
+  step); `verify`'s layer step runs after the smoke stack is up (`OLIVA_VERIFY_ONLY=layer`); the Dockerfiles
+  your layer builds are linted by hadolint, never blocking; `env-contract` also checks the staging stack.
+  Your own tests of your services go in a workflow of your own (`.github/workflows/<app>.yml`).
+- `scripts/oliva/deps.sh audit` and `scan-images` also scan the images of the services your layer adds:
+  pulled ones by reference, built ones by name where they were built; an image with no version tag (or
+  `:latest`) is announced.
+- `OLIVA_VERIFY_ONLY="<step> …"` runs only the steps of `./oliva verify` it names.
+- `./oliva compose-files <stack> --files` exited 1 on every stack (its output was right): it exits 0.
 
 ## 1.13.2 — 2026-12-03
 

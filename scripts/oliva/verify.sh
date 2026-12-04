@@ -6,6 +6,8 @@
 # Uso (desde la raíz del repo):
 #   scripts/oliva/verify.sh                       # todo
 #   OLIVA_VERIFY_SKIP="schema prod-build" scripts/oliva/verify.sh
+#   OLIVA_VERIFY_ONLY="layer" scripts/oliva/verify.sh   # only the steps named (CI: the static layer step);
+#                                                       # the others are not run and not listed
 #
 # Pasos (nombre entre corchetes = lo que acepta OLIVA_VERIFY_SKIP):
 #   [compose]     Docker Compose is at least the minimum Oliva supports (2.26.0 since 1.14.0, OD11).
@@ -89,6 +91,9 @@ oliva_compose prod || die "cannot build the production stack's command"; PROD=("
 
 SKIP=" ${OLIVA_VERIFY_SKIP:-} "
 [[ "$SKIP" == *" phpunit "* ]] && SKIP+="tests "     # the step's name before 1.13.0
+ONLY="${OLIVA_VERIFY_ONLY:-}"; ONLY=" ${ONLY//,/ } "
+# only_off <name>: OLIVA_VERIFY_ONLY is set and does not name this step (it is then neither run nor listed).
+only_off() { [[ "$ONLY" != "  " && "$ONLY" != *" $1 "* ]]; }
 RESULTS=()
 FAILED=0
 BACKEND_SLOT="$(oliva_slot backend)" || die "fix .oliva-app first."
@@ -99,6 +104,7 @@ CUSTOM_OWN=()
 STEP_WARN=0
 step() {
   local name="$1"; shift
+  only_off "$name" && return 0
   if [[ "$SKIP" == *" $name "* ]]; then RESULTS+=("SKIP  $name"); return 0; fi
   info "[$name]"
   STEP_WARN=0
@@ -108,6 +114,7 @@ step() {
 }
 # A step that reads the default backend (PHP, Symfony, FrankenPHP): skipped, out loud, under a custom one.
 step_default() {
+  only_off "$1" && return 0
   if [[ "$BACKEND_SLOT" == custom ]]; then
     RESULTS+=("SKIP  $1 (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=("$1"); return 0
   fi
@@ -235,6 +242,8 @@ do_layer() {
   local rc=0 dev prod
   layer_guard verify dev || rc=1
   dev="$LG_SUMMARY"; (( LG_WARN )) && STEP_WARN=1
+  # With the dev stack up (after [up], or in CI after its `up --wait`): how the layer's services are doing (OD9-2).
+  [[ -n "$("${DEV[@]}" ps -q 2>/dev/null)" ]] && layer_status "${DEV[@]}"
   layer_guard verify prod || rc=1
   prod="$LG_SUMMARY"; (( LG_WARN )) && STEP_WARN=1
   if (( rc == 0 )) && [[ -z "$dev$prod" ]]; then LAYER_EMPTY=1; return 0; fi
@@ -405,7 +414,7 @@ step_default dev-cache   do_dev_cache
 step gateway     do_gateway
 # The hub is its own service (profile `realtime`). No hub in this stack, nothing to test.
 if grep -qx realtime <<< "$("${DEV[@]}" ps --services 2>/dev/null)"; then step mercure do_mercure
-else RESULTS+=("SKIP  mercure (realtime profile off)"); fi
+elif ! only_off mercure; then RESULTS+=("SKIP  mercure (realtime profile off)"); fi
 step migrations  do_migrations
 step_default schema do_schema
 step tests       do_tests
@@ -417,10 +426,12 @@ NAMES_SKIP=0
 step names       do_names
 (( NAMES_SKIP )) && RESULTS[-1]="SKIP  names (no shared network on this machine)"
 step_default prod-worker do_prod_worker
-if [[ "$BACKEND_SLOT" == custom ]]; then RESULTS+=("SKIP  ci-build (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
+if only_off ci-build; then :
+elif [[ "$BACKEND_SLOT" == custom ]]; then RESULTS+=("SKIP  ci-build (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
 elif fork_has_extensions; then step ci-build do_ci_build
 else RESULTS+=("SKIP  ci-build (php-extensions.txt vacío)"); fi
 [[ "$BACKEND_SLOT" == custom ]] && step conformance do_conformance
+(( ${#RESULTS[@]} )) || die "OLIVA_VERIFY_ONLY=\"${OLIVA_VERIFY_ONLY:-}\" names no step of verify (the names in brackets at the top of scripts/oliva/verify.sh)"
 
 echo
 echo "── verify: $(basename "$PWD") ──"

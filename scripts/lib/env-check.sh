@@ -587,6 +587,8 @@ env_check() {
   # fixing .env can't help: something overrides it, and that is the trap this file exists for.
   # Compared with the value the row's own service resolves ($val, set by the loop below).
   local envfiles=.env; [[ "$stackenv" == staging ]] && envfiles=".env or .env.staging"
+  # Where a fix goes: staging's values live in .env.staging (X36); a fix in .env would change production.
+  local envfix=.env; [[ "$stackenv" == staging ]] && envfix=.env.staging
   _fix() {
     if [[ "${FILEV[$1]:-}" == "$val" ]]; then echo "$2"; return 0; fi
     echo "this value does not come from $envfiles: another env file (.env.backend?) or an \`environment:\` entry (compose.app.yml?) overrides it. Remove it there; secrets live in $envfiles only"
@@ -609,7 +611,7 @@ env_check() {
     if [[ -n "${REPLACED[$slot]:-}" ]]; then
       # Replaced: only what Oliva still depends on, the connection value itself.
       if [[ "$kind" == derived ]] && { [[ -z "$val" ]] || [[ "$val" =~ (your_|PROVISIONED|\<[a-z_]+\>|changeme) ]]; }; then
-        _err "$slot" "$name still has a placeholder in it → $(_fix "$name" "set the real connection value in .env")"
+        _err "$slot" "$name still has a placeholder in it → $(_fix "$name" "set the real connection value in $envfix")"
       fi
       continue
     fi
@@ -621,13 +623,13 @@ env_check() {
             # CI has no real value for a secret a person provides; everything else still applies.
             _warn "$slot" "$name $why (a person provides it; not required in CI)"
           elif [[ "$rule" == "-" ]]; then
-            _err "$slot" "$name $why → $(_fix "$name" "set its real value in .env (a person provides this one)")"
+            _err "$slot" "$name $why → $(_fix "$name" "set its real value in $envfix (a person provides this one)")"
           else
             _err "$slot" "$name $why → $(_fix "$name" "./oliva env init")"
           fi
         fi
         if [[ "$rule" == same:* && -n "$val" && "$val" != "$(_ec_row_val "$svc" "${rule#same:}")" ]]; then
-          _err "$slot" "$name differs from ${rule#same:}: they must be the same value → set both to the same in .env"
+          _err "$slot" "$name differs from ${rule#same:}: they must be the same value → set both to the same in $envfix"
         fi ;;
       stateful)
         if why="$(oliva_unhealthy "$val" is)"; then
@@ -638,7 +640,7 @@ env_check() {
         while [[ "$t" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)\}(.*)$ ]]; do
           src="${BASH_REMATCH[1]}"; t="${BASH_REMATCH[2]}"
           if [[ -n "$(_ec_row_val "$svc" "$src")" && "$val" != *"$(_ec_row_val "$svc" "$src")"* ]]; then
-            _err "$slot" "$name does not carry the value of $src: the service and the app would disagree → fix $name in .env (or delete the line and run ./oliva env init)"
+            _err "$slot" "$name does not carry the value of $src: the service and the app would disagree → fix $name in $envfix (or delete the line and run ./oliva env init)"
             break
           fi
         done ;;

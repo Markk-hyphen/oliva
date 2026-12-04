@@ -349,6 +349,9 @@ restore "$d"
   && oliva_compose() { [[ "$1" == shared ]] && return 1; OLIVA_COMPOSE=(false); } && env_check full "${STG[@]}" ) > "$OUT" 2>&1; RC=$?; keep
 check "S9 💥 production's config does not resolve: staging FAILS CLOSED, saying why" '(( RC == 1 )) && has "staging: production'"'"'s configuration (the shared stack of project envapp) does not resolve"'
 ec "$d" prod; check "S10 production's own check does not run staging's" '(( RC == 0 )) && hasn "staging:"'
+setv "$d/.env.staging" DATABASE_URL "postgresql://u:PROVISIONED@postgres:5432/x"; ec "$d" staging
+check "S11 💥 a placeholder in staging's DATABASE_URL: the fix names .env.staging, not .env (production's)" '(( RC == 1 )) && has "set the real connection value in .env.staging" && hasn "set the real connection value in .env "'
+restore "$d"
 
 echo "── C9: verify and doctor check staging where it is set up"
 ( cd "$d" && OLIVA_VERIFY_SKIP="compose compose-layout app queue backend mounts up php-version health worker-mode dev-cache mercure gateway migrations schema tests prod-build gate layer names conformance" scripts/oliva/verify.sh ) > "$OUT" 2>&1; keep

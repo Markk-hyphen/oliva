@@ -95,7 +95,7 @@ Found by reading the code against the decisions (2026-12-03). Each is carried by
 | N1 | **The deploy that crosses to 1.14.0 is run by the previous `deploy.sh`.** It builds `COMPOSE=(… -f docker-compose.yml …)` (`deploy.sh:26`) and sources its libraries **before** `git pull` (`:38`); bash keeps executing the old file. After the pull `docker-compose.yml` no longer exists. And `env_check` returns **0** when `config` fails (`env-check.sh:212-214`, M4's "unresolvable stack" row): the old script's first guard waves it through. Whether it then stops before `down` (every compose command fails on the missing file) or somewhere worse is **not measured** | code read | step 2: 🔍 measure the crossing with 1.13.2's `deploy.sh` and `deploy-staging.sh` in the simulation; from 1.14.0 the deploys **re-exec themselves after the pull** when the script changed, so future crossings run the new code; the guards stop on an unresolvable stack instead of returning 0; the `## 1.14.0` note gives hosts a `[host]` action (`git pull`, then `SKIP_PULL=1 ./scripts/deploy.sh`) |
 | N2 | **`-f` turns Compose's discovery off.** A helper that gives dev as `-f compose.yaml` does **not** load `compose.override.yml` (Compose discovers the override only without `-f`): `verify`'s and `doctor`'s dev view would differ from the developer's bare `docker compose up` | Compose's documented rule; M18 measured discovery bare only | step 1: 🔍 measure on both ends; the helper's dev list is `compose.yaml` plus `compose.override.yml` when present, and a test asserts a dev-only service appears in each tool's view and in a bare `up` |
 | N3 | **The root build context.** Corrected in step 1: no image of Oliva's builds from the root (contexts are `./backend`, `./frontend`, `./gateway`, `./realtime`, `scripts/oliva`), so compose files never entered one. The real exposure is a **layer service built with `context: .`**: the root `.dockerignore` did not exclude `.env` nor `secrets/` | code read | step 1: the root `.dockerignore` excludes `.env`, `.env.*` (not the examples), `secrets/`, the compose files; tested in `tests/compose-layout.sh`; step 3 adds a live 💥 (a layer service built from `.`: no `.env` inside) |
-| N4 | **CI's builds without `OLIVA_STACK`.** bake-action called with the helper's list but without the variable tags a layer image `:dev` in the prod build, the M6 collision inside one job | OD4-A + OD9-1 | step 7: `./oliva compose-files <stack> --github-env` writes the list **and** `OLIVA_STACK` to `$GITHUB_ENV`; 💥 a prod build in CI produces `<project>-<svc>:prod` |
+| N4 | **CI's builds without `OLIVA_STACK`.** bake-action called with the helper's list but without the variable tags a layer image `:dev` in the prod build, the M6 collision inside one job | OD4-A + OD9-1 | step 7: `./oliva compose-files <stack> --github-output` writes the list, the targets **and** `OLIVA_STACK` as step outputs, passed per step (`env: OLIVA_STACK`); not `$GITHUB_ENV` (decided in step 7: exported, it reaches every later step, and a job building prod then dev tags dev's layer images `:prod`); 💥 a prod build in CI produces `<project>-<svc>:prod` |
 | N5 | **Apps on 1.13.0/1.13.1 crossing straight to 1.14.0** run a `sync.sh` with X33: it dies after the merge, before the identity rule. And 1.13.x's `override_notice` (`sync.sh:150-162`) runs after the merge on a ref where `docker-compose.override.yml` no longer exists | code read, X33 | step 9: the real path from **1.13.1** too, not only from the apps' versions; `## 1.14.0` points such apps at `## 1.13.2`'s action |
 | N6 | **X35's check must know who may own a name.** Infra's own `postgres`/`rabbitmq` sit on `data_net` legitimately; a non-Compose container (`docker run`) has no project label | OD10-6 | step 6: the allowed owners (infra's project) are data; a name owned by a container with no project label counts as another owner; part of the X35 verification the maintainer asked for |
 | N7 | **git pairs the old override with `compose/backend/dev.yml`** (found in step 1: `git status` shows `docker-compose.override.yml -> compose/backend/dev.yml` as a rename). In a default app with edits (finanzas-ong, viri-engine) the merge can carry them silently into the backend slot's file, an Oliva file (M9's carry, now on the final name). In a custom app the slot rule restores `compose/backend/` to its pre-merge state, where the file did not exist: **it deletes it**, and `compose.yaml`'s `include` fails on the missing file | `git status` of step 1 | step 5: `init --adopt` reads the app's override from history and writes the dev-only edits to `compose.override.yml` (default) or the backend-image blocks to `compose/backend/dev.yml` (custom); `compose-layout` red on a slot file that differs from Oliva's (default) or is missing (any); both cases on copies, the custom one included |
@@ -190,7 +190,7 @@ probes of M9, M14, M15, M19). Not re-run unless a step changes what they measure
 - The helper: `oliva_compose_files <stack>` (`dev`, `prod`, `shared`, `staging`) in `scripts/lib/compose-files.sh`,
   self-contained; base always first; exports `OLIVA_STACK`; staging adds `--env-file .env --env-file .env.staging`
   (both, that order). Dev (N2): `compose.yaml` plus `compose.override.yml` when present. `./oliva compose-files
-  <stack>` prints it (and `--github-env`, step 7). Every explicit list and implicit call of M1 goes through it;
+  <stack>` prints it (and `--github-output`, step 7). Every explicit list and implicit call of M1 goes through it;
   the conformance harness stays hermetic, commented.
 - The version guard (OD11). `.dockerignore` patterns (N3). `owned-paths.txt`, `slot-paths.txt` (`backend
   compose/backend/`), the service → slot map as data (R3).
@@ -323,7 +323,7 @@ healthcheck, a build arg; quotes and `$$`; placeholder, public and empty secrets
 the dev-only file (announced); output grepped for every secret value and every 8-character substring of one.
 
 **Step 7 — CI and the audit.**
-- OD9 1–9; `./oliva compose-files --github-env` (N4); OD4-C in `deps.sh scan-images`/`audit`.
+- OD9 1–9; `./oliva compose-files --github-output` (N4); OD4-C in `deps.sh scan-images`/`audit`.
 - Proof: the branch's `workflow_dispatch` run green, `app-layer` exercising a real layer, both Compose ends.
 - 💥 a crash-looping layer service in `app-layer`: red; a prod build's tags (N4); the job in an app: notice, no failure.
 
@@ -490,7 +490,7 @@ during execution and not foreseen by the plan. This section is deleted (folded i
   under its own directory name shares the real dev stack's project (and volumes) — copies are renamed before `up`.
   `init --help` printed a line of code (a fixed line range under a grown header: now up to `set -euo`).
 
-**Step 6** (this commit): environment per service, `share`, staging's own secrets (X36), X35's check.
+**Step 6** (`c32ba18`): environment per service, `share`, staging's own secrets (X36), X35's check.
 - What: `env_check` reads each row on the service its SLOT names (M16 flipped); the `share` KIND (app manifest only,
   a variable or a `secrets/` path, VALUE `-`); Oliva's secrets searched by value in the whole resolved block of every
   app service and of `frontend`/`gateway`/`realtime` (S3: equal, or contained at 16+ characters; healthy values only;
@@ -519,3 +519,34 @@ during execution and not foreseen by the plan. This section is deleted (folded i
   rows of a `same:` pair (one row per distinct value now); the step-5 `adopt-layout.sh` carried 4 pipes the CI rule
   forbids (caught by running the CI check locally); `bind-mounts`/`gateway-upstreams` set staging up by copying the
   example, which C2 now refuses (they use `env init --staging`).
+
+**Step 7** (this commit): CI and the audit.
+- What: `oliva_build_targets` in the helper (every service with `build:`, profiles included, one per image) and
+  `./oliva compose-files <stack> --github-output` (`files`, `targets`, `stack`), replacing the unused
+  `--github-env`; the `tests` job builds those targets with `OLIVA_STACK` per step and runs
+  `OLIVA_VERIFY_ONLY=layer ./oliva verify` after `up --wait` (rules + `layer: <svc> healthy`); `verify`:
+  `OLIVA_VERIFY_ONLY` (only the named steps, an unknown name an error), the layer step prints `layer_status`
+  when the dev stack is up; job `app-layer` + `tests/app-layer/ci.sh` (a born app with `pdf`: prod built first,
+  `:prod` and no `:dev` (N4), then dev, `up --wait`, the backend reaches it, hadolint's list, the two crash-loop
+  💥); job `compose-ends` (2.26.0 downloaded and the runner's: the probe, `layer-guard.sh`, `env-secrets.sh`);
+  job `lint-layer` (`layer_dockerfiles`, hadolint not blocking); `env-contract` also checks staging;
+  `image-scan` runs `env init` first; `deps.sh` `layer_images`/`layer_scan_list` in `scan_images` (OD4-C:
+  pulled by reference, built by name when present through the daemon's socket, a moving reference announced,
+  an unreadable layer a failure). `tests/ci-helpers.sh`. `env-check`: staging's fixes name `.env.staging`.
+- Why: OD9 1–8, OD4-C, N4. OD9-9 (the guide's example workflow) is step 8's.
+- Proven (locally; the branch's `workflow_dispatch` run is still owed: it needs the push): `tests/ci-helpers.sh`
+  28/28; 13/13 mutants killed, each by its own case (a mutant that ignored `OLIVA_VERIFY_ONLY` ran the whole verify
+  and left a stack up: the suite now removes its project's containers on exit); `tests/app-layer/ci.sh all` (the N4
+  control reproduced: a prod build with no `OLIVA_STACK` tags `:dev`; with the outputs, `:prod` and no `:dev`; `up
+  --wait`, `layer: pdf healthy`, the backend reaches `http://pdf/`, both crash-loop 💥 red); `custom-backend/ci.sh`
+  (full `verify` after the `OLIVA_VERIFY_ONLY` change); actionlint: only the two SC2046 that predate the phase.
+  Suites green: env-secrets 85, layer-guard, custom-guards, gateway-upstreams, compose-layout, slot-ownership,
+  init-custom, bind-mounts, image-identity, adopt-layout, sync-slot-rule, deps-base-images.
+- Found during execution: `./oliva compose-files <stack> --files` exited 1 on every stack since step 1 (a loop
+  ending on a false `[[ ]]`, gotcha 27): CI's `{ …; } >> $GITHUB_OUTPUT` steps would have failed the first
+  branch run; `--github-env` would have leaked `OLIVA_STACK` across a job's steps (outputs instead, N4's text
+  amended); fixed targets dropped, but without dedup bake builds the backend's image five times; the
+  `compose-layout` 💥 for a hand-written `files:` silently stopped applying when the line changed (it now
+  checks the mutation happened); step 6's staging messages said "set … in .env" (production's file).
+  Not run here: Compose v5 (downloading it to a side plugin directory was refused by the sandbox): the
+  `compose-ends` job is the proof, on the branch's run.

@@ -67,25 +67,27 @@ jobs:
         run: ./oliva env init
 
       -
-        # The compose files, from Oliva's one helper (scripts/lib/compose-files.sh): never written by hand here.
-        name: Compose files (dev)
+        # The compose files, the targets (one service per image with `build:`, the app's layer included) and
+        # the OLIVA_STACK a build of the stack needs, from Oliva's one helper (scripts/lib/compose-files.sh):
+        # never written by hand here (OD9-1). Outputs, not $GITHUB_ENV: an exported OLIVA_STACK would reach
+        # every later step (N4).
+        name: Compose files and build targets (dev)
         id: files
-        run: '{ echo "list<<EOF"; ./oliva compose-files dev --files; echo EOF; } >> "$GITHUB_OUTPUT"'
+        run: ./oliva compose-files dev --github-output
 
       -
         # El cuello de botella era rebuildear extensiones PHP + composer + yarn en
         # cada corrida (disco limpio = cero caché). bake con caché de capas de GHA:
-        # con deps sin cambios el build pasa de minutos a segundos. Solo backend y
-        # frontend (los únicos con build); database se pullea sola en el `up`.
+        # con deps sin cambios el build pasa de minutos a segundos. No fixed targets since 1.14.0: a
+        # service the app's layer builds is built too (with today's fixed list, `up --no-build` then
+        # tried to pull it and failed confusingly, M11).
         name: Build images (caché de capas GHA)
         uses: docker/bake-action@v5
+        env:
+          OLIVA_STACK: ${{ steps.files.outputs.stack }}
         with:
-          files: ${{ steps.files.outputs.list }}
-          targets: |
-            backend
-            frontend
-            gateway
-            realtime
+          files: ${{ steps.files.outputs.files }}
+          targets: ${{ steps.files.outputs.targets }}
           load: true
           set: |
             *.cache-from=type=gha
@@ -106,6 +108,13 @@ jobs:
         name: Dump service logs on failure
         if: failure()
         run: docker compose logs --tail 80
+
+      -
+        # The app's layer (compose.app.yml, since 1.14.0): verify's static rules on the dev and prod stacks
+        # (OD3, OD4, OD7, OD8), the same a deploy applies before `down`, and with the stack up, one line on how
+        # the layer's services are doing (OD9-2, OD9-3). SKIP when the layer adds nothing (Oliva itself).
+        name: The app's layer (rules, and how its services are doing)
+        run: OLIVA_VERIFY_ONLY=layer ./oliva verify
 
       -
         # Since 1.9.0 the port is the gateway's, not the backend's. The content
@@ -262,6 +271,142 @@ jobs:
           fi
           tests/custom-backend/ci.sh "$RUNNER_TEMP/control-app"
 
+  app-layer:
+    # The app's layer (phase D of E-backend-slot, OD9-5), end to end on every push: an app born from this
+    # checkout with a service of its own in compose.app.yml (`pdf`: its own Dockerfile, a healthcheck, the
+    # backend calls it), built the way the `tests` job builds (files and targets from `./oliva compose-files
+    # --github-output`, OLIVA_STACK per step: prod first, so a :dev tag made by the prod build is caught, N4),
+    # started by a bare `up --wait`, then the 💥: a crash loop with no healthcheck refused by the layer step,
+    # the same with one red at `up --wait`. Oliva's apps have no layer yet: without this job the path would rot.
+    # In an app this job finds no tests/ (Oliva's own, never shipped) and says so.
+    name: The app's layer (the control)
+    runs-on: ubuntu-latest
+    env:
+      LAYER_APP: ${{ github.workspace }}/../layer-app
+    steps:
+      -
+        name: Checkout
+        uses: actions/checkout@v4
+      -
+        name: Oliva's own repository?
+        id: own
+        run: |
+          if [ -f tests/app-layer/ci.sh ]; then echo "yes=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::not Oliva's own repository (no tests/app-layer): nothing to do"; echo "yes=false" >> "$GITHUB_OUTPUT"; fi
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Birth, and the app's pdf service
+        run: tests/app-layer/ci.sh prepare "$LAYER_APP"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Compose files and build targets (prod)
+        id: prodfiles
+        working-directory: ${{ env.LAYER_APP }}
+        run: ./oliva compose-files prod --github-output
+      -
+        if: steps.own.outputs.yes == 'true'
+        # Reads the conformance job's scope (the prod backend); writes one of its own (two jobs writing one
+        # scope overwrite each other's index).
+        name: Build the prod stack (the layer's pdf included)
+        uses: docker/bake-action@v5
+        env:
+          OLIVA_STACK: ${{ steps.prodfiles.outputs.stack }}
+        with:
+          workdir: ${{ env.LAYER_APP }}
+          files: ${{ steps.prodfiles.outputs.files }}
+          targets: ${{ steps.prodfiles.outputs.targets }}
+          load: true
+          set: |
+            *.cache-from=type=gha,scope=conformance
+            *.cache-from=type=gha,scope=app-layer-prod
+            *.cache-to=type=gha,scope=app-layer-prod,mode=max
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The prod build tagged the layer's image :prod, and no :dev (N4)
+        run: tests/app-layer/ci.sh check-prod "$LAYER_APP"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Compose files and build targets (dev)
+        id: devfiles
+        working-directory: ${{ env.LAYER_APP }}
+        run: ./oliva compose-files dev --github-output
+      -
+        if: steps.own.outputs.yes == 'true'
+        # Reads the tests job's cache (its default scope); writes one of its own.
+        name: Build the dev stack (the layer's pdf included)
+        uses: docker/bake-action@v5
+        env:
+          OLIVA_STACK: ${{ steps.devfiles.outputs.stack }}
+        with:
+          workdir: ${{ env.LAYER_APP }}
+          files: ${{ steps.devfiles.outputs.files }}
+          targets: ${{ steps.devfiles.outputs.targets }}
+          load: true
+          set: |
+            *.cache-from=type=gha
+            *.cache-from=type=gha,scope=app-layer-dev
+            *.cache-to=type=gha,scope=app-layer-dev,mode=max
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Up, verify's layer step, the backend reaches pdf, then the 💥
+        run: tests/app-layer/ci.sh check "$LAYER_APP"
+
+  compose-ends:
+    # Both ends of the Compose Oliva supports (OD11): the minimum, 2.26.0, downloaded, and the runner's own.
+    # Oliva's guards read `docker compose config`, whose output changed between versions (M13, M18–M21:
+    # include, COMPOSE_FILE, quoting): the layer's rules (tests/layer-guard.sh) and the secrets-by-value check
+    # (tests/env-secrets.sh) run on each, and the semantics probe prints what that version resolves.
+    # Oliva's only: in an app there is no tests/, and it says so.
+    name: Compose ${{ matrix.compose }} (layer rules, secrets by value)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compose: ["2.26.0", runner]
+    steps:
+      -
+        name: Checkout
+        uses: actions/checkout@v4
+      -
+        name: Oliva's own repository?
+        id: own
+        run: |
+          if [ -f tests/layer-guard.sh ]; then echo "yes=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::not Oliva's own repository (no tests/): nothing to do"; echo "yes=false" >> "$GITHUB_OUTPUT"; fi
+      -
+        if: steps.own.outputs.yes == 'true' && matrix.compose != 'runner'
+        name: Docker Compose ${{ matrix.compose }} (the minimum)
+        run: |
+          mkdir -p ~/.docker/cli-plugins
+          curl -fsSL -o ~/.docker/cli-plugins/docker-compose \
+            "https://github.com/docker/compose/releases/download/v${{ matrix.compose }}/docker-compose-linux-x86_64"
+          chmod +x ~/.docker/cli-plugins/docker-compose
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The version under test
+        run: |
+          docker compose version
+          v="$(docker compose version --short)"
+          if [ "${{ matrix.compose }}" != runner ] && [ "${v#v}" != "${{ matrix.compose }}" ]; then
+            echo "::error::expected Compose ${{ matrix.compose }}, got $v: the download did not take"; exit 1
+          fi
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The semantics probe (prints; compare the two runs)
+        run: tests/compose-semantics-probe.sh
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The layer's rules (tests/layer-guard.sh)
+        run: tests/layer-guard.sh "$RUNNER_TEMP/layer-guard"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Secrets by value, share, staging (tests/env-secrets.sh)
+        run: tests/env-secrets.sh "$RUNNER_TEMP/env-secrets"
+
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía
     # `config`. Atrapa la clase de bug donde un override de Compose pisa APP_ENV
@@ -376,6 +521,16 @@ jobs:
             || { echo "::error::env check failed on the dev stack (see the lines marked !! above; each names its fix)"; exit 1; }
           ./oliva env check --prod \
             || { echo "::error::env check failed on the prod stack (see the lines marked !! above; each names its fix)"; exit 1; }
+
+      -
+        # Staging's own secrets and key pair (X36, since 1.14.0), as a host sets it up: `env init --staging`,
+        # then the database a host provisions (CI has none: a value of its own, never production's).
+        name: Staging's environment is its own (env init --staging, env check --staging)
+        run: |
+          ./oliva env init --staging
+          sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgresql://ci_staging:ci-staging-only@postgres:5432/ci_staging|' .env.staging
+          ./oliva env check --staging \
+            || { echo "::error::env check failed on the staging stack (see the lines marked !! above; each names its fix)"; exit 1; }
 
   composer-constraints:
     # Guarda barata (sin build): falla si backend/composer.json tiene un constraint sin
@@ -504,6 +659,32 @@ jobs:
         with:
           dockerfile: ${{ matrix.dockerfile }}
 
+  lint-layer:
+    # The Dockerfiles the app's layer builds (compose.app.yml, compose.override.yml), since 1.14.0 (OD9-7):
+    # linted with the same hadolint as Oliva's, never a gate (they are the app's files). Oliva itself has
+    # no layer: it says so.
+    name: Docker Lint (the app's layer, not blocking)
+    runs-on: ubuntu-latest
+    steps:
+      -
+        name: Checkout
+        uses: actions/checkout@v4
+      -
+        name: .env (Compose resolves the stacks to find the Dockerfiles)
+        run: ./oliva env init
+      -
+        name: Lint the layer's Dockerfiles
+        continue-on-error: true
+        run: |
+          files="$(bash -c 'source scripts/lib/compose-files.sh; source scripts/lib/layer-guard.sh; layer_dockerfiles')"
+          if [ -z "$files" ]; then echo "::notice::the app's layer builds no image: nothing to lint"; exit 0; fi
+          rc=0
+          while IFS= read -r f; do
+            echo "── $f"
+            docker run --rm -i hadolint/hadolint:v2.12.0 < "$f" || { rc=1; echo "::warning file=$f::hadolint findings (the app's file: not blocking)"; }
+          done <<< "$files"
+          exit "$rc"
+
   image-scan:
     # La capa que composer/yarn audit NO ven: CVEs del SO y los binarios DENTRO de
     # las imágenes base (Trivy). Report-only a propósito (no rompe main con el `|| true`):
@@ -520,5 +701,11 @@ jobs:
         uses: actions/checkout@v4
 
       -
-        name: Scan base images
+        # Since 1.14.0 the scan also covers the images the app's layer pulls (OD4-C); Compose resolves the
+        # production stack to list them, and needs the env files to exist.
+        name: .env (for the layer's images)
+        run: ./oliva env init
+
+      -
+        name: Scan base images (and the app's layer's)
         run: scripts/oliva/deps.sh scan-images || true

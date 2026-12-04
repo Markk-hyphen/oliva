@@ -25,7 +25,7 @@ Framework:
   ack                                          = sync ack (acciones de upgrade hechas en esta máquina)
   verify                                       scripts/oliva/verify.sh
   release X.Y.Z                                scripts/oliva/release.sh
-  compose-files <dev|prod|shared|staging> [--files|--github-env]  the compose arguments of a stack, from the one helper
+  compose-files <dev|prod|shared|staging> [--files|--github-output]  the compose arguments of a stack, from the one helper
   env <init|check [--prod]>                    scripts/oliva/env.sh (.env: crearlo/repararlo, o chequear lo que resuelve Compose)
   conformance [<image> [--staging <image>]]    scripts/oliva/conformance.sh (test a backend image against docs/oliva/backend-contract.md)
 
@@ -62,14 +62,24 @@ case "$cmd" in
   compose-files)
     # Prints a stack's compose arguments, one per line (CI, and any command printed for people).
     # --files: the files only, one per line (bake-action's `files:`, which takes no --env-file).
-    # --github-env: appends OLIVA_STACK and COMPOSE_FILE (":"-joined -f files) to $GITHUB_ENV.
+    # --github-output: appends to $GITHUB_OUTPUT `files` (as --files), `targets` (one service per image to build,
+    #   oliva_build_targets) and `stack` (the OLIVA_STACK a build of it needs). Outputs, not $GITHUB_ENV: an
+    #   exported OLIVA_STACK reaches every later step, and a job building two stacks would tag the second
+    #   stack's layer images with the first's name (N4; X30's class). A step passes it: env: OLIVA_STACK.
     oliva_compose_args "${1:-}" || exit 2
+    # A loop ending on `[[ … ]] && echo` returns the last test's status: 1 under set -e, and --files exited 1
+    # on every stack until 1.14.0's step 7 (the last argument is a file, not -f). A function that returns 0.
+    only_files() { local i; for ((i = 0; i < ${#OLIVA_COMPOSE_ARGS[@]}; i++)); do if [[ "${OLIVA_COMPOSE_ARGS[i]}" == -f ]]; then echo "${OLIVA_COMPOSE_ARGS[i+1]}"; fi; done; }
     if [[ "${2:-}" == --files ]]; then
-      for ((i = 0; i < ${#OLIVA_COMPOSE_ARGS[@]}; i++)); do [[ "${OLIVA_COMPOSE_ARGS[i]}" == -f ]] && echo "${OLIVA_COMPOSE_ARGS[i+1]}"; done
-    elif [[ "${2:-}" == --github-env ]]; then
-      [[ -n "${GITHUB_ENV:-}" ]] || { echo "!! compose-files --github-env: GITHUB_ENV is not set (only in GitHub Actions)" >&2; exit 2; }
-      files=(); for ((i = 0; i < ${#OLIVA_COMPOSE_ARGS[@]}; i++)); do [[ "${OLIVA_COMPOSE_ARGS[i]}" == -f ]] && files+=("${OLIVA_COMPOSE_ARGS[i+1]}"); done
-      { echo "OLIVA_STACK=$(oliva_stack_tag "$1")"; echo "COMPOSE_FILE=$(IFS=:; echo "${files[*]}")"; } >> "$GITHUB_ENV"
+      only_files
+    elif [[ "${2:-}" == --github-output ]]; then
+      [[ -n "${GITHUB_OUTPUT:-}" ]] || { echo "!! compose-files --github-output: GITHUB_OUTPUT is not set (only in GitHub Actions)" >&2; exit 2; }
+      targets="$(oliva_build_targets "$1")" || exit 2
+      files="$(only_files)"
+      { echo "files<<OLIVA_EOF"; echo "$files"; echo "OLIVA_EOF"
+        echo "targets<<OLIVA_EOF"; echo "$targets"; echo "OLIVA_EOF"
+        echo "stack=$(oliva_stack_tag "$1")"; } >> "$GITHUB_OUTPUT"
+      echo "compose-files $1: files $(tr '\n' ' ' <<< "$files")| targets $(tr '\n' ' ' <<< "$targets")| OLIVA_STACK=$(oliva_stack_tag "$1")"
     else
       printf '%s\n' "${OLIVA_COMPOSE_ARGS[@]}"
     fi ;;

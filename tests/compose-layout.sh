@@ -45,8 +45,9 @@ d="$(copytree drift)"
 printf '\n# a hand-written list\nfoo() { docker compose -f compose.base.yml -f compose.prod.yml config; }\n' >> "$d/scripts/down.sh"
 check "💥 a -f list added to scripts/down.sh: caught" '[[ -n "$(drift "$d")" ]]'
 d="$(copytree drift2)"
-sed -i 's|          files: \${{ steps.files.outputs.list }}|          files: \|\n            compose.base.yml|' "$d/.github/workflows/ci.yml"
-check "💥 a bake files: list written by hand in ci.yml: caught" '[[ -n "$(drift "$d")" ]]'
+sed -i 's|          files: \${{ steps.files.outputs.files }}|          files: \|\n            compose.base.yml|' "$d/.github/workflows/ci.yml"
+# The mutation must have happened, or this case proves nothing (it silently stopped applying once, in step 7).
+check "💥 a bake files: list written by hand in ci.yml: caught" 'grep -q "^            compose.base.yml$" "$d/.github/workflows/ci.yml" && [[ -n "$(drift "$d")" ]]'
 
 # ── The helper ───────────────────────────────────────────────────────────────────────────────────
 echo "── the helper"
