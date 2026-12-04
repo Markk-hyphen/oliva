@@ -99,6 +99,16 @@ Found by reading the code against the decisions (2026-12-03). Each is carried by
 | N5 | **Apps on 1.13.0/1.13.1 crossing straight to 1.14.0** run a `sync.sh` with X33: it dies after the merge, before the identity rule. And 1.13.x's `override_notice` (`sync.sh:150-162`) runs after the merge on a ref where `docker-compose.override.yml` no longer exists | code read, X33 | step 9: the real path from **1.13.1** too, not only from the apps' versions; `## 1.14.0` points such apps at `## 1.13.2`'s action |
 | N6 | **X35's check must know who may own a name.** Infra's own `postgres`/`rabbitmq` sit on `data_net` legitimately; a non-Compose container (`docker run`) has no project label | OD10-6 | step 6: the allowed owners (infra's project) are data; a name owned by a container with no project label counts as another owner; part of the X35 verification the maintainer asked for |
 | N7 | **git pairs the old override with `compose/backend/dev.yml`** (found in step 1: `git status` shows `docker-compose.override.yml -> compose/backend/dev.yml` as a rename). In a default app with edits (finanzas-ong, viri-engine) the merge can carry them silently into the backend slot's file, an Oliva file (M9's carry, now on the final name). In a custom app the slot rule restores `compose/backend/` to its pre-merge state, where the file did not exist: **it deletes it**, and `compose.yaml`'s `include` fails on the missing file | `git status` of step 1 | step 5: `init --adopt` reads the app's override from history and writes the dev-only edits to `compose.override.yml` (default) or the backend-image blocks to `compose/backend/dev.yml` (custom); `compose-layout` red on a slot file that differs from Oliva's (default) or is missing (any); both cases on copies, the custom one included |
+| N8 | **git's pairing of the old override is not stable** (found in step 5, real path: copies of the three apps synced to a test 1.14.0 cut like `release`). Step 1 saw a rename to `compose/backend/dev.yml`; this time finanzas-ong and viri-engine get a `modify/delete` conflict on `docker-compose.override.yml`, crypto-pulse a clean delete, and viri's `docker-compose.yml` is paired with `compose.base.yml` | step 5, measured | the migration reads history only (OD6-3), never what git did; tested with each resolution (keep, delete, combine) |
+| N9 | **The sync's advice for that conflict leads to the hidden fifth file.** Both 1.10.0's and 1.14.0's `sync.sh` print `[MANUAL] docker-compose.override.yml → combinar: mantener lo del fork…`; a file kept next to `compose.yaml` is loaded **silently** by a bare `docker compose` (probe: service `stale` present, 0 warnings) and never by the tools (`-f`) | step 5, measured | 1.14.0's `sync.sh` labels the old layout's files `[LAYOUT]` (delete; `init --adopt` carries your edits from history); `compose-layout` red while one remains (OD6-7); the `## 1.14.0` action says it for apps whose old script runs the merge |
+| N10 | **A clean crossing leaves nothing to detect.** After crypto-pulse's clean delete, or finanzas-ong's conflict resolved by deleting the file, the tree is on the new layout with no leftover: `mailpit` would be gone with every check green | step 5, reasoning on N8 | `.oliva-app` records the adopted layout (`compose_layout=1.14.0`, written by `init` at birth and by `init --adopt`); `compose-layout` red without it. Not read as a slot (only `slot-services.txt` names are) |
+| N11 | **Tags cannot locate Oliva at the app's version**: viri-engine has none after v1.5.1 (release tags are on `release`, fetched without `--tags`). A merge base taken against the crossing merge's second parent is the app itself when `main` merged the sync branch: an **empty** diff, everything dropped, proof green | step 5, measured + reasoning | the base is `merge-base(<pre>, oliva-upstream/release or /main)`, must differ from `<pre>`, and its `OLIVA_VERSION` must equal `<pre>`'s; otherwise stop, naming the fetch |
+| N12 | **The 1.5.1 apps cross with 1.14.0's `sync.sh`** (1.7.0's action takes the tooling first) **and are not adopted yet** (no `.oliva-app`); viri-engine is, and today `init --adopt` on an adopted app dies "already initialized" (rc 1) | step 5, measured | one `init --adopt` does what is missing: the 1.7.0 identity and the layout; on an app already on the layout: "nothing to adopt", rc 0 |
+| N13 | **`compose.app.yml` is not an identity path**: a change to Oliva's empty template would conflict with every app's layer | step 5, reading | added to `identity_paths` (absent before the merge: the rule leaves Oliva's, so the crossing is unaffected) |
+| N14 | **"Oliva's own repository" was `docs/roadmap.md` without `.oliva-app`**: an app synced from `main` before 1.7.0 still carries `docs/roadmap.md` until the crossing deletes it (measured: deleted when unmodified), so an app that kept an edited roadmap would pass the guard as Oliva, with no marker and no checksums; and `init --adopt` in Oliva's repository stopped on a misleading "squashed merge?" | step 5, measured + reading | the test is `docs/friction-log.md` (on Oliva's `main` only: absent from v1.5.1 and from every release, measured); `--adopt` refuses there by name |
+| N15 | **The identity half of `--adopt` committed every untracked file** (`git add -A`, since 1.7.0): a stray notes or credentials file in the checkout went into the adoption commit | step 5, reading, then measured | files untracked before the run are left out of the commit (a note file stays untracked, measured) |
+| N16 | **A refused final commit (a hook) left the result staged with only git's message**, and nothing said how to finish or undo | step 5, attack | `init` says the result is staged, the command to commit it, and `git reset --hard HEAD` to undo (the tree was clean before; untracked files stay) |
+| N17 | **The helper's advice without `compose.base.yml` was `init --adopt`**, which stops there ("sync first"): it happens when the tools are newer than the compose files (the 1.7.0 action takes the tooling before the merge) | step 5, reading | the message says to merge Oliva first, then `init --adopt` |
 
 **Still unmeasured, carried as 🔍 into the steps:** `env_file` inlining in `config` across versions (step 3: the
 rule reads text, so only its test needs it); bake-action on the runner's buildx 0.39.1 with the helper's list (step 7,
@@ -380,3 +390,35 @@ during execution and not foreseen by the plan. This section is deleted (folded i
 - Found during execution: the only `config` difference from 1.13.2 is the top-level `x-backend-build` (an anchor, no
   service changes); O5 measured N7's custom half: the old `sync.sh` leaves the app without `compose/backend/dev.yml`
   while `compose.yaml` includes it (step 5).
+
+**Step 5** (this commit): the migration, `init --adopt` and the guard `compose-layout`.
+- What: `scripts/oliva/adopt-layout.sh` (the crossing found on the first-parent history; Oliva's base and version
+  from `oliva-upstream`; the app's old dev deltas from canonical configs; added services copied as written, changes to
+  Oliva's services in five families as resolved lines; every other case a named stop; the result built in a scratch
+  worktree, proven on the four stacks and by the layer rules, then applied in one commit); `scripts/lib/compose-layout.sh`
+  and `scripts/oliva/compose-layout.sha256`, wired into `verify` (step `compose-layout`), `doctor` and both deploys
+  (first check, abort before anything is stopped); `init` (birth writes `compose_layout=`; `--adopt` does identity and
+  layout in one run, refuses in Oliva's repository, never commits files that were untracked, explains a refused
+  commit); `sync.sh` (`[LAYOUT]` on the old files and on a new file git paired with one; the closing line naming
+  `init --adopt` before `verify`); `compose.app.yml` an identity path; the helper's message without `compose.base.yml`;
+  `## 1.14.0` opened with the `[merge, guard: compose-layout]` action; `tests/adopt-layout.sh`; the sums drift check in
+  `tests/compose-layout.sh`.
+- Why: OD6 1–7; N8–N17.
+- Proven: copies of the three apps by the real path (finanzas-ong and crypto-pulse through 1.14.0's `sync.sh` after
+  1.7.0's tooling step, viri-engine through its own 1.10.0 one; every resolution: delete, keep, combine into
+  `compose/backend/dev.yml`), each adopted with an independent Python oracle IDENTICAL; an attack battery of 28 cases
+  on those copies and a custom app born at 1.13.2 (each stop named with nothing written, each carry IDENTICAL);
+  19 mutants of the stops: 15 killed (by the stop itself, the proof, the layer rules, Compose, the guard, or — with
+  the proof disabled — the oracle; one of them, the "Oliva changed it too" stop silenced, survived until the fix
+  below); 1 policy stop whose removal still carries correctly (the app's value wins, oracle IDENTICAL); 3 edits no
+  config can show (another old file, a post-crossing edit in an Oliva file, a kept override edited after the
+  merge), single defences by design, each in `tests/adopt-layout.sh`; finanzas-ong's copy, renamed, after `sync.sh locks`:
+  `verify` 22/22 PASS, mailpit running and the backend's `MAILER_DSN` pointing at it. adopt-layout 59/59,
+  compose-layout, slot-ownership, sync-slot-rule, layer-guard, custom-guards, gateway-upstreams, bind-mounts,
+  init-custom green. Not run: verify-slot (step 9), a real host.
+- Found during execution: a silent success when the sums file is missing at Oliva's version (empty list, "adopted":
+  now a stop); the proof's "Oliva's value kept" exception accepted a change this command had dropped (a mutant
+  showed it: only for a file the app wrote); a `$$` literal read as a variable; the guard's advice was circular for
+  an adopted app whose old file came back; adopt resolves `config` with empty env files, so a copy of a real app
+  under its own directory name shares the real dev stack's project (and volumes) — copies are renamed before `up`.
+  `init --help` printed a line of code (a fixed line range under a grown header: now up to `set -euo`).

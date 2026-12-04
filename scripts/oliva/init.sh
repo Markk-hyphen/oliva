@@ -19,9 +19,15 @@
 #
 #   ./oliva init --adopt ["Name"] [--backend=custom]
 #
-# The same step for an app that already exists (born before 1.7.0). It never
-# overwrites or deletes anything of the app's: it creates what is missing, sets
-# aside an AGENTS.md / README.md that is still Oliva's, and leaves the demo alone.
+# The same step for an app that already exists, and, since 1.14.0, the step that brings it to the
+# compose layout (docs/oliva/UPGRADING.md, 1.14.0). It does what is missing, in one commit:
+#   - the identity (an app born before 1.7.0): it never overwrites or deletes anything of the app's,
+#     creates what is missing, sets aside an AGENTS.md / README.md that is still Oliva's, leaves the demo;
+#   - the compose layout (after the sync that brought 1.14.0 is merged and committed): the app's edits to
+#     docker-compose.override.yml, read from git history, go to compose.override.yml (dev only); Oliva's
+#     compose files are restored; the old ones removed. Proven first (every stack changes what the app
+#     changed before); a stop names what cannot be carried and writes nothing.
+# An app already on the layout: "nothing to adopt", rc 0.
 #
 # With --backend=custom it only DECLARES a backend the app already replaced by hand: the marker
 # line and the card if missing, nothing deleted. It refuses when backend/ is still Oliva's default:
@@ -34,6 +40,7 @@
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/../lib/backend-slot.sh"
+source "$(dirname "$0")/adopt-layout.sh"
 require_repo_root
 
 TPL="scripts/oliva/templates"
@@ -46,7 +53,7 @@ while (( $# )); do
     --origin) origin="${2:-}"; [[ -n "$origin" ]] || die "--origin needs a URL"; shift 2 ;;
     --demo)   demo=1; shift ;;
     --adopt)  adopt=1; shift ;;
-    -h|--help) sed -n '3,35p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
     -*)       die "unknown option: $1 (see ./oliva init --help)" ;;
     *)        [[ -z "$name" ]] || die "one name only (quote it if it has spaces)"; name="$1"; shift ;;
   esac
@@ -139,6 +146,33 @@ render() {  # render <template> <destination>
 write_marker() {  # write_marker born_on|adopted_on
   printf 'name=%s\n%s=%s\ndate=%s\n' "$name" "$1" "$(local_oliva_version)" "$(date +%F)" > "$OLIVA_APP_MARKER"
 }
+# The commit that closes an adoption. A refusal (a hook, no identity) leaves the result written but not
+# committed: say so, and how to finish or undo, instead of stopping on git's own message.
+commit_or_explain() {
+  git commit -q -m "$1" && return 0
+  echo "!! the result is written and staged, but git refused the commit (above). Finish with: git commit -m \"$1\"" >&2
+  echo "   or undo it all (the tree was clean before this run; files that were untracked stay): git reset --hard HEAD" >&2
+  exit 1
+}
+layout_adopted() { grep -qx "compose_layout=$OLIVA_COMPOSE_LAYOUT" "$OLIVA_APP_MARKER" 2>/dev/null; }
+
+# The compose layout half of --adopt, planned and proven before anything is written (adopt-layout.sh).
+plan_layout() {
+  local rc=0 l
+  info "compose layout: reading this app's edits from git history, proving the result"
+  set +e; adopt_layout_plan; rc=$?; set -e
+  if (( rc != 0 )); then
+    echo "!! the compose layout cannot be adopted as it is. Nothing was written:" >&2
+    for l in "${AL_STOP[@]}"; do echo "   - $l" >&2; done
+    adopt_layout_cleanup
+    exit 1
+  fi
+}
+say_layout() {
+  local l; for l in "${AL_SAY[@]}"; do echo "   $l"; done
+  if [[ -s "$AL_WORK/dold" ]]; then echo "   proof     every stack changes what this app changed before the crossing (dev), nothing else"
+  else echo "   proof     this app had changed nothing in its dev stack before the crossing: every stack is Oliva's (plus compose.app.yml)"; fi
+}
 
 if is_app; then
   if (( adopt )) && [[ "$backend" == custom ]]; then
@@ -153,14 +187,43 @@ if is_app; then
     custom_price
     exit 0
   fi
+  if (( adopt )); then
+    has_upstream || die "--adopt is for an existing app: no '$OLIVA_REMOTE' remote here."
+    [[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] && die "a merge is in progress: resolve it and commit it first, then ./oliva init --adopt."
+    name="$(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")"
+    if layout_adopted; then
+      if compose_layout_guard; then info "nothing to adopt: '$name' is an app on the $OLIVA_COMPOSE_LAYOUT compose layout."; exit 0; fi
+      echo "!! '$name' adopted the $OLIVA_COMPOSE_LAYOUT compose layout, but:" >&2
+      printf '   - %s\n' "${CL_ERR[@]}" >&2
+      exit 1
+    fi
+    require_clean_tree
+    plan_layout
+    info "adopting the $OLIVA_COMPOSE_LAYOUT compose layout for '$name'"
+    adopt_layout_apply; say_layout; adopt_layout_cleanup
+    commit_or_explain "init: adopt the $OLIVA_COMPOSE_LAYOUT compose layout ($name)"
+    info "done, committed. Next: ./oliva verify"
+    exit 0
+  fi
   die "already initialized: $OLIVA_APP_MARKER exists ($(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")). Nothing to do."
 fi
 
 # ── adopt ──────────────────────────────────────────────────────────────────────────
 if (( adopt )); then
+  # docs/friction-log.md lives on Oliva's main only: never in a release, nor in an app synced before 1.7.0.
+  [[ -f docs/friction-log.md ]] && die "this is Oliva's own repository (or a clone of its main branch): --adopt is for an app."
   has_upstream || die "--adopt is for an existing app: no '$OLIVA_REMOTE' remote here."
+  [[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] && die "a merge is in progress: resolve it and commit it first, then ./oliva init --adopt."
   require_clean_tree
+  # Files already untracked before this run are the person's, not this command's: never committed by it.
+  mapfile -t pre_untracked < <(git ls-files --others --exclude-standard)
   [[ -n "$name" ]] || name="$(basename "$PWD")"
+  # The layout first, read-only: a stop there must leave the identity unwritten too (one run, one commit).
+  layout=0
+  if [[ -f compose.base.yml ]]; then
+    [[ "$backend" == custom ]] && AL_FORCE_CUSTOM=1
+    plan_layout; layout=1
+  fi
   info "adopting '$name' (nothing of yours is overwritten or deleted)"
   todo=()
   for f in AGENTS.md README.md; do
@@ -189,8 +252,15 @@ if (( adopt )); then
   done
   write_marker adopted_on
   if [[ "$backend" == custom ]]; then declare_custom; fi
+  if (( layout )); then
+    info "compose layout ($OLIVA_COMPOSE_LAYOUT)"
+    adopt_layout_apply; say_layout; adopt_layout_cleanup
+  else
+    echo "   (this checkout is not on the $OLIVA_COMPOSE_LAYOUT compose layout yet: after the sync that brings it, ./oliva init --adopt again)"
+  fi
   git add -A
-  git commit -q -m "init: adopt $name as an app on Oliva $(local_oliva_version)"
+  (( ${#pre_untracked[@]} )) && git reset -q -- "${pre_untracked[@]}"
+  commit_or_explain "init: adopt $name as an app on Oliva $(local_oliva_version)"
   info "done: $OLIVA_APP_MARKER written and committed."
   if [[ "$backend" == custom ]]; then custom_price; fi
   if (( ${#todo[@]} )); then
@@ -262,6 +332,7 @@ fi
 
 write_marker born_on
 if [[ "$backend" == custom ]]; then echo 'backend=custom' >> "$OLIVA_APP_MARKER"; fi
+echo "compose_layout=$OLIVA_COMPOSE_LAYOUT" >> "$OLIVA_APP_MARKER"
 [[ -f .env ]] || scripts/oliva/env.sh init
 # With --demo, enable the realtime profiles in .env (gitignored) so the live canvas works: each one
 # that is missing is added (the hub, and the relay that delivers what the demo dispatches).

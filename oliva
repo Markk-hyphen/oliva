@@ -130,6 +130,15 @@ case "$cmd" in
     step "app" app_state
     compose_board() { if oliva_compose_version_guard; then echo "   Docker Compose $(docker compose version --short 2>/dev/null) (minimum $OLIVA_COMPOSE_MIN)"; fi; return 0; }
     step "compose" compose_board
+    # The 1.14.0 compose layout (scripts/lib/compose-layout.sh): one line green, each finding with its fix.
+    layout_board() {
+      local out rc=0
+      out="$( source scripts/lib/compose-layout.sh && compose_layout_print 2>&1 )" || rc=$?
+      if (( rc == 0 )); then echo "   on the $(source scripts/lib/compose-layout.sh && echo "$OLIVA_COMPOSE_LAYOUT") compose layout"
+      else sed 's/^!! compose-layout: /   !! /' <<< "$out"; fi
+      return 0
+    }
+    [[ -f scripts/lib/compose-layout.sh ]] && step "compose layout" layout_board
     step "docker compose ps" "${DEV[@]}" ps
     # The one-shot `migrate` service (1.11.0): `ps` hides an exited container, so its last
     # run is shown here. A failed one keeps every PHP service from starting; say why.

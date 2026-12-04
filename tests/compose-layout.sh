@@ -135,6 +135,22 @@ for p in .env '.env.*' secrets/ compose.yaml 'compose.*.yml' compose/; do
 done
 check ".env.example still enters it (not a secret)" 'grep -qxF "!.env.example" .dockerignore'
 
+# ── The checksums of Oliva's compose files (scripts/oliva/compose-layout.sha256, phase D step 5) ────
+# The guard in an app compares its compose files with this data file: one Oliva forgot to regenerate
+# would turn every app red after a sync, or let an edit through.
+echo "── the data file lists Oliva's compose files as they are in this checkout"
+d="$(copytree sums)"
+sums_body() { grep -v '^#' "$1"; }
+check "every compose file, and only them, with its checksum (regenerate: bash scripts/lib/compose-layout.sh --write-sums)" \
+  '[[ "$(sums_body "$d/scripts/oliva/compose-layout.sha256")" == "$( cd "$d" && source scripts/lib/compose-layout.sh && compose_layout_sums )" ]]'
+check "it names compose.yaml, the four stack files and one dev file per slot directory" \
+  '[[ "$(sums_body "$d/scripts/oliva/compose-layout.sha256" | wc -l)" -eq $(( 5 + $(ls -d "$d"/compose/*/ | wc -l) )) ]]'
+printf '\n# an edit\n' >> "$d/compose/gateway/dev.yml"
+check "💥 a compose file edited after the data file was written: the comparison above fails" \
+  '[[ "$(sums_body "$d/scripts/oliva/compose-layout.sha256")" != "$( cd "$d" && source scripts/lib/compose-layout.sh && compose_layout_sums )" ]]'
+check "Oliva's own repository: the guard is green (no .oliva-app expected, its files are the reference)" \
+  '( cd "$SRC" && source scripts/lib/compose-layout.sh && compose_layout_guard )'
+
 echo
 if (( FAILS )); then echo "compose-layout: $FAILS FAILED"; exit 1; fi
 echo "compose-layout: all passed"

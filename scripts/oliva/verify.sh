@@ -11,6 +11,10 @@
 #   [compose]     Docker Compose is at least the minimum Oliva supports (2.26.0 since 1.14.0, OD11).
 #                 Every stack verify checks comes from scripts/lib/compose-files.sh (dev: compose.yaml
 #                 plus the app's compose.override.yml; prod: compose.base.yml + compose.prod.yml + the layer)
+#   [compose-layout] static: the app is on the 1.14.0 compose layout and keeps it (scripts/lib/compose-layout.sh):
+#                 no docker-compose*.yml left, .oliva-app records the adopted layout, compose.app.yml and
+#                 compose/backend/dev.yml present, Oliva's compose files as Oliva ships them, no COMPOSE_FILE
+#                 in .env. Fix: what each line says, almost always ./oliva init --adopt
 #   [env]         el entorno que Compose resuelve es sano: ningún secreto faltante, placeholder
 #                 o públicamente conocido, ninguno en un archivo trackeado ni en el frontend
 #                 (scripts/lib/env-check.sh). Fix habitual: ./oliva env init
@@ -69,6 +73,7 @@ source "$(dirname "$0")/../lib/backend-guard.sh"
 source "$(dirname "$0")/../lib/bind-guard.sh"
 source "$(dirname "$0")/../lib/compose-files.sh"
 source "$(dirname "$0")/../lib/layer-guard.sh"
+source "$(dirname "$0")/../lib/compose-layout.sh"
 require_repo_root
 # The two stacks verify checks, from the one helper (scripts/lib/compose-files.sh): dev as a bare
 # `docker compose up` resolves it (the app's dev-only file included), and production standalone.
@@ -116,6 +121,16 @@ do_queue() {
 # An app carries the marker written by `./oliva init`. A repo that received Oliva 1.7.0 and
 # has none is still wearing Oliva's identity: say how to fix it. Oliva's own repository is
 # told apart by its project files, which never reach an app. Costs nothing otherwise.
+do_compose_layout() {
+  if compose_layout_guard; then
+    if _cl_is_oliva; then echo "Oliva itself: its compose files are the reference"
+    else echo "on the $OLIVA_COMPOSE_LAYOUT compose layout; Oliva's compose files as Oliva $(cat OLIVA_VERSION) ships them"; fi
+    return 0
+  fi
+  local e; for e in "${CL_ERR[@]}"; do warn "$e"; done
+  return 1
+}
+
 do_app() {
   local f
   if is_app; then
@@ -345,6 +360,7 @@ do_mercure() {
 }
 
 step compose oliva_compose_version_guard
+step compose-layout do_compose_layout
 step env         do_env
 step app         do_app
 step queue       do_queue

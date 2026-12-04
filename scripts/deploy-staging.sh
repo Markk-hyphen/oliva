@@ -27,6 +27,7 @@ source "$(dirname "$0")/lib/queue-guard.sh"
 source "$(dirname "$0")/lib/backend-guard.sh"
 source "$(dirname "$0")/lib/bind-guard.sh"
 source "$(dirname "$0")/lib/layer-guard.sh"
+source "$(dirname "$0")/lib/compose-layout.sh"
 assert_not_staging_name "$APP_NAME"
 assert_project_owned_here "$STAGING_PROJECT"
 
@@ -60,6 +61,29 @@ fi
 # The environment, before `down`, as deploy.sh does. Staging never ran it until 1.13.0 (E5): a
 # DATABASE_URL in .env.staging that the backend cannot use failed only at `migrate`, after `down`.
 # Resolved with the staging overlay, so .env.staging is what is checked.
+# The compose layout (lib/compose-layout.sh, phase D): first, because every check after it reads the compose
+# files. An app that merged 1.14.0 without ./oliva init --adopt runs without the dev edits it had (and a
+# leftover docker-compose.override.yml would be loaded by a bare `docker compose` on this host, never by
+# this script); an Oliva compose file edited here deploys an edit no tool sees.
+echo ">> compose layout"
+if ! compose_layout_print; then
+  cat >&2 <<EOF
+
+!! ================================================================
+!! DEPLOY ABORTED: staging '$STAGING_PROJECT' is not on the $OLIVA_COMPOSE_LAYOUT compose layout,
+!! or does not keep it (see above). Nothing was stopped: the current
+!! stack is still running.
+!!
+!! Fix: what the lines above name. ./oliva init --adopt runs in the
+!!      app's repository (commit, push), not on this host; a line of
+!!      this host's .env (COMPOSE_FILE) is removed here. Then:
+!!      ./scripts/deploy-staging.sh
+!! ================================================================
+
+EOF
+  exit 1
+fi
+
 echo ">> env check"
 if ! env_check quiet "${COMPOSE[@]}"; then
   echo "!! STAGING DEPLOY ABORTED: the configuration or the environment is not fit (above). Nothing was stopped." >&2

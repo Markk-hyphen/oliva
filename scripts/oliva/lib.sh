@@ -33,7 +33,9 @@ project_paths() { grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt 
 
 # The paths that are an app's IDENTITY: written by the app, never by Oliva. A sync keeps
 # the app's version of each, whatever the merge did (see apply_identity_rule in sync.sh).
-identity_paths() { printf '%s\n' README.md AGENTS.md agent-commits.md commits.md docs/concepts.md; }
+# compose.app.yml since 1.14.0: Oliva ships it empty and says it never changes it; should a later Oliva touch
+# the template's comment, the app's layer still wins (runbook N13).
+identity_paths() { printf '%s\n' README.md AGENTS.md agent-commits.md commits.md docs/concepts.md compose.app.yml; }
 
 # An initialized app carries this tracked marker (written by `./oliva init`).
 OLIVA_APP_MARKER=".oliva-app"

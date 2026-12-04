@@ -34,7 +34,7 @@ oliva_compose_args() {
   OLIVA_COMPOSE_ARGS=()
   if [[ ! -f compose.base.yml ]]; then
     echo "!! compose: no compose.base.yml in $PWD: run from the project's root." >&2
-    [[ -f docker-compose.yml ]] && echo "!! compose: this checkout still has the pre-1.14.0 layout (docker-compose.yml): ./oliva init --adopt" >&2
+    [[ -f docker-compose.yml ]] && echo "!! compose: this checkout still has the pre-1.14.0 layout (docker-compose.yml, no compose.base.yml): Oliva's tools are newer than its compose files. Merge Oliva first (scripts/oliva/sync.sh start), then ./oliva init --adopt" >&2
     return 1
   fi
   case "$stack" in

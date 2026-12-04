@@ -27,6 +27,46 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
+## 1.14.0
+
+> **Compose files have new names, and the app's own compose edits have files of their own.**
+> `docker-compose.yml` is `compose.base.yml`, the overlays are `compose.prod.yml`,
+> `compose.staging.yml` and `compose.shared-infra.yml`, and Oliva's dev setup is `compose.yaml` plus
+> one `compose/<slot>/dev.yml` per slot. Everything the app adds lives in `compose.app.yml` (every
+> stack) or `compose.override.yml` (dev only), which Oliva never writes. A bare `docker compose`
+> still works.
+
+**Action required in the app**
+
+- [merge, guard: compose-layout] Once the merge is committed, on the sync branch, before
+  `scripts/oliva/sync.sh verify`: `./oliva init --adopt`. It reads the edits this app had in
+  `docker-compose.override.yml` from git history, writes them to `compose.override.yml`, removes the
+  old files, and proves the result: every stack resolves what this app had before, nothing more.
+  What it cannot carry safely (a removal, a variable, a YAML anchor, a key outside the families it
+  copies, an edit to another old file) stops it, with the reason and nothing written; write
+  `compose.override.yml` by hand as the message says, commit, run it again, and the same proof
+  checks your file. An app with no `.oliva-app` gets its identity in the same run. Until it is
+  done, `verify` (step `compose-layout`) and `doctor` say so, and both deploys stop first, with the
+  running stack untouched.
+  **If the merge is run by a `sync.sh` older than 1.14.0** (any app on 1.7.0 to 1.13.2), a
+  conflict in `docker-compose.override.yml` is labelled `[MANUAL]`, "keep the app's and bring
+  Oliva's". Do not follow it: `git rm` that file (and any other `docker-compose*.yml` in
+  conflict), and take Oliva's version (`git checkout --theirs`) of a `compose.*` file git paired
+  with it. Kept, the old override is loaded silently by a bare `docker compose` next to the new
+  files; your edits are carried from history either way.
+
+**What changed**
+
+- The compose layout (phase D of the backend slot). `scripts/lib/compose-files.sh` builds every
+  stack's file list; `compose.app.yml` is loaded last in every stack, `compose.override.yml` in dev.
+- `./oliva init --adopt` also adopts the compose layout (`scripts/oliva/adopt-layout.sh`); an app
+  born on 1.14.0 records it in `.oliva-app` (`compose_layout=1.14.0`).
+- `scripts/lib/compose-layout.sh`: the guard behind `verify`'s step `compose-layout`, a `doctor`
+  line and the deploys' first check. Oliva's compose files are checked against
+  `scripts/oliva/compose-layout.sha256`: an edit there (git can carry one with no conflict) is red.
+- `sync.sh start` labels a conflict in an old compose file `[LAYOUT]` and names `init --adopt`.
+- `compose.app.yml` is an identity path: a sync keeps the app's.
+
 ## 1.13.2 — 2026-12-03
 
 > **`sync.sh start` no longer dies silently after the merge in an app with the default backend.**
