@@ -27,7 +27,7 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
-## 1.14.0
+## 1.14.0 — 2026-12-05
 
 > **Compose files have new names, and the app's own compose edits have files of their own.**
 > `docker-compose.yml` is `compose.base.yml`, the overlays are `compose.prod.yml`,
