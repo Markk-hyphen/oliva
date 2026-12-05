@@ -31,10 +31,30 @@ ensure_remote() {
 
 # Apps follow `release` (see OLIVA_BRANCH in lib.sh). An upstream older than 1.7.0 has no
 # such branch: fall back to `main`, out loud, so a sync never silently follows nothing.
+#
+# X39 (measured 2026-12-05): a stale local ref (e.g. a leftover refs/remotes/<remote>/release/<old-branch>,
+# from a deleted remote branch or a non-standard refspec used before) makes `git fetch … release` fail with
+# "cannot lock ref" EVEN THOUGH the branch exists upstream and the network is fine. The old code read any
+# fetch failure as "no release branch, or no network" and silently fell back — to `main` (merging Oliva's own
+# project files into the app) when no local ref existed yet, or to a stale local `release` (an old Oliva,
+# believed current) when one did. Both are silent wrong merges, not "offline". So: never infer the branch's
+# existence from whether the fetch worked — ask the remote directly with `ls-remote`, which fails on its own
+# when there really is no network, and only then is "offline, use what's local" a safe conclusion.
 fetch_upstream() {
-  if git fetch -q "$OLIVA_REMOTE" "$OLIVA_BRANCH" 2>/dev/null; then return 0; fi
+  local err
+  if err="$(git fetch "$OLIVA_REMOTE" "$OLIVA_BRANCH" 2>&1)"; then return 0; fi
+  if git ls-remote --exit-code --heads "$OLIVA_REMOTE" "$OLIVA_BRANCH" >/dev/null 2>&1; then
+    # The branch exists upstream: the fetch failed for a local reason (a stale ref, a lock), not
+    # "no such branch" and not "offline" (ls-remote just reached the remote fine). Falling back here
+    # would merge the wrong thing with nothing to show for it.
+    die "git fetch $OLIVA_REMOTE $OLIVA_BRANCH failed, although the branch exists upstream (network is fine):
+  ${err:-(no output)}
+This is local git state, usually a stale remote-tracking ref. Try:
+  git remote prune $OLIVA_REMOTE
+and run this again."
+  fi
   if git rev-parse -q --verify "refs/remotes/$UP" >/dev/null; then
-    warn "no pude hacer fetch de $OLIVA_REMOTE (¿sin red?). Uso lo último conocido."
+    warn "no pude confirmar si $OLIVA_REMOTE tiene la rama '$OLIVA_BRANCH' (¿sin red? ${err:-}). Uso lo último conocido."
     return 0
   fi
   warn "$OLIVA_REMOTE has no '$OLIVA_BRANCH' branch (an Oliva older than 1.7.0?). Falling back to main."
@@ -194,6 +214,7 @@ cmd_start() {
   ensure_remote
   [[ ! -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] || die "ya hay un merge en curso. Terminalo (o git merge --abort)."
   require_clean_tree
+  require_writable_tree
   # Before anything is merged: a slot state Oliva cannot read would leave the slot rule unable to
   # tell what is the app's, halfway through a merge.
   oliva_slot_states >/dev/null || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."

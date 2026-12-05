@@ -266,6 +266,21 @@ case "$cmd" in
     }
     step "archivos de root (dev)" root_files
 
+    # X45: an app that adopted without deciding on the live demo can be left with the backend
+    # half (LiveController, POST /api/live, unauthenticated) while the frontend half (live.js)
+    # is gone — an unauthenticated publish endpoint with nothing calling it. Cheap: two stat calls.
+    live_demo_orphan() {
+      custom_backend && { skip_custom; return 0; }
+      if [[ -f backend/src/Controller/LiveController.php && ! -f frontend/src/js/live.js ]]; then
+        echo "   !! backend/src/Controller/LiveController.php is here but frontend/src/js/live.js is not:"
+        echo "      an unauthenticated POST /api/live that publishes to the hub, with nothing left calling it."
+        echo "      If you decided against the live demo: rm backend/src/Controller/LiveController.php"
+        return 0
+      fi
+      echo "   no orphan live-demo endpoint"
+    }
+    step "live demo (orphan endpoint)" live_demo_orphan
+
     # Bind mounts (since 1.13.0): a source that does not exist (Docker would make it a root-owned
     # directory, or `up` fails on it), or one Docker already made. Static: works with Docker down.
     mounts_board() {
