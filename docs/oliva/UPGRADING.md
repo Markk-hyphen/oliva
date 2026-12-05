@@ -27,6 +27,43 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
+## 1.14.1 — 2026-12-05
+
+> **Patch from the real crossing of three apps to 1.14.0** (friction log run 4/5, X39–X45).
+> Fixes Oliva's own sync tooling; nothing here changes how a stack runs.
+
+**Action required in the app**
+
+- [decision] If you declared a DSN-shaped secret (`MAILER_DSN`, `TELEGRAM_DSN`, or similar)
+  `plain` to work around a placeholder breaking a production build (X40): `env check` now
+  accepts Symfony's no-op transport, `null://…`, as a neutral value in a tracked file. You can
+  re-declare it `secret` in `env.manifest`, which puts it back under every secret protection
+  (the tracked-file scan, the by-value leak search, staging's own secrets).
+
+**What changed**
+
+- **X39 (sync.sh):** `fetch_upstream` decided whether `release` exists upstream by whether the
+  fetch itself succeeded — a stale local ref (from a deleted branch or a non-standard refspec
+  used before) makes the fetch fail with "cannot lock ref" even when the branch exists and the
+  network is fine, and the old code read that as "no release branch" or "offline" and silently
+  fell back, in the worst case merging Oliva's own `main` (with its project files) into the app.
+  Existence is now decided with `git ls-remote`; a failed fetch while the branch is confirmed to
+  exist stops with git's real error and the fix (`git remote prune <remote>`), never inferred as
+  "no such branch."
+- **X40 (env-check.sh):** a secret shaped as a DSN had no value that satisfied both the
+  tracked-file check and a production build that parses it at cache-warm time. `null://…` is now
+  accepted as a neutral value in tracked files for such a secret, documented in the guide's
+  environment contract.
+- **X41 (test.sh):** `backend/frankenphp/test.sh` no longer hides the test database's
+  create/migrate errors behind `--quiet`; a failure now shows its real cause instead of a bare,
+  unexplained FAIL.
+- **X43 (sync.sh):** `sync.sh start` checks the tree is writable before the merge begins
+  (root-owned files from before 1.8.0 used to abort `git merge` halfway, leaving untracked files
+  with no `MERGE_HEAD`) and prints the `chown` fix.
+- **X45 (UPGRADING.md, doctor):** 1.7.0's note on removing the live demo now says to also remove
+  `backend/src/Controller/LiveController.php`; `doctor` has a cheap check for the orphan case (the
+  controller present without `frontend/src/js/live.js`).
+
 ## 1.14.0 — 2026-12-05
 
 > **Compose files have new names, and the app's own compose edits have files of their own.**
