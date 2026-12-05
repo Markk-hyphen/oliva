@@ -1,11 +1,12 @@
 # Epic — Official services: more than one supported kind per slot
 
-> **Status:** draft (2026-11-27). The direction and the first decisions are taken; nothing is
-> planned or built. Next session: the open questions below, then a phase 0 of research and
-> measurement, in the method of the backend-slot epic. · **Origin:** the backend-slot epic's
-> phase C, which made every slot declared and tested from outside, and the maintainer's question
-> that followed: now that nothing depends on anything, can Oliva offer more than one robust
-> backend and frontend?
+> **Status:** draft (2026-11-27); phase 0 step 0 analysed (2026-12-05: OS3 resolved — FastAPI
+> first, by the maintainer's own need, not a community signal that does not exist yet; OS6–OS7,
+> the generic-mechanism risk below). Nothing built yet. Next session: phase 0 measurement
+> against a real FastAPI scaffold, in the method of the backend-slot epic. · **Origin:** the
+> backend-slot epic's phase C, which made every slot declared and tested from outside, and the
+> maintainer's question that followed: now that nothing depends on anything, can Oliva offer more
+> than one robust backend and frontend?
 
 ## The problem in one paragraph
 
@@ -57,14 +58,102 @@ not automatic is each framework's major versions, which need someone who underst
 break; the controls in CI make the breakage loud, the tiers keep the promise honest, and that is
 where outside help would count most.
 
+## Phase 0 step 0 (2026-12-05): the generalization risk
+
+The maintainer asked, before any code: design the kind mechanism *genuinely* generic (both
+slots, OS2) from the start, but prove it with only one real kind (FastAPI, a backend). This
+section is that analysis, written so the session that implements phase 0 does not have to
+re-derive it.
+
+### Why n=1 generalization is the actual danger here
+
+Phase C's whole reason to be trusted is that the backend contract and its conformance suite were
+proven against a **second real implementation** (the Python control backend in
+`tests/custom-backend/`), not designed from reading the PHP backend and reasoning about what
+"any backend" should look like. Doing the opposite for the frontend half of the kind mechanism —
+designing its shape now, with no frontend kind built yet — is exactly the shortcut phase C's
+method exists to avoid. The risk is not "the design might have a bug"; it is "the design is
+unverifiable until a frontend kind exists, and by then the cost of being wrong has already been
+paid into every place that read the generalized shape as settled" (`slot-paths.txt`, the slot
+rule in `sync.sh`, `upgrade-guards.sh`'s `slot:` clause parsing, every `custom_backend()`-style
+check in `doctor`/`verify`).
+
+### Concrete ways a backend-shaped mechanism would not transfer to a frontend kind
+
+- **Lifecycle hooks.** The backend contract's hooks (`oliva-migrate`, `oliva-seed`, `oliva-test`)
+  assume a database-backed service. An SSR frontend kind has no migrate, no seed, and "test"
+  likely means a build-time typecheck/lint rather than a runtime step. If the mechanism models
+  hooks as a **fixed, mandatory sequence** every kind must implement, a frontend kind is forced
+  into meaningless no-ops. If it models them as a **set of named hooks a kind declares having**,
+  a frontend kind simply declares none of the database-shaped ones — cheap to get right now,
+  because it does not require knowing anything frontend-specific yet, only that the backend's
+  hooks must not be assumed universal.
+- **Same-origin assets behind the gateway.** This problem (CSS/JS/images resolving against the
+  wrong origin when a reverse proxy sits in front; `basePath`/`assetPrefix`-style framework
+  settings) has **no analogue in the backend contract at all** — it is new, and specific to
+  serving a UI through a proxy. There is nothing in today's code to generalize from. Designing
+  its "generic" shape now would be inventing an answer with no real case to test it against.
+- **Signals / graceful shutdown.** The backend's contract clause (SIGTERM drains in-flight work)
+  was written against PHP/FrankenPHP's actual behaviour (measured, `docs/oliva/backend-contract.md`
+  D-series). Node frameworks, Next.js in particular, have their own known rough edges around
+  SIGTERM in standalone/production mode. A frontend contract's signals clause has to be measured
+  against a real Next.js (or equivalent) process, not assumed from the backend's.
+- **Health semantics.** Lower risk: the backend's `/health` is deliberately DB-free (a liveness
+  check); a frontend's is likely to be the same shape (can the process answer at all) or even
+  simpler (no dependency to be free of). Probably generalizes cleanly, but still unproven.
+- **Card fields that are backend-only.** `Uses queues: no` (OS4) is meaningful for a backend; for
+  a frontend kind it is always "no" and carries no information. Harmless, but a sign that the
+  card's field set itself may need a per-slot subset, not one shared shape.
+
+### The two-tier split (how to be "truly generic" without guessing)
+
+Not everything here carries the same risk, so it does not all wait for a second kind:
+
+**Safe to generalize now (cheap if wrong, does not depend on a frontend kind existing):**
+- The shape of the slot-state value in `.oliva-app`: today `backend=custom` is a literal string
+  several places grep for by name (`custom_backend()` in `doctor`, the slot rule, the `slot:`
+  clause). Widening it to `backend=<kind>` / `frontend=<kind>` (`custom`, `official:fastapi`,
+  `official:nextjs`, …) is a representation change, not a behavioural guess — it can be done once,
+  for both slots, informed only by "it must hold an arbitrary kind identifier," which is already
+  known to be true without a frontend kind built.
+- Modelling lifecycle hooks as **declared and optional**, not a fixed sequence every kind runs —
+  this follows directly from the backend/frontend asymmetry already visible above, with no
+  speculation needed about what a frontend kind's hooks actually are.
+- A card file per kind (`CONTRACT.md`-equivalent), the pattern phase C already proved for the
+  backend; its existence and where it lives generalizes safely, its *content* does not (that is
+  per-kind, written when the kind is).
+
+**Explicitly deferred — not designed until a real frontend kind forces it:**
+- Same-origin assets / gateway interaction for SSR.
+- The frontend's signals clause.
+- Whatever else a real frontend kind's phase 0 measurement turns up that the backend's did not
+  anticipate (the backend-slot epic's own history — M1–M8, QC1–QC9 — is exactly this: each phase's
+  "measured, not assumed" findings routinely contradicted what the roadmap had guessed beforehand).
+
+This mirrors how phase C treated the custom backend: build what is proven cheap and
+representation-only up front, measure the rest against a real second implementation before
+calling it generic.
+
+### Decisions for phase 0 (the maintainer's, 2026-12-05)
+
+| # | Decision |
+|---|---|
+| OS6 | **Order resolved:** FastAPI first, as a backend kind. Not from a community signal — Oliva has no external users to read one from yet — but from the maintainer's own judgement of what is worth building and proving the mechanism with. OS3's "analysed against what the community needs" is superseded for this round; revisit if Oliva ever has outside users to read a real signal from. |
+| OS7 | **The kind mechanism is built on the two-tier split above:** the state format, the optional-hooks model and the card-file pattern are generalized now, for both slots, informed by the backend/frontend asymmetry already visible without a frontend kind; same-origin assets, the frontend's signals clause and anything else frontend-specific are explicitly left to the first real frontend kind's own phase 0, not guessed at here. |
+
 ## Open questions (next session)
 
-1. The order of the kinds (OS3), from what the community needs.
+1. ~~The order of the kinds (OS3), from what the community needs.~~ **Resolved (OS6):** FastAPI
+   first, by the maintainer's own need.
 2. The mechanism of kinds, as the core of scaffolding: how a kind declares its files, its owned
    paths, its checks and its net; how `slot-paths.txt` and the slot rule generalise from
-   `backend=custom` to `backend=<kind>` and `frontend=<kind>`.
+   `backend=custom` to `backend=<kind>` and `frontend=<kind>`. **Narrowed (OS7):** the state
+   format, the optional-hooks model and the card-file pattern are the part to build in phase 0;
+   measure the rest against FastAPI before generalizing further.
 3. The frontend contract: port, `/health` or equivalent, signals, logs, same-origin assets, what the
-   gateway needs from an SSR frontend.
+   gateway needs from an SSR frontend. **Deferred (OS7):** explicitly out of scope until a real
+   frontend kind exists to measure it against — see "Phase 0 step 0" above for why guessing its
+   shape now (same-origin assets especially) is the risk, not the shortcut.
 4. What exactly the *official* tier promises, written so it can be checked.
 5. Testing combinations: each kind against its contract (one control per kind), not every pairing.
 6. Per ecosystem: which tools are stable enough to build the net on.
