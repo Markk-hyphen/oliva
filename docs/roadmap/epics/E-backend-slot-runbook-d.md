@@ -620,7 +620,7 @@ during execution and not foreseen by the plan. This section is deleted (folded i
     EOL lines): left, noted.
   - M12's gaps measured (the epic, M12b): a cold build is the same build on 1.13.2 and on the final code (same
     images, steps and vertices; times within network noise); `doctor` with the stack up 1.20 → 2.03 s (+0.4 s of
-    it `layer_guard` on an empty layer: a short cut left to the maintainer). Found: X38 (recorded, open).
+    it `layer_guard` on an empty layer: no short cut, the maintainer's decision). Found: X38 (recorded, open).
   - **The whole battery on the final code** (`2231ae1`, 2026-12-04), every suite green: adopt-layout 59,
     ci-helpers 29, custom-guards 37, env-secrets 91, gateway-upstreams 50, sync-slot-rule 48, slot-ownership 29,
     compose-layout 66, layer-guard 77, bind-mounts 35, init-custom 38, **verify-slot 72** (not run since step 5),

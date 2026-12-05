@@ -777,11 +777,12 @@ Where the +0.83 s goes (per-step timestamps): `layer_guard` on an **empty** laye
 to say); `env` +160 ms (per-service and by-value checks, step 6; +375 ms more with staging); every dev
 `docker compose` call +25 ms (the `include` of `compose.yaml`, M12 predicted ~30) × ~6 ≈ 150 ms; the Compose
 version guard 73 ms; `compose-layout` 20 ms. Every output checked: no step killed, the layer line where there is
-a layer, the staging block where `.env.staging` exists. **Open, for the maintainer:** half the increase is a guard
-where it does not apply (method 5c). A short cut in `doctor` only (the layer file holding nothing but comments
-and `services: {}`, no `compose.override.yml`: no `config`), keeping `verify` and the deploys whole, would take
-`doctor` to ~1.6 s; a wrong "empty" would hide a layer from `doctor` alone. Not done: 0.4 s once per session
-against a new place to be wrong. Found on the way: X38 (a false "root files" alarm on every new app, since 1.11.0).
+a layer, the staging block where `.env.staging` exists. **Decided (the maintainer, 2026-12-05): no short cut.**
+Half the increase is a guard where it does not apply (method 5c). A short cut in `doctor` only (the layer file
+holding nothing but comments and `services: {}`, no `compose.override.yml`: no `config`) would take `doctor` to
+~1.6 s, but a wrong "empty" would hide a layer from `doctor` with no noise: 0.4 s once per session is not worth a
+new place to be silently wrong. One code path for `doctor`, `verify` and the deploys. Revisit only with data, if
+`doctor` grows enough to bother. Found on the way: X38 (a false "root files" alarm on every new app, since 1.11.0).
 
 **M14 — what the tools say (2026-12-02, 2.26).** Today, with the layer appended to the deploy's `-f`
 list (pdf with a healthcheck, mailpit, `MAILER_DSN`/`PDF_URL` on `backend`): the deploy succeeds and
