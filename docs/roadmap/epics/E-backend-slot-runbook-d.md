@@ -618,6 +618,9 @@ during execution and not foreseen by the plan. This section is deleted (folded i
     the old code with empty output, the suite 90/90 after. A scan of every function ending in a short-circuit
     found two more of the same shape, both from before the phase and harmless today (`_qg_load_env`, `deps.sh`'s
     EOL lines): left, noted.
-  - Not done yet: M12's gaps (a cold build, `doctor` with the stack up), the rest of the battery on the final code,
+  - M12's gaps measured (the epic, M12b): a cold build is the same build on 1.13.2 and on the final code (same
+    images, steps and vertices; times within network noise); `doctor` with the stack up 1.20 → 2.03 s (+0.4 s of
+    it `layer_guard` on an empty layer: a short cut left to the maintainer). Found: X38 (recorded, open).
+  - Not done yet: the rest of the battery on the final code,
     the audit, merging into `main`, `UPGRADING.md` dated, the `agent-commits.md` entry, `release.sh 1.14.0`, the
     branch's CI run (needs a push).

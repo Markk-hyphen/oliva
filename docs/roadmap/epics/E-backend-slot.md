@@ -753,6 +753,36 @@ extra second with the layer is the two containers it starts, the app's own work,
 two runs (26 s vs 15 s on the same command). Not measured: a cold build, the shared-infra stack on v5,
 `doctor` with the stack up.
 
+**M12b — the gaps, with the final code (2026-12-04, phase D step 9, 2.26.0, this machine idle).** Apps born at
+v1.13.2 and from the branch (one more with the guide's PDF example in `compose.app.yml`), each on its own ports.
+
+*Cold build* (`build --no-cache`, A B B A per stack; one 1.13.2 prod build lost to a DNS timeout on `ghcr.io` and
+run again): dev 619 / 784 s (1.13.2) vs 701 / 655 s (final); prod 542 / 449 s vs 679 / 574 s. **The same build**:
+4 images on both, the same step list (dev: 118 identical; prod: only which of `frontend`/`gateway` BuildKit names
+on the shared `caddy:2.11.9` base), 202 / 194 vertices, no stage built twice (the PHP base step is one vertex
+named for `backend` and `migrate` on both). The two adjacent prod builds sum 724 vs 734 s of step time; every
+larger gap is a download step (`apt-get`, `composer install`, `yarn install`, PIE's image) and changes sign between
+pairs. Phase D adds nothing to a cold build; network noise is ±150 s.
+
+*`./oliva doctor` with the dev stack up*, 10 interleaved rounds after a warm-up, median (p90):
+
+| Variant | Time | `docker` calls | `config` |
+|---|---|---|---|
+| 1.13.2 | 1.20 s (1.21) | 10 | 3 |
+| final, empty `compose.app.yml` | 2.03 s (2.08) | 19 | 7 |
+| final + `.env.staging` (C9: staging checked too) | 2.43 s (2.47) | 20 | 9 |
+| final + the PDF layer | 2.07 s (2.11) | 19 | 7 |
+
+Where the +0.83 s goes (per-step timestamps): `layer_guard` on an **empty** layer ~400 ms (four `config`, nothing
+to say); `env` +160 ms (per-service and by-value checks, step 6; +375 ms more with staging); every dev
+`docker compose` call +25 ms (the `include` of `compose.yaml`, M12 predicted ~30) × ~6 ≈ 150 ms; the Compose
+version guard 73 ms; `compose-layout` 20 ms. Every output checked: no step killed, the layer line where there is
+a layer, the staging block where `.env.staging` exists. **Open, for the maintainer:** half the increase is a guard
+where it does not apply (method 5c). A short cut in `doctor` only (the layer file holding nothing but comments
+and `services: {}`, no `compose.override.yml`: no `config`), keeping `verify` and the deploys whole, would take
+`doctor` to ~1.6 s; a wrong "empty" would hide a layer from `doctor` alone. Not done: 0.4 s once per session
+against a new place to be wrong. Found on the way: X38 (a false "root files" alarm on every new app, since 1.11.0).
+
 **M14 — what the tools say (2026-12-02, 2.26).** Today, with the layer appended to the deploy's `-f`
 list (pdf with a healthcheck, mailpit, `MAILER_DSN`/`PDF_URL` on `backend`): the deploy succeeds and
 **says nothing about it**; the two services appear only in the final `ps` table, the backend's
