@@ -30,7 +30,7 @@ d="$WORK/x35app"
 git clone -q "$SRC" "$d"
 ( cd "$SRC" && git diff HEAD --binary ) | ( cd "$d" && git apply --whitespace=nowarn 2>/dev/null || true )
 ( cd "$SRC" && git ls-files --others --exclude-standard -z ) | ( cd "$SRC" && xargs -0 -r cp --parents -t "$d" )
-( cd "$d" && git add -A && git commit -qm wt && git rm -rq --ignore-unmatch $(grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt) \
+( cd "$d" && git add -A && git commit -qm wt --allow-empty && git rm -rq --ignore-unmatch $(grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt) \
   && git commit -qm cut && ./oliva init "X35 App" >/dev/null 2>&1 && ./oliva env init --staging >/dev/null 2>&1 ) || { echo "cannot birth the app"; exit 1; }
 sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgresql://u:Prod-Pass-11aa22bb33@postgres:5432/x_db|' "$d/.env"
 sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgresql://s:Stg-Pass-44cc55dd66@postgres:5432/x_stg_db|' "$d/.env.staging"
