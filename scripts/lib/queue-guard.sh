@@ -146,7 +146,7 @@ _qg_is_amqp() { [[ "${1%%:*}" == amqp || "${1%%:*}" == amqps ]]; }
 queue_guard() {
   local cfg services name dsn ep
   local -a async=() on_default=()
-  cfg="$("$@" config 2>/dev/null)" || return 0
+  cfg="$("$@" config 2>/dev/null)" || { echo "!! queue: Compose cannot resolve this stack (env check names the error)." >&2; return 1; }
   services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"
   _qg_load_env "$cfg"
   _qg_read
@@ -269,7 +269,7 @@ realtime_guard() {
   local cfg services decl="" ext=""
   if [[ "$(oliva_slot backend 2>/dev/null)" == custom ]]; then
     decl="$(_qg_decl "Publishes realtime")" || { oliva_card_read >/dev/null || true; echo "!! realtime: so Oliva cannot tell whether this backend publishes realtime updates." >&2; return 1; }
-    cfg="$("$@" config 2>/dev/null)" || return 0
+    cfg="$("$@" config 2>/dev/null)" || { echo "!! queue: Compose cannot resolve this stack (env check names the error)." >&2; return 1; }
     services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"
     ext="$(_ec_realtime_hub "$cfg")" || ext=""
     _rt_relay_without_hub "$services" "$ext" && return 1
@@ -297,7 +297,7 @@ realtime_guard() {
 EOF
     return 1
   fi
-  cfg="$("$@" config 2>/dev/null)" || return 0
+  cfg="$("$@" config 2>/dev/null)" || { echo "!! queue: Compose cannot resolve this stack (env check names the error)." >&2; return 1; }
   services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"
   ext="$(_ec_realtime_hub "$cfg")" || ext=""
   _rt_relay_without_hub "$services" "$ext" && return 1
@@ -348,7 +348,7 @@ queue_guard_staging() {
   local cfg name ep
   local -A staging_ep=()
   local -a shared=()
-  cfg="$("$@" config 2>/dev/null)" || return 0
+  cfg="$("$@" config 2>/dev/null)" || { echo "!! queue: Compose cannot resolve this stack (env check names the error)." >&2; return 1; }
   [[ " $(_ec_services <<< "$cfg" | tr '\n' ' ')" == *" worker "* ]] || return 0
 
   _qg_load_env "$cfg"

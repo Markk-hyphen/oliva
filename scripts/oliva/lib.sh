@@ -16,8 +16,11 @@ info() { echo ">> $*"; }
 warn() { echo "!! $*" >&2; }
 
 require_repo_root() {
-  [[ -f docker-compose.yml && -d backend && -d frontend ]] \
-    || die "corré esto desde la raíz del repo (donde está docker-compose.yml)."
+  # The project's root, in either compose layout: sync.sh runs on a pre-1.14.0 tree too (it is what brings
+  # 1.14.0). Whatever runs compose refuses the old layout itself (scripts/lib/compose-files.sh), naming
+  # `./oliva init --adopt`.
+  [[ ( -f compose.base.yml || -f docker-compose.yml ) && -d backend && -d frontend ]] \
+    || die "run this from the project's root (where compose.base.yml is)."
 }
 
 require_clean_tree() {
@@ -30,7 +33,9 @@ project_paths() { grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt 
 
 # The paths that are an app's IDENTITY: written by the app, never by Oliva. A sync keeps
 # the app's version of each, whatever the merge did (see apply_identity_rule in sync.sh).
-identity_paths() { printf '%s\n' README.md AGENTS.md agent-commits.md commits.md docs/concepts.md; }
+# compose.app.yml since 1.14.0: Oliva ships it empty and says it never changes it; should a later Oliva touch
+# the template's comment, the app's layer still wins (runbook N13).
+identity_paths() { printf '%s\n' README.md AGENTS.md agent-commits.md commits.md docs/concepts.md compose.app.yml; }
 
 # An initialized app carries this tracked marker (written by `./oliva init`).
 OLIVA_APP_MARKER=".oliva-app"

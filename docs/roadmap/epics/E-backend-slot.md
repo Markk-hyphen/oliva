@@ -4,7 +4,10 @@
 > [`E-backend-slot-runbook.md`](E-backend-slot-runbook.md)). Phase B ✅ released in **1.12.0**
 > (2026-11-20, CI green on the branch, run 44810961331; decisions QB1–QB4, runbook
 > [`E-backend-slot-runbook-b.md`](E-backend-slot-runbook-b.md)). Phase C: step 0 done (inventory,
-> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions QC1–QC10 taken (2026-11-27; QC10 from step 6), runbook [`E-backend-slot-runbook-c.md`](E-backend-slot-runbook-c.md); ✅ released in **1.13.0**, fixed in **1.13.1** (X29, X30). **Phase D** (services of the app's own in every stack, friction X27; 1.14.0): runbook [`E-backend-slot-runbook-d.md`](E-backend-slot-runbook-d.md); step 0 measured (M1–M17), deciding OD1–OD11 ("Decisions for phase D"); X33 ships first as 1.13.2 ·
+> C3 spike, open questions QC1–QC9 under "Phase C step 0"); decisions QC1–QC10 taken (2026-11-27; QC10 from step 6), runbook [`E-backend-slot-runbook-c.md`](E-backend-slot-runbook-c.md); ✅ released in **1.13.0**, fixed in **1.13.1** (X29, X30).
+> Phase D (the app's compose layer, X27): step 0 measurements M1–M21, decisions OD1–OD11 (2026-12-03), runbook
+> [`E-backend-slot-runbook-d.md`](E-backend-slot-runbook-d.md); ✅ released in **1.14.0** (2026-12-05, CI green on the
+> branch, runs 47400027184 and 47471589143; M12b measured with the final code). **Phase D** (services of the app's own in every stack, friction X27; 1.14.0): runbook [`E-backend-slot-runbook-d.md`](E-backend-slot-runbook-d.md); step 0 measured (M1–M17), deciding OD1–OD11 ("Decisions for phase D"); X33 ships first as 1.13.2 ·
 > Branch `feat/backend-slot` · **Origin:** roadmap item 2, "The backend: the
 > hardest slot", and friction X16 (the phase-3 probe of `E-unbundle-roles.md`). Written
 > 2026-11-20 against `main` at `6230607` (1.10.0), after reading the code, measuring the
@@ -753,6 +756,37 @@ extra second with the layer is the two containers it starts, the app's own work,
 two runs (26 s vs 15 s on the same command). Not measured: a cold build, the shared-infra stack on v5,
 `doctor` with the stack up.
 
+**M12b — the gaps, with the final code (2026-12-04, phase D step 9, 2.26.0, this machine idle).** Apps born at
+v1.13.2 and from the branch (one more with the guide's PDF example in `compose.app.yml`), each on its own ports.
+
+*Cold build* (`build --no-cache`, A B B A per stack; one 1.13.2 prod build lost to a DNS timeout on `ghcr.io` and
+run again): dev 619 / 784 s (1.13.2) vs 701 / 655 s (final); prod 542 / 449 s vs 679 / 574 s. **The same build**:
+4 images on both, the same step list (dev: 118 identical; prod: only which of `frontend`/`gateway` BuildKit names
+on the shared `caddy:2.11.9` base), 202 / 194 vertices, no stage built twice (the PHP base step is one vertex
+named for `backend` and `migrate` on both). The two adjacent prod builds sum 724 vs 734 s of step time; every
+larger gap is a download step (`apt-get`, `composer install`, `yarn install`, PIE's image) and changes sign between
+pairs. Phase D adds nothing to a cold build; network noise is ±150 s.
+
+*`./oliva doctor` with the dev stack up*, 10 interleaved rounds after a warm-up, median (p90):
+
+| Variant | Time | `docker` calls | `config` |
+|---|---|---|---|
+| 1.13.2 | 1.20 s (1.21) | 10 | 3 |
+| final, empty `compose.app.yml` | 2.03 s (2.08) | 19 | 7 |
+| final + `.env.staging` (C9: staging checked too) | 2.43 s (2.47) | 20 | 9 |
+| final + the PDF layer | 2.07 s (2.11) | 19 | 7 |
+
+Where the +0.83 s goes (per-step timestamps): `layer_guard` on an **empty** layer ~400 ms (four `config`, nothing
+to say); `env` +160 ms (per-service and by-value checks, step 6; +375 ms more with staging); every dev
+`docker compose` call +25 ms (the `include` of `compose.yaml`, M12 predicted ~30) × ~6 ≈ 150 ms; the Compose
+version guard 73 ms; `compose-layout` 20 ms. Every output checked: no step killed, the layer line where there is
+a layer, the staging block where `.env.staging` exists. **Decided (the maintainer, 2026-12-05): no short cut.**
+Half the increase is a guard where it does not apply (method 5c). A short cut in `doctor` only (the layer file
+holding nothing but comments and `services: {}`, no `compose.override.yml`: no `config`) would take `doctor` to
+~1.6 s, but a wrong "empty" would hide a layer from `doctor` with no noise: 0.4 s once per session is not worth a
+new place to be silently wrong. One code path for `doctor`, `verify` and the deploys. Revisit only with data, if
+`doctor` grows enough to bother. Found on the way: X38 (a false "root files" alarm on every new app, since 1.11.0).
+
 **M14 — what the tools say (2026-12-02, 2.26).** Today, with the layer appended to the deploy's `-f`
 list (pdf with a healthcheck, mailpit, `MAILER_DSN`/`PDF_URL` on `backend`): the deploy succeeds and
 **says nothing about it**; the two services appear only in the final `ps` table, the backend's
@@ -1028,6 +1062,17 @@ allowed way.
 refused, so a key Compose adds in a future version is refused, not let through silently. The protected
 variables are computed: what Oliva's own `config` (without the layer) sets, plus `scripts/oliva/env.manifest`,
 so they follow Oliva as it adds variables.
+
+**OD3, the variables, amended (2026-12-03, step 3, after a measurement).** "What Oliva's own `config` sets"
+cannot be computed: `config` folds `env_file` into `environment` with and without `--no-normalize`, and
+`--no-interpolate` fails to validate Oliva's files on 2.26 (`stop_grace_period: ${…}`), so the baseline holds the
+whole `.env`, the app's own variables too (finanzas-ong's `MAILER_DSN` would have been refused). And Oliva's
+`env.manifest` (13 rows) leaves out `MERCURE_URL`, `APP_ENV`, `CADDY_*`, and what Symfony reads with no file setting
+it (`APP_DEBUG`). Decided (the maintainer): **an allowlist through the app's manifest.** The layer may add to an
+Oliva service only a variable declared in the app's `env.manifest` (positively the app's), announced by key; any
+other is refused, naming the fix (declare it). A row of the app's manifest that names one of Oliva's variables (its
+manifest, the `environment` keys of its compose files, and an owned list of the rest) is a manifest error, so the
+allowlist cannot be widened by declaring `APP_ENV`. Same reasoning as R4: what Oliva does not know is refused.
 
 **OD4 (2026-12-03): images the app's services use.**
 - **A. Names.** A layer service that builds **must** declare `image: ${COMPOSE_PROJECT_NAME}-<svc>:${OLIVA_STACK:-dev}`

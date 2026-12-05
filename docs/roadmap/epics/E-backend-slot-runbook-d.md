@@ -13,10 +13,13 @@ every stack (dev, prod, shared infra, staging) by every tool through one helper,
 before `down`; every slot's dev setup moves to a file of its own (`compose/<slot>/dev.yml`), so every
 compose file has exactly one owner and any slot can later be replaced the same way.
 
-**State (2026-12-03):** step 0 is **done**: M1–M20 measured (results in the epic, "Phase D
+**State (2026-12-05): phase D is closed**, steps 0–9 done; released as **1.14.0**. The step-by-step ledger was folded
+into `agent-commits.md` ("[backend slot · phase D]"), the measurements of step 9 are M12b in the epic.
+
+**State before the steps (2026-12-03):** step 0 is **done**: M1–M20 measured (results in the epic, "Phase D
 measurements") and **OD1–OD11 decided with the maintainer** (the epic, "Decisions for phase D": the
 reasons live there, this runbook only executes them). 1.13.2 (X33) is released. Steps 1–9 below were
-rewritten after the decisions, and the rewrite found six new risks (N1–N6, below) that the steps
+rewritten after the decisions, and the rewrite found new risks (N1–N7, below) that the steps
 carry. Branch to create: `feat/backend-slot-d`, from `main` (1.13.2 + the phase D docs). **Size:** two
 or three sessions for steps 1–9.
 
@@ -86,7 +89,7 @@ slot's dev blocks in `compose/<slot>/dev.yml`; `compose.override.yml` is the app
 | OD9 | CI: file lists from `./oliva compose-files`, bake with no fixed targets, the smoke stack with the layer, a static `layer` step, a positive-control job `app-layer`, both Compose ends, hadolint non-blocking on the layer's Dockerfiles, Trivy report-only |
 | OD10 | The layer block before `down`, a status line after `up`, `verify` step `layer`, a `doctor` line, `env check` per service with `share`, by value, `./secrets` binds, staging; X35 static before `down`; one implementation (`scripts/lib/layer-guard.sh`); no secret, hash or fragment ever printed |
 
-## New risks found while rewriting the steps (N1–N6)
+## New risks found while rewriting the steps (N1–N7)
 
 Found by reading the code against the decisions (2026-12-03). Each is carried by a step, with its own 💥.
 
@@ -94,10 +97,21 @@ Found by reading the code against the decisions (2026-12-03). Each is carried by
 |---|---|---|---|
 | N1 | **The deploy that crosses to 1.14.0 is run by the previous `deploy.sh`.** It builds `COMPOSE=(… -f docker-compose.yml …)` (`deploy.sh:26`) and sources its libraries **before** `git pull` (`:38`); bash keeps executing the old file. After the pull `docker-compose.yml` no longer exists. And `env_check` returns **0** when `config` fails (`env-check.sh:212-214`, M4's "unresolvable stack" row): the old script's first guard waves it through. Whether it then stops before `down` (every compose command fails on the missing file) or somewhere worse is **not measured** | code read | step 2: 🔍 measure the crossing with 1.13.2's `deploy.sh` and `deploy-staging.sh` in the simulation; from 1.14.0 the deploys **re-exec themselves after the pull** when the script changed, so future crossings run the new code; the guards stop on an unresolvable stack instead of returning 0; the `## 1.14.0` note gives hosts a `[host]` action (`git pull`, then `SKIP_PULL=1 ./scripts/deploy.sh`) |
 | N2 | **`-f` turns Compose's discovery off.** A helper that gives dev as `-f compose.yaml` does **not** load `compose.override.yml` (Compose discovers the override only without `-f`): `verify`'s and `doctor`'s dev view would differ from the developer's bare `docker compose up` | Compose's documented rule; M18 measured discovery bare only | step 1: 🔍 measure on both ends; the helper's dev list is `compose.yaml` plus `compose.override.yml` when present, and a test asserts a dev-only service appears in each tool's view and in a bare `up` |
-| N3 | **`.dockerignore` lists the old names only** (`.dockerignore:8`, `backend/.dockerignore:18-21`): after the rename, `compose.app.yml` (which may carry literal values) and every compose file enter build contexts and images | code read | step 1: patterns for the new names (`compose*.y*ml`, `compose/`); 💥 no compose file inside any built image |
-| N4 | **CI's builds without `OLIVA_STACK`.** bake-action called with the helper's list but without the variable tags a layer image `:dev` in the prod build, the M6 collision inside one job | OD4-A + OD9-1 | step 7: `./oliva compose-files <stack> --github-env` writes the list **and** `OLIVA_STACK` to `$GITHUB_ENV`; 💥 a prod build in CI produces `<project>-<svc>:prod` |
+| N3 | **The root build context.** Corrected in step 1: no image of Oliva's builds from the root (contexts are `./backend`, `./frontend`, `./gateway`, `./realtime`, `scripts/oliva`), so compose files never entered one. The real exposure is a **layer service built with `context: .`**: the root `.dockerignore` did not exclude `.env` nor `secrets/` | code read | step 1: the root `.dockerignore` excludes `.env`, `.env.*` (not the examples), `secrets/`, the compose files; tested in `tests/compose-layout.sh`; step 3 adds a live 💥 (a layer service built from `.`: no `.env` inside) |
+| N4 | **CI's builds without `OLIVA_STACK`.** bake-action called with the helper's list but without the variable tags a layer image `:dev` in the prod build, the M6 collision inside one job | OD4-A + OD9-1 | step 7: `./oliva compose-files <stack> --github-output` writes the list, the targets **and** `OLIVA_STACK` as step outputs, passed per step (`env: OLIVA_STACK`); not `$GITHUB_ENV` (decided in step 7: exported, it reaches every later step, and a job building prod then dev tags dev's layer images `:prod`); 💥 a prod build in CI produces `<project>-<svc>:prod` |
 | N5 | **Apps on 1.13.0/1.13.1 crossing straight to 1.14.0** run a `sync.sh` with X33: it dies after the merge, before the identity rule. And 1.13.x's `override_notice` (`sync.sh:150-162`) runs after the merge on a ref where `docker-compose.override.yml` no longer exists | code read, X33 | step 9: the real path from **1.13.1** too, not only from the apps' versions; `## 1.14.0` points such apps at `## 1.13.2`'s action |
 | N6 | **X35's check must know who may own a name.** Infra's own `postgres`/`rabbitmq` sit on `data_net` legitimately; a non-Compose container (`docker run`) has no project label | OD10-6 | step 6: the allowed owners (infra's project) are data; a name owned by a container with no project label counts as another owner; part of the X35 verification the maintainer asked for |
+| N7 | **git pairs the old override with `compose/backend/dev.yml`** (found in step 1: `git status` shows `docker-compose.override.yml -> compose/backend/dev.yml` as a rename). In a default app with edits (finanzas-ong, viri-engine) the merge can carry them silently into the backend slot's file, an Oliva file (M9's carry, now on the final name). In a custom app the slot rule restores `compose/backend/` to its pre-merge state, where the file did not exist: **it deletes it**, and `compose.yaml`'s `include` fails on the missing file | `git status` of step 1 | step 5: `init --adopt` reads the app's override from history and writes the dev-only edits to `compose.override.yml` (default) or the backend-image blocks to `compose/backend/dev.yml` (custom); `compose-layout` red on a slot file that differs from Oliva's (default) or is missing (any); both cases on copies, the custom one included |
+| N8 | **git's pairing of the old override is not stable** (found in step 5, real path: copies of the three apps synced to a test 1.14.0 cut like `release`). Step 1 saw a rename to `compose/backend/dev.yml`; this time finanzas-ong and viri-engine get a `modify/delete` conflict on `docker-compose.override.yml`, crypto-pulse a clean delete, and viri's `docker-compose.yml` is paired with `compose.base.yml` | step 5, measured | the migration reads history only (OD6-3), never what git did; tested with each resolution (keep, delete, combine) |
+| N9 | **The sync's advice for that conflict leads to the hidden fifth file.** Both 1.10.0's and 1.14.0's `sync.sh` print `[MANUAL] docker-compose.override.yml → combinar: mantener lo del fork…`; a file kept next to `compose.yaml` is loaded **silently** by a bare `docker compose` (probe: service `stale` present, 0 warnings) and never by the tools (`-f`) | step 5, measured | 1.14.0's `sync.sh` labels the old layout's files `[LAYOUT]` (delete; `init --adopt` carries your edits from history); `compose-layout` red while one remains (OD6-7); the `## 1.14.0` action says it for apps whose old script runs the merge |
+| N10 | **A clean crossing leaves nothing to detect.** After crypto-pulse's clean delete, or finanzas-ong's conflict resolved by deleting the file, the tree is on the new layout with no leftover: `mailpit` would be gone with every check green | step 5, reasoning on N8 | `.oliva-app` records the adopted layout (`compose_layout=1.14.0`, written by `init` at birth and by `init --adopt`); `compose-layout` red without it. Not read as a slot (only `slot-services.txt` names are) |
+| N11 | **Tags cannot locate Oliva at the app's version**: viri-engine has none after v1.5.1 (release tags are on `release`, fetched without `--tags`). A merge base taken against the crossing merge's second parent is the app itself when `main` merged the sync branch: an **empty** diff, everything dropped, proof green | step 5, measured + reasoning | the base is `merge-base(<pre>, oliva-upstream/release or /main)`, must differ from `<pre>`, and its `OLIVA_VERSION` must equal `<pre>`'s; otherwise stop, naming the fetch |
+| N12 | **The 1.5.1 apps cross with 1.14.0's `sync.sh`** (1.7.0's action takes the tooling first) **and are not adopted yet** (no `.oliva-app`); viri-engine is, and today `init --adopt` on an adopted app dies "already initialized" (rc 1) | step 5, measured | one `init --adopt` does what is missing: the 1.7.0 identity and the layout; on an app already on the layout: "nothing to adopt", rc 0 |
+| N13 | **`compose.app.yml` is not an identity path**: a change to Oliva's empty template would conflict with every app's layer | step 5, reading | added to `identity_paths` (absent before the merge: the rule leaves Oliva's, so the crossing is unaffected) |
+| N14 | **"Oliva's own repository" was `docs/roadmap.md` without `.oliva-app`**: an app synced from `main` before 1.7.0 still carries `docs/roadmap.md` until the crossing deletes it (measured: deleted when unmodified), so an app that kept an edited roadmap would pass the guard as Oliva, with no marker and no checksums; and `init --adopt` in Oliva's repository stopped on a misleading "squashed merge?" | step 5, measured + reading | the test is `docs/friction-log.md` (on Oliva's `main` only: absent from v1.5.1 and from every release, measured); `--adopt` refuses there by name |
+| N15 | **The identity half of `--adopt` committed every untracked file** (`git add -A`, since 1.7.0): a stray notes or credentials file in the checkout went into the adoption commit | step 5, reading, then measured | files untracked before the run are left out of the commit (a note file stays untracked, measured) |
+| N16 | **A refused final commit (a hook) left the result staged with only git's message**, and nothing said how to finish or undo | step 5, attack | `init` says the result is staged, the command to commit it, and `git reset --hard HEAD` to undo (the tree was clean before; untracked files stay) |
+| N17 | **The helper's advice without `compose.base.yml` was `init --adopt`**, which stops there ("sync first"): it happens when the tools are newer than the compose files (the 1.7.0 action takes the tooling before the merge) | step 5, reading | the message says to merge Oliva first, then `init --adopt` |
 
 **Still unmeasured, carried as 🔍 into the steps:** `env_file` inlining in `config` across versions (step 3: the
 rule reads text, so only its test needs it); bake-action on the runner's buildx 0.39.1 with the helper's list (step 7,
@@ -179,7 +193,7 @@ probes of M9, M14, M15, M19). Not re-run unless a step changes what they measure
 - The helper: `oliva_compose_files <stack>` (`dev`, `prod`, `shared`, `staging`) in `scripts/lib/compose-files.sh`,
   self-contained; base always first; exports `OLIVA_STACK`; staging adds `--env-file .env --env-file .env.staging`
   (both, that order). Dev (N2): `compose.yaml` plus `compose.override.yml` when present. `./oliva compose-files
-  <stack>` prints it (and `--github-env`, step 7). Every explicit list and implicit call of M1 goes through it;
+  <stack>` prints it (and `--github-output`, step 7). Every explicit list and implicit call of M1 goes through it;
   the conformance harness stays hermetic, commented.
 - The version guard (OD11). `.dockerignore` patterns (N3). `owned-paths.txt`, `slot-paths.txt` (`backend
   compose/backend/`), the service → slot map as data (R3).
@@ -202,7 +216,7 @@ probes of M9, M14, M15, M19). Not re-run unless a step changes what they measure
   layer service after `down*.sh`; one `--env-file` only.
 
 **Step 3 — the layer's rules (`scripts/lib/layer-guard.sh`).**
-- OD3 (allowlist from Oliva's own `config` + `scripts/oliva/env.manifest`), OD4-A/B, OD7 (including reserved
+- OD3 (keys: allowlist; variables: only those of the app's `env.manifest`, amended 2026-12-03 in the epic), OD4-A/B, OD7 (including reserved
   names), OD8-E, the writable-bind rule; the dev-only file's relaxed rules. Text rules (`env_file`, exact `image:`)
   read the files; the rest the resolved `config`; the healthcheck rule after build and pull. X31: Oliva's
   `frontend` healthcheck, and the invariant test. The report of OD10 1–4.
@@ -232,7 +246,9 @@ probes of M9, M14, M15, M19). Not re-run unless a step changes what they measure
 - `env check` per OD10-5; the `share` KIND in the manifest parser (both manifests' header documents it); `env init`
   writes staging's secrets into `.env.staging` and its key pair into `secrets/jwt-staging`, mounted by
   `compose.staging.yml`; the `[host, guard: env]` action. X35's static check per OD10-6 with the allowed owners as
-  data (N6).
+  data (N6). **Fail closed on production's config** (found in step 2): `deploy-staging.sh` skips
+  `queue_guard_staging` when production's `config` does not resolve (`PROD_CONFIG=""`); the staging-vs-production
+  checks of this step (equal secrets, inherited variables, vhost) must stop the staging deploy instead.
 - Proof: M16's table flipped; staging and production resolve different secrets and key mounts; a login token from
   staging rejected by production (live, the simulation).
 - 💥 every row of the sensitive table for step 6; **every output of the step grepped for each secret's value and any
@@ -242,8 +258,75 @@ probes of M9, M14, M15, M19). Not re-run unless a step changes what they measure
   name, infra's own `postgres` (allowed), a pre-1.9.0 frontend alias on `proxy_net`, production and its staging. Each
   red or green as it should; any case the static check cannot see is written down with what covers it.
 
+**Step 6 — decisions and plan (with the maintainer, 2026-12-04, after reading the code).** Decisions:
+- **S1 `env init` and staging:** staging is touched only where `.env.staging` exists; `./oliva env init --staging`
+  creates it from `.env.staging.example`. The maintainer asked for **checks around this**, so that skipping it can
+  never fail silently: see C1–C9.
+- **S2 the app's `gen:` secrets** get a staging value of their own too (else OD8-C stops the deploy and the app
+  copies production's, which X36 forbids). `-` and `plain` rows: "needs a value in .env.staging", never copied.
+- **S3 by value: equal, or contained when the secret has 16+ characters** (refines OD10-5: a hand-built
+  `postgresql://u:${POSTGRES_PASSWORD}@…` is not equal to anything). Only healthy values are compared (missing,
+  placeholder, publicly known: not secrets). **Repeated values** are a case of their own: `MERCURE_JWT_SECRET` equals
+  `MERCURE_PUBLISHER_JWT_KEY` by design (`same:`), and a derived value contains its sources. Rule: a `share` covers
+  every Oliva secret whose value equals, or is contained in, the shared variable's value, and **says which**
+  ("sharing MERCURE_JWT_SECRET also gives MERCURE_PUBLISHER_JWT_KEY: same value"); a message names every secret a
+  value matches. The value is searched in the **whole resolved block** of the service (environment, command,
+  entrypoint, labels, healthcheck, build args), not only `environment`.
+- **S4** a service of `compose.override.yml` (dev only) receiving an Oliva secret: announced (`!`), not an error; in
+  `compose.app.yml`: error. Oliva's `frontend`, `gateway` and `realtime` (except its own key) get the value check too.
+- **S5 X35's allowed owner** of `postgres`/`rabbitmq` on `data_net`: the Compose project `infra` (data, in
+  `layer-data.txt`; a host overrides it with `OLIVA_INFRA_PROJECT` in `.env`). Two owners of one name: red, always.
+  A container with no project label is another owner (N6), so the simulation runs its `postgres` as project `infra`.
+
+Found reading the code (not in the step's text): `env_check` opens the JWT key at a fixed path (`secrets/jwt`) with
+the resolved passphrase: in staging that is a false red → the key directory is read from the resolved mount of
+`/app/config/jwt`. `_fix`/`FILEV` read `.env` only: in staging a value correctly coming from `.env.staging` would be
+reported as "overridden" → the stack's env files. `env.sh init` is wired to `.env` and `secrets/jwt` → parametrized.
+The parser refuses an unknown KIND and a NAME that is a path (`secrets/jwt … share`) → both accepted for `share`;
+`env init` skips `share` rows; a `share` row never widens `layer-guard`'s allowlist. A custom backend needs
+`secrets/jwt-staging` created empty (`create_host_path: false`). Staging's mount goes on the four services that mount
+the pair (`migrate` has none).
+
+Checks around S1 (C1–C9), each with its 💥:
+- **C1** the staging stack's `env check` without `.env.staging`: an error naming `./oliva env init --staging` (today
+  Compose's own "file not found").
+- **C2** each Oliva secret of staging (backend, realtime rows; the app's `gen:` rows) **absent** from `.env.staging`
+  (it would inherit production's), equal to production's, missing, a placeholder or public: error → `env init`.
+- **C3** `secrets/jwt-staging` missing; staging's passphrase not opening it; **the same key pair as production's**
+  (public keys compared: not secret, never printed): error.
+- **C4** in the staging `config`, every service that mounts `/app/config/jwt` mounts `secrets/jwt-staging`; one still
+  on `secrets/jwt` (a layer or an edited overlay): error.
+- **C5** staging's `DATABASE_URL` resolving to production's host and database: error (staging on production's data;
+  the vhost has its check, the database had none).
+- **C6** OD8-C: an app variable (app manifest, or interpolated by `compose.app.yml`) that `.env.staging` does not
+  set: error naming it.
+- **C7** `env init` treats a staging secret **equal to production's** as unhealthy and replaces it (the host path of
+  X36: today's `.env.staging` inherits); idempotent otherwise (a healthy value is never rewritten); backup in
+  `.oliva/env.staging.backup`; the passphrase change re-encrypts `secrets/jwt-staging` (same pair).
+- **C8** `env init` says what it did with staging on every run (`staging: not set up here (.env.staging absent)` or
+  the list); `.env.staging` mode 600 and git-ignored (`git check-ignore`), or error.
+- **C9** `doctor` and `verify` run the staging check when `.env.staging` exists (today only the deploy does); a host
+  whose Docker has a `<app>-staging` project and no `.env.staging`: `doctor` says so.
+- **Fail closed:** `deploy-staging.sh` stops when production's `config` does not resolve (C2, C5 and the vhost check
+  need it).
+
+X35 (OD10-6, S5): from `docker inspect` of the containers on each shared network a service of this stack joins
+(`DNSNames`, `Aliases`, the project label), the names this stack resolves (hosts of `DATABASE_URL`, `RABBITMQ_DSN`,
+`MERCURE_URL`, the gateway's upstreams, the layer's services): a name of this stack's own registered there by another
+owner, or an infra name with an owner other than the allowed one or with two owners → red. An engine without
+`DNSNames` (Docker < 25): red, never "passed". `doctor`, `verify` (shared and staging stacks, when the shared networks
+exist on this host), the deploys before `down`.
+
+Tests for S3 (the maintainer: "check that every case works, repeated values included"): equality and containment
+each alone; a secret under 16 characters contained in a longer value (silent) and equal (red); a layer value
+contained in a secret (silent); `same:` pair with one shared (covered, announced) and with none (red, both named);
+`DATABASE_URL` shared (its password covered) and only `POSTGRES_PASSWORD` shared while the service gets
+`DATABASE_URL` (red); two unrelated secrets set to one value by hand (both named); a secret in `command`, a label, a
+healthcheck, a build arg; quotes and `$$`; placeholder, public and empty secrets (never matched); `env_file: .env` in
+the dev-only file (announced); output grepped for every secret value and every 8-character substring of one.
+
 **Step 7 — CI and the audit.**
-- OD9 1–9; `./oliva compose-files --github-env` (N4); OD4-C in `deps.sh scan-images`/`audit`.
+- OD9 1–9; `./oliva compose-files --github-output` (N4); OD4-C in `deps.sh scan-images`/`audit`.
 - Proof: the branch's `workflow_dispatch` run green, `app-layer` exercising a real layer, both Compose ends.
 - 💥 a crash-looping layer service in `app-layer`: red; a prod build's tags (N4); the job in an app: notice, no failure.
 
@@ -272,4 +355,15 @@ behind the shared edge; its image pulled from a registry; X35's check on a host 
 
 ## Results
 
-(filled during the phase)
+**N1, measured (step 2, 2026-12-03, the shared-infra simulation, Compose 2.26.0):** a bare origin and a host
+clone; `deploy.sh` of `main` (1.13.2's code): rc 0, `/health` ok. Origin moved to step 1's commit; the host's
+**1.13.2 `deploy.sh`, with its pull**: the pull succeeds (the deleted `*.md`/`docs/` of the previous deploy do not
+block it); `env check` prints "could not resolve the configuration … not checked" and lets it through (the hole);
+the docs cleanup runs; **the build fails on the missing `docker-compose.yml` and the deploy aborts before `down`**
+("Nothing was stopped"); `/health` still ok, the previous containers untouched. Then `SKIP_PULL=1
+./scripts/deploy.sh` (the new script): rc 0, `/health` ok. **The harmless outcome**: no outage; the price is a
+misleading message ("the build failed"). So the `## 1.14.0` note carries a `[host]` action (after the pull, or
+after a deploy that says the build failed: `SKIP_PULL=1 ./scripts/deploy.sh`, same for staging), and 1.14.0's
+deploys re-exec after a pull that moved HEAD (future crossings run the new code) and stop on an unresolvable
+stack at `env check` (the hole closed). Script: the session's scratch `n1/n1.sh` (not kept: the live suite of
+step 9 carries the case).

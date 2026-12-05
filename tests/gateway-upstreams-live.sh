@@ -91,7 +91,7 @@ check "L1 negative control: the 1.12.1 compose files ignore the same .env line (
 ( cd "$A" && "${SAC[@]}" -f dc.old.yml -f dco.old.yml down >/dev/null 2>&1; rm -f dc.old.yml dco.old.yml )
 
 echo "── L2 standalone production: the same knob, the prod overlay"
-SAP=(docker compose -p "$SA" -f docker-compose.yml -f docker-compose.prod.yml)
+SAP=(docker compose -p "$SA" -f compose.base.yml -f compose.prod.yml -f compose.app.yml)
 ( cd "$A" && "${SAP[@]}" up -d --no-deps gateway >/dev/null 2>&1 )
 docker network connect --alias probe.gwtest.internal "${SA}_app_network" gwprobe 2>/dev/null || true
 sleep 2
@@ -102,15 +102,18 @@ knob GATEWAY_FRONTEND_UPSTREAM; knob GATEWAY_PORT
 
 echo "── shared infra: networks, a Postgres, another project's gateway on proxy_net"
 docker network create proxy_net >/dev/null && docker network create data_net >/dev/null
-docker run -d --name gwpg --network data_net --network-alias postgres -e POSTGRES_USER=app -e POSTGRES_PASSWORD=gw-pw-not-public \
+# Infra's postgres carries infra's project label, as a real one does (Compose project `infra`, decision S5):
+# since phase D step 6 a container answering `postgres` on data_net under any other owner stops the deploy (X35).
+docker run -d --name gwpg --label com.docker.compose.project=infra --network data_net --network-alias postgres -e POSTGRES_USER=app -e POSTGRES_PASSWORD=gw-pw-not-public \
   -e POSTGRES_DB=gwlive pgvector/pgvector:pg15 >/dev/null
 docker run -d --name gwother --network proxy_net --network-alias gwother-gateway \
   -v "$WORK/probe.Caddyfile:/etc/caddy/Caddyfile:ro" "$GWIMG" >/dev/null
 for _ in $(seq 30); do docker exec gwpg pg_isready -U app >/dev/null 2>&1 && break; sleep 1; done
 docker exec gwpg createdb -U app gwlive_staging
 sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgresql://app:gw-pw-not-public@postgres:5432/gwlive|' "$A/.env"
-cp "$A/.env.staging.example" "$A/.env.staging"
-sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgresql://app:gw-pw-not-public@postgres:5432/gwlive_staging|' "$A/.env.staging"
+# Staging gets its own secrets and key pair (the runbook's step 2; X36, required since phase D step 6).
+( cd "$A" && ./oliva env init --staging >/dev/null 2>&1 ) || { echo "!! env init --staging failed" >&2; exit 1; }
+sed -i '/^DATABASE_URL=/d' "$A/.env.staging"; echo 'DATABASE_URL=postgresql://app:gw-pw-not-public@postgres:5432/gwlive_staging' >> "$A/.env.staging"
 knob COMPOSE_PROFILES realtime,realtime-relay
 
 echo "── L3 deploy.sh routes / to another project's alias on proxy_net"
@@ -130,8 +133,8 @@ check "L4 it announces that staging does not mirror production's frontend" 'grep
 r="$(get proxy_net http://gwlive-staging-gateway/)"
 check "L4 staging's / is its own frontend, not the probe" '[[ -n "$r" && "$r" != "probe host="* ]]'
 knob STAGING_GATEWAY_FRONTEND_UPSTREAM gwother-gateway:80
-( cd "$A" && docker compose -p gwlive-staging -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.shared-infra.yml \
-    -f docker-compose.staging.yml up -d --no-deps --no-build gateway >/dev/null 2>&1 ); sleep 2
+( cd "$A" && docker compose -p gwlive-staging --env-file .env --env-file .env.staging -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml \
+    -f compose.staging.yml -f compose.app.yml up -d --no-deps --no-build gateway >/dev/null 2>&1 ); sleep 2
 r="$(get proxy_net http://gwlive-staging-gateway/)"
 check "L4 with STAGING_GATEWAY_FRONTEND_UPSTREAM set, staging mirrors it (\"$r\")" '[[ "$r" == "probe host=gwlive-staging-gateway" ]]'
 knob STAGING_GATEWAY_FRONTEND_UPSTREAM

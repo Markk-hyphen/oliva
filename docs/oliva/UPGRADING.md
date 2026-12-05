@@ -27,6 +27,89 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
+## 1.14.0 — 2026-12-05
+
+> **Compose files have new names, and the app's own compose edits have files of their own.**
+> `docker-compose.yml` is `compose.base.yml`, the overlays are `compose.prod.yml`,
+> `compose.staging.yml` and `compose.shared-infra.yml`, and Oliva's dev setup is `compose.yaml` plus
+> one `compose/<slot>/dev.yml` per slot. Everything the app adds lives in `compose.app.yml` (every
+> stack) or `compose.override.yml` (dev only), which Oliva never writes. A bare `docker compose`
+> still works.
+
+**Action required in the app**
+
+- [merge, guard: compose-layout] Once the merge is committed, on the sync branch, before
+  `scripts/oliva/sync.sh verify`: `./oliva init --adopt`. It reads the edits this app had in
+  `docker-compose.override.yml` from git history, writes them to `compose.override.yml`, removes the
+  old files, and proves the result: every stack resolves what this app had before, nothing more.
+  What it cannot carry safely (a removal, a variable, a YAML anchor, a key outside the families it
+  copies, an edit to another old file) stops it, with the reason and nothing written; write
+  `compose.override.yml` by hand as the message says, commit, run it again, and the same proof
+  checks your file. An app with no `.oliva-app` gets its identity in the same run. Until it is
+  done, `verify` (step `compose-layout`) and `doctor` say so, and both deploys stop first, with the
+  running stack untouched.
+  **If the merge is run by a `sync.sh` older than 1.14.0** (any app on 1.7.0 to 1.13.2), a
+  conflict in `docker-compose.override.yml` is labelled `[MANUAL]`, "keep the app's and bring
+  Oliva's". Do not follow it: `git rm` that file (and any other `docker-compose*.yml` in
+  conflict), and take Oliva's version (`git checkout --theirs`) of a `compose.*` file git paired
+  with it. Kept, the old override is loaded silently by a bare `docker compose` next to the new
+  files; your edits are carried from history either way.
+
+- [merge] **If the app is on 1.13.0 or 1.13.1**, its `sync.sh` stops right after git's merge summary,
+  with no message, before anything of this section runs: follow `## 1.13.2`'s action first (the merge
+  happened; finish it by hand), then `./oliva init --adopt` as above.
+
+- [host] **The deploy that brings this version** is run by the previous `deploy.sh`, which still names
+  `docker-compose.yml`: after its `git pull` that file is gone, so its build fails and it aborts **before
+  `down`**, saying "the build failed" (measured: nothing stopped, the app kept serving). Then run
+  `SKIP_PULL=1 ./scripts/deploy.sh` (and `SKIP_PULL=1 ./scripts/deploy-staging.sh` where staging runs):
+  the new script deploys. Doing it straight after `git pull` skips the misleading failure. From 1.14.0
+  on, a deploy whose pull changed the scripts runs itself again with the new code.
+
+- [host, guard: env] **Where staging runs** (a host with `.env.staging`): `./oliva env init`, then
+  `SKIP_PULL=1 ./scripts/deploy-staging.sh`. Until 1.14.0 staging ran on production's `APP_SECRET`,
+  `JWT_PASSPHRASE`, Mercure keys and JWT key pair, so a token staging signed was valid in production.
+  `env init` gives staging its own, in `.env.staging` and `secrets/jwt-staging` (staging's users log in
+  again). Also set in `.env.staging` every variable of the app's `env.manifest` (and what
+  `compose.app.yml` interpolates), even to production's value: staging no longer inherits them unseen.
+  Until then `env check --staging`, `verify`, `doctor` and the staging deploy (before `down`) say which.
+
+**What changed**
+
+- The compose layout (phase D of the backend slot). `scripts/lib/compose-files.sh` builds every
+  stack's file list; `compose.app.yml` is loaded last in every stack, `compose.override.yml` in dev.
+- `./oliva init --adopt` also adopts the compose layout (`scripts/oliva/adopt-layout.sh`); an app
+  born on 1.14.0 records it in `.oliva-app` (`compose_layout=1.14.0`).
+- `scripts/lib/compose-layout.sh`: the guard behind `verify`'s step `compose-layout`, a `doctor`
+  line and the deploys' first check. Oliva's compose files are checked against
+  `scripts/oliva/compose-layout.sha256`: an edit there (git can carry one with no conflict) is red.
+- `sync.sh start` labels a conflict in an old compose file `[LAYOUT]` and names `init --adopt`.
+- `compose.app.yml` is an identity path: a sync keeps the app's.
+- `env check` reads each of the app's manifest rows on the service its SLOT names, and refuses a value of
+  an app's service (or of the frontend, gateway, hub) that equals or contains one of Oliva's secrets, under
+  any name and anywhere in the service, and a bind of `./secrets`, unless a `share` row declares it.
+- Staging's own secrets and key pair (X36): `env init` (`--staging` creates `.env.staging`),
+  `compose.staging.yml` mounts `secrets/jwt-staging`; `env check --staging`; staging checked against
+  production (secrets, the app's variables, the database), failing closed when production does not resolve.
+- `scripts/lib/shared-names.sh` (X35): on shared infra, another project's container answering a name this
+  stack resolves (its database and broker hosts, `MERCURE_URL`, the gateway's upstreams, the app's services)
+  stops the deploys before `down`; `verify` step `names`, a `doctor` line. Infra's project: `infra`, or
+  `OLIVA_INFRA_PROJECT` in `.env`.
+- CI (Oliva's workflow, synced): the builds take their files and targets from `./oliva compose-files <stack>
+  --github-output` (no fixed target list: a service your layer builds is built, `OLIVA_STACK` passed per
+  step); `verify`'s layer step runs after the smoke stack is up (`OLIVA_VERIFY_ONLY=layer`); the Dockerfiles
+  your layer builds are linted by hadolint, never blocking; `env-contract` also checks the staging stack.
+  Your own tests of your services go in a workflow of your own (`.github/workflows/<app>.yml`).
+- `scripts/oliva/deps.sh audit` and `scan-images` also scan the images of the services your layer adds:
+  pulled ones by reference, built ones by name where they were built; an image with no version tag (or
+  `:latest`) is announced.
+- `OLIVA_VERIFY_ONLY="<step> …"` runs only the steps of `./oliva verify` it names.
+- `./oliva compose-files <stack> --files` exited 1 on every stack (its output was right): it exits 0.
+- Docs: the guide's new section "The app's compose layer" (which file is whose, what is refused and why,
+  images, secrets and `share`, staging, a PDF-renderer example proven end to end); every command in
+  `docs/oliva/` and the README takes its files from `./oliva compose-files`; the services table no longer
+  says to remove a block of Oliva's file. `./oliva help` and an app's `AGENTS.md` name the new files.
+
 ## 1.13.2 — 2026-12-03
 
 > **`sync.sh start` no longer dies silently after the merge in an app with the default backend.**

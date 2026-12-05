@@ -1,5 +1,7 @@
-# Overlay de staging — apila sobre docker-compose.yml + docker-compose.prod.yml
-# (+ docker-compose.shared-infra.yml si la app usa infra compartida).
+# Staging overlay (Oliva's): stacked on compose.base.yml + compose.prod.yml + compose.shared-infra.yml,
+# with the app's compose.app.yml last. The list is built by scripts/lib/compose-files.sh (stack
+# `staging`), which also interpolates from .env THEN .env.staging; run it through
+# ./scripts/deploy-staging.sh, or print it with `./oliva compose-files staging`.
 #
 # Diferencia con prod: la imagen del backend usa el target `staging`,
 # que hereda de prod y suma las dev-deps (Foundry + fixtures-bundle)
@@ -11,16 +13,8 @@
 # compartido, su propio project name (-p <app>-staging) y su propio DATABASE_URL.
 # Levantarlo NO interfiere con el stack de producción.
 #
-#   Con infra compartida (caso habitual en VPS):
-#     docker compose -p <app>-staging \
-#       -f docker-compose.yml -f docker-compose.prod.yml \
-#       -f docker-compose.shared-infra.yml \
-#       -f docker-compose.staging.yml up -d
-#
-#   Standalone (sin infra compartida, para pruebas locales):
-#     docker compose -p <app>-staging \
-#       -f docker-compose.yml -f docker-compose.prod.yml \
-#       -f docker-compose.staging.yml up -d
+#   Redeploy:    ./scripts/deploy-staging.sh   (or SKIP_PULL=1 … to skip the git pull)
+#   Take down:   ./scripts/down-staging.sh
 
 services:
   # The one-shot migrate, like the backend: its own image (it would inherit `:prod`), APP_ENV
@@ -53,6 +47,15 @@ services:
       - .env
       - .env.backend
       - .env.staging
+    # Staging's own JWT key pair (X36, fixed in 1.14.0): mounted over production's on the same target, which
+    # replaces it (M3). Made by `./oliva env init --staging`, encrypted with .env.staging's JWT_PASSPHRASE.
+    # With production's pair, a token staging signs (seeded users, testers) would be valid in production.
+    volumes:
+      - type: bind
+        source: ./secrets/jwt-staging
+        target: /app/config/jwt
+        read_only: true
+        bind: { create_host_path: false }
 
   scheduler:
     image: ${COMPOSE_PROJECT_NAME}-backend:staging
@@ -64,6 +67,15 @@ services:
       - .env
       - .env.backend
       - .env.staging
+    # Staging's own JWT key pair (X36, fixed in 1.14.0): mounted over production's on the same target, which
+    # replaces it (M3). Made by `./oliva env init --staging`, encrypted with .env.staging's JWT_PASSPHRASE.
+    # With production's pair, a token staging signs (seeded users, testers) would be valid in production.
+    volumes:
+      - type: bind
+        source: ./secrets/jwt-staging
+        target: /app/config/jwt
+        read_only: true
+        bind: { create_host_path: false }
 
   # Igual que backend/scheduler: imagen propia de staging (si no, heredaría la `:prod` de
   # prod.yml) y APP_ENV explícito, que pisa el `APP_ENV=prod` de prod.yml (ver el gotcha de
@@ -78,6 +90,15 @@ services:
       - .env
       - .env.backend
       - .env.staging
+    # Staging's own JWT key pair (X36, fixed in 1.14.0): mounted over production's on the same target, which
+    # replaces it (M3). Made by `./oliva env init --staging`, encrypted with .env.staging's JWT_PASSPHRASE.
+    # With production's pair, a token staging signs (seeded users, testers) would be valid in production.
+    volumes:
+      - type: bind
+        source: ./secrets/jwt-staging
+        target: /app/config/jwt
+        read_only: true
+        bind: { create_host_path: false }
 
   # Realtime en staging: imagen propia (si no, heredaría la `:prod`). El relay además fija
   # APP_ENV y recarga la lista de env files (ver el gotcha de precedencia arriba).
@@ -94,6 +115,15 @@ services:
       - .env
       - .env.backend
       - .env.staging
+    # Staging's own JWT key pair (X36, fixed in 1.14.0): mounted over production's on the same target, which
+    # replaces it (M3). Made by `./oliva env init --staging`, encrypted with .env.staging's JWT_PASSPHRASE.
+    # With production's pair, a token staging signs (seeded users, testers) would be valid in production.
+    volumes:
+      - type: bind
+        source: ./secrets/jwt-staging
+        target: /app/config/jwt
+        read_only: true
+        bind: { create_host_path: false }
 
   # El frontend de staging usa su PROPIA imagen, igual que el backend: sin
   # declarar este servicio heredaría la imagen `:prod` de prod.yml y un rebuild

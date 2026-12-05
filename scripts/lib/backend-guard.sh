@@ -34,7 +34,7 @@
 _bg_warn() { echo "!! $*" >&2; }
 build_guard() {
   local cfg svc ctx df target ctxs dockerfile bad=0
-  cfg="$("$@" --profile '*' config 2>/dev/null)" || return 0   # an unresolvable config is env_check's to report
+  cfg="$("$@" --profile '*' config 2>/dev/null)" || { echo "!! backend: Compose cannot resolve this stack (env check names the error)." >&2; return 1; }
   # \x1f, not a tab: tab is IFS whitespace, so `read` collapsed an empty target and shifted the
   # contexts into its place (measured on realtime, which has no target).
   while IFS=$'\x1f' read -r svc ctx df target ctxs; do
@@ -48,7 +48,7 @@ build_guard() {
     fi
     if grep -qE -- '--from=oliva([[:space:]]|$)' "$dockerfile" && [[ ",$ctxs," != *",oliva,"* ]]; then
       _bg_warn "service '$svc' builds ${dockerfile#"$PWD"/} without the 'oliva' build context it copies from."
-      _bg_warn "  Add to its build:   additional_contexts: { oliva: ./scripts/oliva }   (or reuse docker-compose.yml's x-backend-build)"
+      _bg_warn "  Add to its build:   additional_contexts: { oliva: ./scripts/oliva }   (a YAML anchor such as compose.base.yml's x-backend-build works only inside its own file)"
       _bg_warn "  Without it the build fails with a misleading \"pull access denied, repository does not exist\"."
       bad=1
     fi

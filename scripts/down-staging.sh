@@ -17,14 +17,13 @@ APP_NAME="${1:-$(basename "$PWD")}"
 STAGING_PROJECT="${APP_NAME}-staging"
 
 source "$(dirname "$0")/lib/project-guard.sh"
+source "$(dirname "$0")/lib/compose-files.sh"
 assert_not_staging_name "$APP_NAME"
 assert_project_owned_here "$STAGING_PROJECT"
 
-COMPOSE=(docker compose -p "$STAGING_PROJECT"
-  -f docker-compose.yml
-  -f docker-compose.prod.yml
-  -f docker-compose.shared-infra.yml
-  -f docker-compose.staging.yml)
+# The stack's command, from the one helper that builds compose file lists (scripts/lib/compose-files.sh).
+oliva_compose staging -p "$STAGING_PROJECT" || exit 1
+COMPOSE=("${OLIVA_COMPOSE[@]}")
 
 echo ">> down de '$STAGING_PROJECT' desde $PWD"
 # --profile '*': mismo motivo que en deploy.sh (bajar todos los servicios con profile).

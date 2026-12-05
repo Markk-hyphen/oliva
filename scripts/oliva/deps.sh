@@ -7,6 +7,8 @@
 #   scripts/oliva/deps.sh update      # rama chore/deps-<fecha>: bump DENTRO de los rangos + verify + commit
 #   scripts/oliva/deps.sh audit       # solo CVEs, a demanda (fuera del ciclo): composer + yarn + imágenes (Trivy)
 #   scripts/oliva/deps.sh scan-images # solo las imágenes base con Trivy (lo usa el CI)
+#                                       (since 1.14.0 `audit` and `scan-images` also scan the images of the
+#                                       services the app's layer adds: OD4-C, see layer_images)
 #
 # Qué automatiza y qué no: `update` sube patch/minor dentro de las restricciones de
 # composer.json/package.json — lo que casi nunca rompe y siempre conviene. Los saltos
@@ -24,6 +26,7 @@ set -euo pipefail
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$_here/lib.sh"
 source "$_here/../lib/docker-prune.sh"
+source "$_here/../lib/compose-files.sh"
 require_repo_root
 
 DUE_DAYS="${OLIVA_DEPS_DUE_DAYS:-45}"
@@ -129,9 +132,49 @@ dockerfile_external_refs() {
 
 base_images() {
   { dockerfile_external_refs backend/Dockerfile frontend/Dockerfile gateway/Dockerfile realtime/Dockerfile
-    grep -hoE 'image: *[a-z0-9./-]+:[A-Za-z0-9.${}_:-]+' docker-compose*.yml \
+    grep -hoE 'image: *[a-z0-9./-]+:[A-Za-z0-9.${}_:-]+' compose.base.yml compose.prod.yml compose.staging.yml compose.shared-infra.yml compose/*/*.yml \
       | sed -E 's/image: *//' | grep -v 'COMPOSE_PROJECT_NAME'; } \
     | sed -E 's/\$\{POSTGRES_VERSION:-([0-9]+)\}/\1/' | sort -u
+}
+
+# The images of the services the app's layer adds (compose.app.yml), as production runs them (OD4-C, since
+# 1.14.0): "<pulled|built>\t<image>\t<service>", one per image. Oliva's own services are base_images' (their
+# Dockerfiles' FROM). A built image is the one the prod build tags (`<project>-<svc>:prod`); it exists only
+# where it was built. → 1 when the prod stack does not resolve (then nothing of the layer was looked at).
+layer_images() {
+  local cfg
+  oliva_compose prod || return 1
+  cfg="$("${OLIVA_COMPOSE[@]}" --profile '*' config 2>/dev/null)" || return 1
+  awk -v map="scripts/oliva/slot-services.txt" '
+    BEGIN { while ((getline l < map) > 0) { if (l ~ /^#/) continue; n = split(l, f, /[ \t]+/); for (i = 2; i <= n; i++) oliva[f[i]] = 1 } }
+    /^[^ ]/ { top = $0; next } top != "services:" { next }
+    /^  [^ ]/ { flush(); s = $1; sub(/:$/, "", s); gsub(/"/, "", s); b = 0; img = ""; next }
+    /^    build:/ { b = 1 } /^    image: / { img = $2; gsub(/"/, "", img) }
+    function flush() { if (s != "" && !(s in oliva) && img != "" && !(img in seen)) { seen[img] = 1; print (b ? "built" : "pulled") "\t" img "\t" s } }
+    END { flush() }' <<< "$cfg"
+}
+
+# layer_scan_list: what of the layer Trivy can scan here, one image per line; on stderr, what it cannot and
+# why, and an image with no tag or `:latest` (it moves: a scan says nothing about the next pull). A moving
+# version tag (`gotenberg/gotenberg:8`) is not announced. → 1 when the layer could not be read.
+layer_scan_list() {
+  local list kind img svc ref
+  if ! list="$(layer_images)"; then
+    echo "   !! the app's layer: the prod stack does not resolve here, so its images were not looked at (./oliva env check)" >&2
+    return 1
+  fi
+  [[ -n "$list" ]] || return 0
+  while IFS=$'\t' read -r kind img svc; do
+    ref="${img##*/}"
+    if [[ "$ref" != *:* || "$img" == *:latest ]]; then
+      echo "   !  $svc (the app's layer) uses $img: no version tag, so what is scanned today is not what the next pull brings → pin a version" >&2
+    fi
+    if [[ "$kind" == built ]] && ! docker image inspect "$img" >/dev/null 2>&1; then
+      echo "   ·  $svc (the app's layer) builds $img, not built on this machine: not scanned (build the prod stack, then scan)" >&2
+      continue
+    fi
+    printf '%s\t%s\n' "$kind" "$img"
+  done <<< "$list"
 }
 
 report_images() {
@@ -159,7 +202,7 @@ report_eol() {
   php="$(backend_base_image | grep -oE 'php[0-9]+\.[0-9]+' | sed -n 1p | sed 's/php//')"
   node="$(frontend_base_image | grep -oE ':[0-9]+' | tr -d ':')"
   pg="$(grep -oE '^POSTGRES_VERSION=[0-9]+' .env.example | cut -d= -f2)"
-  rabbit="$(grep -hoE 'rabbitmq:[0-9]+' docker-compose.yml | cut -d: -f2 | sed -n 1p)"
+  rabbit="$(grep -hoE 'rabbitmq:[0-9]+' compose.base.yml | cut -d: -f2 | sed -n 1p)"
   sf="$(jq -r '.extra.symfony.require // empty' backend/composer.json | grep -oE '[0-9]+\.[0-9]+')"
   [[ -n "$php" ]]    && eol_line php "$php"
   [[ -n "$node" ]]   && eol_line nodejs "$node"
@@ -218,15 +261,18 @@ scan_images() {
     ignore_mount=(-v "$PWD/.trivyignore:/tmp/.trivyignore:ro")
     ignore_flag=(--ignorefile /tmp/.trivyignore)
   fi
-  local out status
-  while read -r img; do
+  local out status kind sock=() layer_rc=0 layer
+  layer="$(layer_scan_list)" || layer_rc=1
+  while IFS=$'\t' read -r kind img; do
     [[ -z "$img" ]] && continue
-    echo "   • $img"
+    # A built image of the layer lives in this machine's daemon only: Trivy reads it through the socket.
+    sock=(); [[ "$kind" == built ]] && sock=(-v /var/run/docker.sock:/var/run/docker.sock)
+    echo "   • $img$( [[ "$kind" == base ]] || echo "  (the app's layer, $kind)")"
     # Capturamos salida + estado SIN pipe directo: con set -e + pipefail, `trivy ... | sed`
     # saldría != 0 en la 1ª imagen con findings (--exit-code 1) y abortaría el loop. El
     # `|| status=$?` neutraliza eso y deja seguir con las demás imágenes.
     status=0
-    out="$(docker run --rm -v oliva-tools-trivy-cache:/root/.cache/ "${ignore_mount[@]}" \
+    out="$(docker run --rm -v oliva-tools-trivy-cache:/root/.cache/ "${ignore_mount[@]}" "${sock[@]}" \
       "aquasec/trivy:${TRIVY_VERSION}" image \
       --severity HIGH,CRITICAL --ignore-unfixed --no-progress --quiet \
       "${ignore_flag[@]}" --exit-code 1 "$img" 2>&1)" || status=$?
@@ -241,7 +287,8 @@ scan_images() {
         "$(printf '%s\n' "$out" | grep -oE '(CVE-[0-9]+-[0-9]+|GHSA(-[a-z0-9]{4}){3})' | sort -u | tr '\n' ' ')" \
         >> "$AUDIT_IMG_RECORD"
     fi
-  done < <(base_images)
+  done < <(base_images | sed 's/^/base\t/'; [[ -n "$layer" ]] && printf '%s\n' "$layer")
+  (( layer_rc )) && rc=1
   return $rc
 }
 
@@ -431,7 +478,7 @@ audit_summary() {
     row "composer" "0" "$(new_in composer)" ""
   fi
 
-  n="$(grep -oE '^[0-9]+ vulnerabilities found' "$tmp/yarn" 2>/dev/null | awk '{print $1; exit}')"
+  n="$(grep -oE '^[0-9]+ vulnerabilities found' "$tmp/yarn" 2>/dev/null | awk '!f {print $1; f = 1}')"
   if [[ -z "$n" ]]; then
     row "yarn" "$( (( yarn_rc )) && echo 'failed, see above' || echo '0')" "" ""
   else

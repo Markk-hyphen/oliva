@@ -20,7 +20,7 @@ bad() { echo "   FAIL  $*"; FAILS=$((FAILS + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 # The sync machinery of this checkout, copied into an app.
-MACHINERY=(scripts/oliva/sync.sh scripts/oliva/lib.sh scripts/oliva/slot-paths.txt
+MACHINERY=(scripts/oliva/sync.sh scripts/oliva/lib.sh scripts/oliva/slot-paths.txt scripts/oliva/slot-services.txt
            scripts/lib/upgrade-guards.sh scripts/lib/backend-slot.sh scripts/lib/cron-guard.sh)
 
 # born <name> <tag> <custom|default> <new|old>: an app born from release at <tag>; with `new`, this
@@ -182,25 +182,8 @@ for kind in custom default; do
   check "$kind app: the general step is shown, not marked" 'grep -q "EVERYONE-STEP" "$d.sync.log" && ! grep -q "not this one" <<< "$(grep "EVERYONE-STEP" "$d.sync.log")"'
 done
 
-echo "── S10 Oliva changes a backend block of docker-compose.override.yml (SHARED): a custom app is told, a default one is not"
-for kind in custom default; do
-  d="$(born "s10$kind" v1.12.0 "$kind" new)"
-  synth "$d" v1.12.0 up-override "sed -i 's/^  backend:\$/&\\n    # synthetic: a new dev option of the default backend/' docker-compose.override.yml && grep -q 'synthetic: a new dev option' docker-compose.override.yml"
-  sync_to "$d" up-override
-  check "$kind app: the sync ran to its end (a notice check is only meaningful then)" 'finished "$d"'
-  if [[ "$kind" == custom ]]; then
-    check "custom app: the override notice is printed" 'grep -q "docker-compose.override.yml: Oliva changed it, and this app has backend=custom" "$d.sync.log"'
-  else
-    check "default app: no override notice" '! grep -q "this app has backend=custom" "$d.sync.log"'
-  fi
-done
-
-echo "── S11 Oliva changes only the gateway's block of the override (1.13.0's X26 fix): no notice"
-d="$(born s11custom v1.12.0 custom new)"
-synth "$d" v1.12.0 up-gateway "sed -i 's/^      GATEWAY_FRONTEND_UPSTREAM: frontend:3000\$/      GATEWAY_FRONTEND_UPSTREAM: \${GATEWAY_FRONTEND_UPSTREAM:-frontend:3000}/' docker-compose.override.yml && grep -q 'GATEWAY_FRONTEND_UPSTREAM:-frontend:3000' docker-compose.override.yml"
-sync_to "$d" up-gateway
-check "custom app: the gateway change merged" 'grep -q "GATEWAY_FRONTEND_UPSTREAM:-frontend:3000" "$d/docker-compose.override.yml"'
-check "💥 custom app: no override notice for a change outside the backend blocks" '! grep -q "this app has backend=custom" "$d.sync.log"'
+# S10/S11 (the override notice) went with 1.14.0: Oliva ships no docker-compose.override.yml, and the backend's dev
+# setup is compose/backend/dev.yml, a slot path. tests/slot-ownership.sh (O3) proves the slot rule on it.
 
 echo
 if (( FAILS == 0 )); then echo "sync-slot-rule: every assertion held"; rm -rf "$WORK"; exit 0; fi

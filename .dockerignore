@@ -1,8 +1,20 @@
+# The root build context. No image of Oliva's builds from here (theirs are ./backend, ./frontend,
+# ./gateway, ./realtime, scripts/oliva), but a service of the app's layer may (`build: .`): nothing
+# secret and nothing of the stack's configuration enters its image from this context.
 **/.git
 **/.github
 **/node_modules
 **/vendor
 **/*.log
-**/.env.local
 **/.idea
-**/docker-compose.*.yml
+# Secrets: this machine's values and the JWT key pairs (./oliva env init).
+.env
+.env.*
+!.env.example
+!.env.*.example
+secrets/
+# The stack's own configuration.
+compose.yaml
+compose.*.yml
+compose/
+**/docker-compose*.yml

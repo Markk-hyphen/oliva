@@ -1,0 +1,13 @@
+# Dev setup of the queue slot (Oliva's default: RabbitMQ).
+#
+# Loaded in dev only, through compose.yaml (a bare `docker compose`) or the helper
+# (scripts/lib/compose-files.sh). A slot's file touches only its own services: slots meet through
+# a contract or a knob in .env, never by editing each other's file (tests/compose-layout.sh).
+# Image names: `<project>-<service>:<stack>`; the project name keeps them unique per app.
+# Host ports come from variables with the usual defaults: a second Oliva app on the same machine
+# sets other values in ITS .env (block "Dev host ports" of .env.example).
+services:
+  rabbitmq:
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"

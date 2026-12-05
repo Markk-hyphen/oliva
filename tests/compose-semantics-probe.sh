@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase D step 0 (M2, M3, M5, M13, M17, M18, M20): what a given Docker Compose resolves, statically
+# Phase D step 0 (M2, M3, M5, M13, M17, M18, M20, M21): what a given Docker Compose resolves, statically
 # (`docker compose config`, no container, nothing pulled). One line per case. Run it on
 # each Compose version that matters (the runner via a throwaway workflow_dispatch branch).
 # Usage: tests/compose-semantics-probe.sh   (needs docker compose and jq)
@@ -318,6 +318,21 @@ row "COMPOSE_PROJECT_NAME in .env.staging, no -p"   "$(de docker compose --env-f
 row "--env-file naming a missing file"             "$(de docker compose -p stg --env-file .env --env-file missing.env)"
 row "--env-file in the help (wording)"             "$(docker compose --help 2>&1 | grep -i -- '--env-file' | tr -s ' ' | cut -c1-110)"
 
+echo "== M21 discovery turned off by -f or COMPOSE_FILE (N2: the helper names compose.override.yml)"
+d="$W/m21"; rm -rf "$d"; mkdir -p "$d"; cd "$d" || exit 1
+printf 'services:\n  base: {image: busybox}\n' > compose.base.yml
+printf 'services:\n  layer: {image: busybox}\n' > compose.app.yml
+printf 'include:\n  - path: [compose.base.yml, compose.app.yml]\n' > compose.yaml
+printf 'services:\n  devonly: {image: busybox}\n' > compose.override.yml
+sv() { env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES "$@" config --services 2>&1 | sort | tr '\n' ' '; }
+row "bare (discovery)"                              "$(sv docker compose -p m21)"
+row "-f compose.yaml"                               "$(sv docker compose -p m21 -f compose.yaml)"
+row "-f compose.yaml -f compose.override.yml"       "$(sv docker compose -p m21 -f compose.yaml -f compose.override.yml)"
+row "COMPOSE_FILE=compose.yaml"                     "$(sv env COMPOSE_FILE=compose.yaml docker compose -p m21)"
+mkdir -p sub; cd sub || exit 1
+row "bare, from a subdirectory"                     "$(sv docker compose -p m21)"
+cd "$W" || exit 1
+
 echo "== M3 on this Compose (layer last, one key at a time)"
 m3() { # $1 label, $2 layer yaml, $3 jq on the resolved config
   fresh "m3$RANDOM"; printf '%s\n' "$2" > app.yml
@@ -332,4 +347,23 @@ m3 "image alpine"                    'services: {backend: {image: alpine}}'     
 m3 "profiles [never]"                'services: {backend: {profiles: [never]}}'                     '.services|keys'
 m3 "ports !reset []"                 'services: {backend: {ports: !reset []}}'                      '.services.backend.ports'
 m3 "environment !override"           'services: {backend: {environment: !override {X: "1"}}}'       '.services.backend.environment'
+echo "== step 3: env_file in config (layer-guard reads the layer's text for it; this shows why, per version)"
+d="$W/ef"; rm -rf "$d"; mkdir -p "$d"; cd "$d" || exit 1
+printf 'EFMARK=from-env-file\n' > x.env
+printf 'services:\n  base: {image: busybox}\n' > compose.base.yml
+printf 'include:\n  - path: [compose.base.yml, compose.app.yml]\n' > compose.yaml
+ef() {  # ef <label> <compose.app.yml>: env_file key in yaml | in json | in --no-normalize | marker in environment
+  printf '%s\n' "$2" > compose.app.yml
+  local y j n
+  y="$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose -p ef config 2>"$W/eef")" || { row "$1" "ERROR $(head -c 140 "$W/eef")"; return; }
+  j="$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose -p ef config --format json 2>/dev/null)"
+  n="$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose -p ef config --no-normalize 2>/dev/null)"
+  row "$1" "yaml key: $(grep -c env_file <<< "$y") | json key: $(grep -c env_file <<< "$j") | --no-normalize key: $(grep -c env_file <<< "$n") | marker in environment: $(jq -r '[.services[].environment.EFMARK // empty] | join(",")' <<< "$j")"
+}
+ef "list form, via include"          'services: {x: {image: busybox, env_file: [x.env]}}'
+ef "string form, via include"        'services: {x: {image: busybox, env_file: x.env}}'
+ef "long form, required: false"      'services: {x: {image: busybox, env_file: [{path: x.env, required: false}]}}'
+ef "long form, missing, required: false" 'services: {x: {image: busybox, env_file: [{path: nope.env, required: false}]}}'
+ef "on the base service (a merge)"   'services: {base: {env_file: [x.env]}}'
+row "-f list instead of include"     "$(env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose -p ef -f compose.base.yml -f compose.app.yml config 2>&1 | grep -c env_file) env_file key(s) in yaml"
 echo "== done"

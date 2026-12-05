@@ -1,0 +1,50 @@
+# Data for the layer guard (scripts/lib/layer-guard.sh), phase D of E-backend-slot. Oliva's file.
+#
+# var NAME       one of Oliva's variables that neither scripts/oliva/env.manifest nor the `environment:`
+#                of Oliva's compose files names: the layer may never set it on an Oliva service, and the
+#                app's env.manifest may not declare it (OD3, amended: an allowlist through the app's
+#                manifest). tests/layer-guard.sh fails when a variable of Oliva's .env.example,
+#                .env.backend, .env.frontend or .env.staging.example is missing here.
+# reserved NAME  a service name the layer may not use: an infra service on data_net, which a layer
+#                service of the same name would shadow in its own app's DATABASE_URL (OD7, M19).
+
+# From Oliva's tracked env files (the test keeps this complete).
+var APP_ENV
+var CADDY_EXTRA_CONFIG
+var CADDY_GLOBAL_OPTIONS
+var CADDY_MERCURE_PUBLIC_URL
+var CADDY_MERCURE_URL
+var CADDY_SERVER_EXTRA_DIRECTIVES
+var CADDY_SERVER_LOG_OPTIONS
+var COMPOSE_PROFILES
+var FRONTEND_DOC_ROOT
+var HTTP_PORT
+var MERCURE_EXTRA_DIRECTIVES
+var MERCURE_PUBLIC_URL
+var MERCURE_PUBLISHER_JWT_ALG
+var MERCURE_SUBSCRIBER_JWT_ALG
+var MERCURE_TRANSPORT_URL
+var MERCURE_URL
+var SERVER_NAME
+var STABILITY
+var SYMFONY_VERSION
+var VITE_PROJECT_DIR
+var WORKER_CONSUME_ARGS
+
+# Read by the default backend's runtime with no file of Oliva's setting them.
+var APP_DEBUG
+var APP_RUNTIME
+var APP_RUNTIME_OPTIONS
+var FRANKENPHP_CONFIG
+var FRANKENPHP_WORKER
+var SYMFONY_DOTENV_VARS
+var SYMFONY_TRUSTED_PROXIES
+var MESSENGER_TRANSPORT_DSN
+
+reserved postgres
+reserved rabbitmq
+
+# infra-project NAME  the Compose project of the shared infra (~/infra): the only owner allowed to answer to a
+#                     reserved name on data_net (X35, lib/shared-names.sh). A host whose infra runs under another
+#                     project name sets OLIVA_INFRA_PROJECT in its .env.
+infra-project infra

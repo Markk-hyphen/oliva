@@ -1,16 +1,10 @@
 # Overlay OPCIONAL: conecta esta app a una infra compartida externa
 # (Postgres + RabbitMQ + reverse-proxy en su propio repo `infra`).
 #
-# No reemplaza a docker-compose.prod.yml: se APILA encima. Si nunca usás
-# infra compartida, ignorá este archivo — el deploy standalone sigue intacto.
-#
-#   Standalone (DB propia, como siempre):
-#     docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-#
-#   Con infra compartida (IMPORTANTE: project name único con -p):
-#     docker compose -p ong \
-#       -f docker-compose.yml -f docker-compose.prod.yml \
-#       -f docker-compose.shared-infra.yml up -d backend frontend scheduler
+# It stacks on compose.prod.yml, it does not replace it; an app that never uses shared infra ignores it.
+# The list (base, prod, this file, the app's compose.app.yml last) is built by scripts/lib/compose-files.sh
+# (stack `shared`): ./scripts/deploy.sh runs it with a unique project name (-p <app>, the directory's
+# name); `./oliva compose-files shared` prints it.
 #
 # ── Topología de red (split, ver README de infra) ──────────────────────────
 # La infra expone DOS redes externas, y la app mantiene su red privada:

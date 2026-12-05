@@ -40,16 +40,16 @@ gw() { ( cd "$1" && source scripts/lib/env-check.sh && eval "$(stack "$2")" conf
 stack() {
   case "$1" in
     dev) echo "docker compose" ;;
-    prod) echo "docker compose -f docker-compose.yml -f docker-compose.prod.yml" ;;
-    shared) echo "docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.shared-infra.yml" ;;
-    staging) echo "docker compose -p gwapp-staging -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.shared-infra.yml -f docker-compose.staging.yml" ;;
+    prod) echo "docker compose -f compose.base.yml -f compose.prod.yml -f compose.app.yml" ;;
+    shared) echo "docker compose -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.app.yml" ;;
+    staging) echo "docker compose -p gwapp-staging --env-file .env --env-file .env.staging -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.staging.yml -f compose.app.yml" ;;
   esac
 }
 ec() { run "$1" "$2" "env_check full $(stack "$3")"; }
 
 d="$(cutapp default)"; ( cd "$d" && ./oliva init "Gw App" >/dev/null 2>&1 )
 c="$(cutapp custom)";  ( cd "$c" && ./oliva init "Gw Custom" --backend=custom >/dev/null 2>&1 )
-for a in "$d" "$c"; do cp "$a/.env.staging.example" "$a/.env.staging"; profiles "$a" ""; cp "$a/.env" "$a/.env.orig"; done
+for a in "$d" "$c"; do ( cd "$a" && ./oliva env init --staging >/dev/null 2>&1 ); profiles "$a" ""; cp "$a/.env" "$a/.env.orig"; done
 reset_env() { cp "$1/.env.orig" "$1/.env"; }
 # Shared infra and staging have no local database: point it outside, as their runbooks say.
 EXTDB='postgresql://app_user:s3cr3t-not-public@postgres:5432/app_db'
@@ -122,7 +122,7 @@ reset_env "$d"
 echo "── S7 a knob that loses"
 knob "$d" GATEWAY_FRONTEND_UPSTREAM app.example.org:80
 printf 'services:\n  gateway:\n    environment:\n      GATEWAY_FRONTEND_UPSTREAM: frontend:3000\n' > "$d/dc.literal.yml"
-run "$d" "$WORK/l1" 'env_check full docker compose -f docker-compose.yml -f docker-compose.override.yml -f dc.literal.yml'; rc=$?
+run "$d" "$WORK/l1" 'env_check full docker compose -f compose.yaml -f dc.literal.yml'; rc=$?
 check "S7 a literal in a compose file wins: warned, naming the compose entry (rc $rc)" '(( rc == 0 )) && grep -q "GATEWAY_FRONTEND_UPSTREAM=app.example.org:80 in .env does not reach the gateway (it resolves \"frontend:3000\"): an .environment:. entry" "$WORK/l1"'
 rm -f "$d/dc.literal.yml"
 run "$d" "$WORK/l2" 'GATEWAY_FRONTEND_UPSTREAM=shell.example:80; export GATEWAY_FRONTEND_UPSTREAM; env_check full docker compose'; rc=$?

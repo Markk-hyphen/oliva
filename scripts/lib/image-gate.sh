@@ -6,7 +6,7 @@
 # `build` and before `down` (possible since X21: the new image exists while the old stack serves);
 # `./oliva verify` runs it after `prod-build`. It replaces the Symfony route grep of 1.11.0.
 #
-#   image-gate.sh COMPOSE...       e.g. image-gate.sh docker compose -f docker-compose.yml -f docker-compose.prod.yml
+#   image-gate.sh COMPOSE...       e.g. image-gate.sh docker compose $(./oliva compose-files prod)
 #       Reads the resolved config: the image every service built from the backend's Dockerfile
 #       runs, each one's command, the backend's environment AS COMPOSE RESOLVES IT, the gateway's
 #       image (the probe: built in the same deploy, no pull).

@@ -1,0 +1,21 @@
+# Oliva's entry point for a bare `docker compose` in development (dev only: production, shared infra
+# and staging are built by the helper, scripts/lib/compose-files.sh, which every Oliva tool uses).
+#
+# One `include` entry with a path list: Compose merges the files in order, exactly as a `-f` list,
+# on every version from 2.26.0 (the minimum) to v5, and from any subdirectory of the project.
+#   compose.base.yml        Oliva's services, every stack
+#   compose/<slot>/dev.yml  each slot's dev setup (Oliva's in a default slot, the app's otherwise)
+#   compose.app.yml         the app's layer: its own services, in every stack (loaded last)
+# Compose then applies compose.override.yml by itself when it exists: the app's dev-only file.
+#
+# This file is Oliva's: a sync updates it, an app never edits it. Your services go in compose.app.yml.
+include:
+  - path:
+      - compose.base.yml
+      - compose/backend/dev.yml
+      - compose/database/dev.yml
+      - compose/frontend/dev.yml
+      - compose/gateway/dev.yml
+      - compose/queue/dev.yml
+      - compose/realtime/dev.yml
+      - compose.app.yml

@@ -1,0 +1,12 @@
+# Oliva's compose files at this version (scripts/lib/compose-layout.sh). Regenerate: bash scripts/lib/compose-layout.sh --write-sums
+001cb8b4ffc6b502d2adcca95aaaada09d99e0703fe791195f02ac53535f7a50  compose.yaml
+bdafe7eff533549d05051d8c2bed7fda4776963766fea1752da054e5c8d4fb1a  compose.base.yml
+721d048b8d3225412deb2cdd627f993f9b554a8ef4f41e9ce3907590444a9c87  compose.prod.yml
+e7430e166482a686bb25043b416557d03c7d1b960a8d927aec7442a7fc201324  compose.staging.yml
+5ce16f28d01746c4343796b2c2afc25380ed991fbfbec2d10f3965e19d8b633b  compose.shared-infra.yml
+a3e44743b1e785f595f15e095a14f42536a26e6c4e5f6510f0ebcb51581461da  compose/backend/dev.yml
+da0cb6fea9940de0283a3ea9f3c4e7a512701dd4505ce95c0da108df13b5049c  compose/database/dev.yml
+ff9d8eefcbc5135f37995084eb61d6ce0e06a3709279dde85946e03ab0c96765  compose/frontend/dev.yml
+8ce628cf6353e1700fbded4022632d8d13e1c4ac86bf702e905c39c20d99800a  compose/gateway/dev.yml
+a39c3bc7bb23ba5f88e1aaef423a55cf3d873a835e524dd4a52662fe0404c4ee  compose/queue/dev.yml
+ccb58ed97c7d4c135ac22df33efe3707e7ba955d7bf0e8951c0dc31729f055ef  compose/realtime/dev.yml

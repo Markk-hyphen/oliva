@@ -58,10 +58,10 @@ mv "$d/secrets/jwt.off" "$d/secrets/jwt"
 
 echo "── the hybrid (QC1)"
 printf 'services:\n  gateway:\n    environment:\n      GATEWAY_BACKEND_UPSTREAM: api.elsewhere.example:80\n' > "$d/dc.hybrid.yml"
-run "$d" "$WORK/h1" 'env_check full docker compose -f docker-compose.yml -f docker-compose.override.yml -f dc.hybrid.yml'; rc=$?
+run "$d" "$WORK/h1" 'env_check full docker compose -f compose.yaml -f dc.hybrid.yml'; rc=$?
 check "default backend still in the stack, gateway upstream elsewhere: warned, not an error (rc $rc)" '(( rc == 0 )) && grep -q "still runs Oliva.s default backend" "$WORK/h1" && grep -q "migrations to DATABASE_URL" "$WORK/h1"'
 printf 'services:\n  gateway:\n    environment:\n      GATEWAY_BACKEND_UPSTREAM: backend:80\n' > "$d/dc.hybrid.yml"
-run "$d" "$WORK/h2" 'env_check full docker compose -f docker-compose.yml -f docker-compose.override.yml -f dc.hybrid.yml'
+run "$d" "$WORK/h2" 'env_check full docker compose -f compose.yaml -f dc.hybrid.yml'
 check "upstream backend:80: no hybrid warning" '! grep -q "still runs Oliva.s default backend" "$WORK/h2"'
 rm -f "$d/dc.hybrid.yml"
 
@@ -76,7 +76,7 @@ profiles "$c" queues
 run "$c" "$WORK/q3" 'queue_guard docker compose'; rc=$?
 check "yes, queues profile on: passes (rc $rc)" '(( rc == 0 ))'
 echo 'RABBITMQ_DSN=amqp://u:p@rabbit-ext:5672/%2f' >> "$c/.env"
-run "$c" "$WORK/q5" 'queue_guard docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.shared-infra.yml'; rc=$?
+run "$c" "$WORK/q5" 'queue_guard docker compose -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.app.yml'; rc=$?
 check "💥 yes, shared infra on the external broker's default vhost: SHARED VHOST (rc $rc)" '(( rc != 0 )) && grep -q "SHARED VHOST" "$WORK/q5"'
 sed -i '/^RABBITMQ_DSN=amqp:\/\/u:p@rabbit-ext/d' "$c/.env"
 decl "$c" "Uses queues" no

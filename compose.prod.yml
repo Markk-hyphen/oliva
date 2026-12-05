@@ -1,7 +1,7 @@
 # Imágenes `<project>-<servicio>:prod`: el project name (-p en el VPS) las hace
 # únicas por app — dos apps en el mismo host no se pisan la imagen de prod.
 services:
-  # The one-shot migrate (docker-compose.yml): the production image, APP_ENV=prod.
+  # The one-shot migrate (compose.base.yml): the production image, APP_ENV=prod.
   migrate:
     image: ${COMPOSE_PROJECT_NAME}-backend:prod
     build:
@@ -48,7 +48,7 @@ services:
         bind: { create_host_path: false }
 
   # El worker de producción (hasta 1.8.0 no existía). Comando, profile `queues`,
-  # depends_on y healthcheck vienen de docker-compose.yml; acá solo imagen y entorno.
+  # depends_on y healthcheck vienen de compose.base.yml; acá solo imagen y entorno.
   worker:
     image: ${COMPOSE_PROJECT_NAME}-backend:prod
     build:
@@ -65,7 +65,7 @@ services:
         bind: { create_host_path: false }
 
   # Realtime (profiles `realtime`, the hub, and `realtime-relay`). El hub usa su propia imagen; el relay, la del backend.
-  # Comando/profile/depends_on/healthcheck/additional_contexts vienen de docker-compose.yml.
+  # Comando/profile/depends_on/healthcheck/additional_contexts vienen de compose.base.yml.
   realtime:
     image: ${COMPOSE_PROJECT_NAME}-realtime:prod
 
@@ -105,7 +105,7 @@ services:
       # Before 1.12.0 it trusted every private address, and on a host where Docker hands the
       # gateway a bridge address instead of the client's (a userland proxy, rootless Docker),
       # anyone could forge their IP and login throttling was void (E-backend-slot B-F3,
-      # decision QB4). docker-compose.shared-infra.yml trusts the private ranges again: there
+      # decision QB4). compose.shared-infra.yml trusts the private ranges again: there
       # the edge proxy is in front. A real proxy in front of a standalone stack: set
       # GATEWAY_TRUSTED_PROXIES in the host's .env (env check warns when it is widened).
       GATEWAY_TRUSTED_PROXIES: ${GATEWAY_TRUSTED_PROXIES:-127.0.0.1/32}
