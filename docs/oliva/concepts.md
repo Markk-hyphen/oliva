@@ -160,7 +160,7 @@ Symfony usa su componente **Messenger** para abstraer RabbitMQ: en el código PH
 - **Redis Streams** es válido y más liviano, pero RabbitMQ tiene mejor integración nativa con **Symfony Messenger** (transport oficial, reintentos, dead-letter queues out of the box).
 - **RabbitMQ** tiene UI de management (`localhost:15672`) que facilita debug en desarrollo.
 
-Si una app no necesita colas, el servicio `rabbitmq` (y `scheduler`/`worker`) se puede quitar de `docker-compose.yml` sin afectar al resto.
+Si una app no necesita colas, no hace nada: `rabbitmq` y `worker` son opt-in (profile `queues`, since 1.8.0) y `scheduler` también (profile `cron`). Sus bloques viven en `compose.base.yml`, que es de Oliva: una app no los quita (since 1.14.0 the `compose-layout` guard stops on an edited copy).
 
 ---
 
@@ -479,11 +479,11 @@ el EntityManager de Doctrine, loggers con buffer, etc.). Por defecto FrankenPHP 
   `env_file: .env`, y `.env.example` traía `FRANKENPHP_CONFIG=` vacío: una variable de
   `env_file` pisa el `ENV` de la imagen aunque esté vacía (es literalmente la forma que el
   template original documenta para *desactivar* el worker, `backend/docs/production.md`).
-  `docker compose -f docker-compose.yml -f docker-compose.prod.yml config backend` lo
+  `docker compose $(./oliva compose-files prod) config backend` (then with the pre-1.14.0 file names) lo
   mostraba: `FRANKENPHP_CONFIG: ""`. Silent failure: todo arranca y `/health` da ok.
 - **✅ Resuelto en 1.4.3:** se quitó `FRANKENPHP_CONFIG` del `env_file` (`.env.example` + `.env`),
   así gana el valor horneado por imagen (dev=clásico, prod=worker). El opt-out a clásico pasó a ser
-  deliberado: `FRANKENPHP_CONFIG=` vacío en el `environment:` de `docker-compose.prod.yml`, no en el
+  deliberado: `FRANKENPHP_CONFIG=` vacío en el `environment:` del backend de producción, no en el
   `.env`. Tres guardas contra la regresión: CI (`prod-config`: el stack prod no resuelve la variable
   a vacío), `verify.sh` (`prod-worker`: la imagen prod hornea el valor) y la prueba empírica de
   levantar prod local y ver el arranque del worker en los logs. `FRANKENPHP_LOOP_MAX` (reciclado del
@@ -497,7 +497,7 @@ Son dos cosas que comparten nombre:
 |---|---|---|
 | Qué es | Modo de ejecución del **servidor HTTP** | Un **container aparte** que corre `bin/console messenger:consume` |
 | Qué procesa | Requests HTTP | Mensajes de las colas de RabbitMQ |
-| Dónde se configura | `FRANKENPHP_CONFIG` / `worker.Caddyfile` | `docker-compose.override.yml` (dev); falta en prod (deuda #6) |
+| Dónde se configura | `FRANKENPHP_CONFIG` / `worker.Caddyfile` | `compose.base.yml`, profile `queues`, en todos los stacks (since 1.8.0) |
 
 Lo que sí comparten es el modelo: los dos son procesos PHP de larga vida, así que los dos
 sufren los mismos riesgos de fuga de estado, leaks y conexiones muertas (por eso

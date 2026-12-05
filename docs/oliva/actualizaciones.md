@@ -133,7 +133,7 @@ ya mergeó Oliva ≥ 1.1.0 al menos una vez (ese primer merge trae los scripts; 
    `chore/oliva-sync-<versión>`, mergea y **clasifica cada conflicto**:
    - `[OLIVA]`: archivo del framework (`owned-paths.txt`) → tomar el de Oliva (`git checkout --theirs`).
    - `[LOCK]`: `composer.lock`/`yarn.lock` → no tocar a mano, lo resuelve `locks`.
-   - `[MANUAL]`: archivo compartido (override, `config/**`, `.env.example`…) → combinar.
+   - `[MANUAL]`: archivo compartido (`config/**`, `.env.example`…) → combinar.
    - `[YOURS]`: archivo de identidad de la app → ya resuelto, queda el de la app.
 
    También lista el **drift**: archivos de Oliva que el fork editó desde el último sync. Cada uno
@@ -141,7 +141,11 @@ ya mergeó Oliva ≥ 1.1.0 al menos una vez (ese primer merge trae los scripts; 
 3. **`scripts/oliva/sync.sh locks`**: parte del `composer.lock` **del fork** y re-aplica solo los
    paquetes que Oliva cambió (no arrastra updates de los paquetes propios del fork). `yarn.lock`
    se regenera contra el `package.json` del fork.
-4. `git add -A && git commit --no-edit` → **`scripts/oliva/sync.sh verify`** → si pasa,
+4. `git add -A && git commit --no-edit` → **(only when the merge brings a new compose layout, as 1.14.0
+   does: `./oliva init --adopt`, which carries the app's old dev compose edits to `compose.override.yml`
+   from git history, removes the old files and proves the stacks resolve what they did; `sync.sh start`
+   says so at its end, and the `compose-layout` guard stops `verify` until it is done)** →
+   **`scripts/oliva/sync.sh verify`** → si pasa,
    `git switch main && git merge --no-ff chore/oliva-sync-…`. Push y deploy, como siempre.
 5. **Acciones de upgrade que quedan** (desde 1.5.0). Después del merge `check` ya dice "al
    día" y las notas no vuelven a aparecer; lo que sigue pendiente lo muestra `./oliva doctor`
@@ -204,14 +208,14 @@ in Oliva's repository.
 
 | Dueño | Qué | En un sync |
 |---|---|---|
-| **Oliva** | Dockerfiles, `backend/frankenphp/`, los 4 compose salvo el override, `scripts/` de deploy y `scripts/oliva/`, CI, `docs/oliva/`, `OLIVA_VERSION` | Gana Oliva. Si un fork necesita otra cosa, se agrega a Oliva como opción (env var, profile) y baja a todos. |
-| **Compartido** | `docker-compose.override.yml`, `composer.json`, `package.json`, `config/**`, `.env.example`, `.env.backend`, `.gitignore` | Se combina a mano; `rerere` lo aprende. |
+| **Oliva** | Dockerfiles, `backend/frankenphp/`, Oliva's compose files (`compose.base.yml`, `compose.prod.yml`, `compose.staging.yml`, `compose.shared-infra.yml`, `compose.yaml`, `compose/`), `scripts/` de deploy y `scripts/oliva/`, CI, `docs/oliva/`, `OLIVA_VERSION` | Gana Oliva. Si un fork necesita otra cosa, se agrega a Oliva como opción (env var, profile) y baja a todos. |
+| **Compartido** | `composer.json`, `package.json`, `config/**`, `.env.example`, `.env.backend`, `.gitignore` | Se combina a mano; `rerere` lo aprende. |
 | **Identidad de la app** | `README.md`, `AGENTS.md`, `agent-commits.md`/`commits.md`, `docs/concepts.md` | Siempre los de la app: `sync.sh` los restaura solo (regla de identidad, desde 1.7.0). |
 | **Locks** | `composer.lock`, `yarn.lock` | `sync.sh locks`. `symfony.lock`: unión a mano (raro). |
-| **Fork** | `src/`, `migrations/`, `tests/`, `docs/` (salvo `docs/oliva/`), `backend/php-extensions.txt`, todo lo demás | Oliva no los toca. |
+| **Fork** | `src/`, `migrations/`, `tests/`, `docs/` (salvo `docs/oliva/`), `backend/php-extensions.txt`, `compose.app.yml` (born empty, never changed by Oliva), `compose.override.yml`, `gateway/app.d/`, todo lo demás | Oliva no los toca. |
 
 **Extension points** (para no editar archivos de Oliva): `backend/php-extensions.txt` (extensiones
-PHP de la app), `env.manifest` (las variables propias de la app, para que `env init`/`env check` las cubran), `docker-compose.override.yml` (servicios de dev propios, ej. mailpit), `COMPOSE_PROFILES`
+PHP de la app), `env.manifest` (las variables propias de la app, para que `env init`/`env check` las cubran), `compose.app.yml` (services of the app's own in every stack, since 1.14.0) and `compose.override.yml` (dev-only ones, ej. mailpit; rules: "The app's compose layer" in `agent-guide.md`), `COMPOSE_PROFILES`
 (servicios opcionales), `OLIVA_VERIFY_SKIP` / variable de repo `OLIVA_CI_SKIP` (pasos en rojo conocido).
 Si un fork necesita cambiar un archivo de Oliva y no hay extension point, el extension point se
 agrega en Oliva.

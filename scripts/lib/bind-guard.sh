@@ -21,7 +21,7 @@
 _bind_warn() { echo "!! $*" >&2; }
 bind_guard() {
   local cfg svc src tgt bad=0 root rel
-  cfg="$("$@" config 2>/dev/null)" || return 0    # an unresolvable config is env_check's to report
+  cfg="$("$@" config 2>/dev/null)" || { echo "!! mounts: Compose cannot resolve this stack (env check names the error)." >&2; return 1; }
   root="$(pwd -P)"
   while IFS=$'\x1f' read -r svc src tgt; do
     rel="${src#"$root"/}"
@@ -29,7 +29,7 @@ bind_guard() {
       _bind_warn "service '$svc' mounts $rel, which does not exist."
       _bind_warn "  With the short syntax Docker would create it as a root-owned directory and mount it over $tgt,"
       _bind_warn "  hiding what the image has there; with create_host_path: false, \`up\` fails on it."
-      _bind_warn "  Fix: create it, or remove that mount from the compose file that adds it (docker-compose.override.yml in dev)."
+      _bind_warn "  Fix: create it, or remove that mount from the compose file that adds it (in dev: compose/<slot>/dev.yml, compose.app.yml or compose.override.yml)."
       bad=1
     elif [[ -d "$src" && "$src" == "$root"/* && "$(stat -c %u "$src")" == 0 && "$(stat -c %u "$root")" != 0 ]] \
          && [[ -z "$(find "$src" -mindepth 1 \( -not -type d -o -not -user 0 \) -print -quit 2>/dev/null)" ]]; then

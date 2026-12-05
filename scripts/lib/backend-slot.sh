@@ -14,11 +14,25 @@
 OLIVA_SLOT_MARKER="${OLIVA_SLOT_MARKER:-.oliva-app}"
 OLIVA_SLOT_PATHS="${OLIVA_SLOT_PATHS:-scripts/oliva/slot-paths.txt}"
 
-# The services built from backend/Dockerfile. In an app with backend=custom their blocks of
-# docker-compose.override.yml are the app's (init.sh writes them from a template); every other
-# service there stays Oliva's, copied as it is. One list for init.sh and sync.sh.
+OLIVA_SLOT_SERVICES="${OLIVA_SLOT_SERVICES:-scripts/oliva/slot-services.txt}"
+
+# oliva_slot_services <slot> [file] → the slot's services, space-separated with a space at each end
+# (" migrate backend … "), from scripts/oliva/slot-services.txt (or the file given: sync.sh reads the
+# ref's copy). Empty when the slot has no line.
+oliva_slot_services() {
+  local f="${2:-$OLIVA_SLOT_SERVICES}"
+  # Never fails: a script sourcing this under `set -e` must not die silently on a checkout without the
+  # file (a tree older than 1.14.0, or a test copying only part of the machinery). No file: empty.
+  [[ -r "$f" ]] || { echo " "; return 0; }
+  awk -v s="$1" '!/^#/ && $1 == s { for (i = 2; i <= NF; i++) out = out " " $i } END { print out " " }' "$f" 2>/dev/null || echo " "
+  return 0
+}
+
+# The services built from backend/Dockerfile: in an app with backend=custom, compose/backend/dev.yml (their
+# dev setup) is the app's. One list for init.sh and sync.sh, read from the data file.
 # shellcheck disable=SC2034  # used by the scripts that source this file
-OLIVA_BACKEND_IMAGE_SERVICES=" migrate backend worker realtime-relay scheduler "
+OLIVA_BACKEND_IMAGE_SERVICES="$(oliva_slot_services backend)"
+[[ "$OLIVA_BACKEND_IMAGE_SERVICES" == " " ]] && OLIVA_BACKEND_IMAGE_SERVICES=" migrate backend worker realtime-relay scheduler "
 
 # oliva_service_blocks "<svc> …" < compose-file → the blocks of those services in its `services:`
 # section, each with the comment lines just above it (they describe that service, not the one

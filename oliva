@@ -7,19 +7,27 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
+# The stacks' commands, from the one helper (scripts/lib/compose-files.sh). A checkout still on the
+# pre-1.14.0 layout falls back to a bare `docker compose` so that doctor can still say what is wrong.
+source scripts/lib/compose-files.sh
+if oliva_compose dev 2>/dev/null; then DEV=("${OLIVA_COMPOSE[@]}"); else DEV=(docker compose); fi
+if oliva_compose prod 2>/dev/null; then PROD=("${OLIVA_COMPOSE[@]}"); else PROD=(docker compose); fi
+
 usage() {
   cat <<'EOF'
 Uso: oliva <comando> [args...]
 
 Framework:
-  init "<name>" [--origin <url>] [--demo]       scripts/oliva/init.sh (the birth of an app, in a clone of `release`)
-  init --adopt                                 the same for an app that already exists
+  init "<name>" [--origin <url>] [--demo] [--backend=custom]  scripts/oliva/init.sh (the birth of an app, in a clone of `release`)
+  init --adopt                                 the same for an app that already exists; after a sync that brings a new compose
+                                               layout (1.14.0), it also carries the app's compose edits there, proven
   deps <due|report|update|audit|scan-images>   scripts/oliva/deps.sh
   sync <check|start|locks|verify|pending|ack>  scripts/oliva/sync.sh
   ack                                          = sync ack (acciones de upgrade hechas en esta máquina)
   verify                                       scripts/oliva/verify.sh
   release X.Y.Z                                scripts/oliva/release.sh
-  env <init|check [--prod]>                    scripts/oliva/env.sh (.env: crearlo/repararlo, o chequear lo que resuelve Compose)
+  compose-files <dev|prod|shared|staging> [--files|--github-output]  the compose arguments of a stack, from the one helper
+  env <init|check> [--prod|--staging]          scripts/oliva/env.sh (.env: crearlo/repararlo, o chequear lo que resuelve Compose)
   conformance [<image> [--staging <image>]]    scripts/oliva/conformance.sh (test a backend image against docs/oliva/backend-contract.md)
 
 Operación:
@@ -52,6 +60,30 @@ case "$cmd" in
   down)          exec scripts/down.sh "$@" ;;
   down-staging)  exec scripts/down-staging.sh "$@" ;;
   version)       cat OLIVA_VERSION ;;
+  compose-files)
+    # Prints a stack's compose arguments, one per line (CI, and any command printed for people).
+    # --files: the files only, one per line (bake-action's `files:`, which takes no --env-file).
+    # --github-output: appends to $GITHUB_OUTPUT `files` (as --files), `targets` (one service per image to build,
+    #   oliva_build_targets) and `stack` (the OLIVA_STACK a build of it needs). Outputs, not $GITHUB_ENV: an
+    #   exported OLIVA_STACK reaches every later step, and a job building two stacks would tag the second
+    #   stack's layer images with the first's name (N4; X30's class). A step passes it: env: OLIVA_STACK.
+    oliva_compose_args "${1:-}" || exit 2
+    # A loop ending on `[[ … ]] && echo` returns the last test's status: 1 under set -e, and --files exited 1
+    # on every stack until 1.14.0's step 7 (the last argument is a file, not -f). A function that returns 0.
+    only_files() { local i; for ((i = 0; i < ${#OLIVA_COMPOSE_ARGS[@]}; i++)); do if [[ "${OLIVA_COMPOSE_ARGS[i]}" == -f ]]; then echo "${OLIVA_COMPOSE_ARGS[i+1]}"; fi; done; }
+    if [[ "${2:-}" == --files ]]; then
+      only_files
+    elif [[ "${2:-}" == --github-output ]]; then
+      [[ -n "${GITHUB_OUTPUT:-}" ]] || { echo "!! compose-files --github-output: GITHUB_OUTPUT is not set (only in GitHub Actions)" >&2; exit 2; }
+      targets="$(oliva_build_targets "$1")" || exit 2
+      files="$(only_files)"
+      { echo "files<<OLIVA_EOF"; echo "$files"; echo "OLIVA_EOF"
+        echo "targets<<OLIVA_EOF"; echo "$targets"; echo "OLIVA_EOF"
+        echo "stack=$(oliva_stack_tag "$1")"; } >> "$GITHUB_OUTPUT"
+      echo "compose-files $1: files $(tr '\n' ' ' <<< "$files")| targets $(tr '\n' ' ' <<< "$targets")| OLIVA_STACK=$(oliva_stack_tag "$1")"
+    else
+      printf '%s\n' "${OLIVA_COMPOSE_ARGS[@]}"
+    fi ;;
   help|-h|--help) usage ;;
   doctor)
     # Diagnóstico read-only: ningún paso puede matar al comando. Cada paso
@@ -94,9 +126,9 @@ case "$cmd" in
         if grep -qx 'backend=custom' .oliva-app; then
           echo "   backend=custom: your own backend, outside Oliva's net; its contract card is backend/CONTRACT.md"
           # shellcheck source=/dev/null
-          ( source scripts/lib/backend-slot.sh && backend_card_guard docker compose ) 2>&1 | sed 's/^/   /'
+          ( source scripts/lib/backend-slot.sh && backend_card_guard "${DEV[@]}" ) 2>&1 | sed 's/^/   /'
           # The conformance verdict for the prod image, when it is built (verify builds it).
-          local pimg; pimg="$(docker compose -f docker-compose.yml -f docker-compose.prod.yml config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
+          local pimg; pimg="$("${PROD[@]}" config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
           [[ -n "$pimg" ]] && echo "   conformance: $( source scripts/lib/backend-slot.sh && oliva_conformance_status "$pimg" )"
         fi
       elif git remote get-url oliva-upstream >/dev/null 2>&1; then
@@ -107,12 +139,23 @@ case "$cmd" in
       return 0
     }
     step "app" app_state
-    step "docker compose ps" docker compose ps
+    compose_board() { if oliva_compose_version_guard; then echo "   Docker Compose $(docker compose version --short 2>/dev/null) (minimum $OLIVA_COMPOSE_MIN)"; fi; return 0; }
+    step "compose" compose_board
+    # The 1.14.0 compose layout (scripts/lib/compose-layout.sh): one line green, each finding with its fix.
+    layout_board() {
+      local out rc=0
+      out="$( source scripts/lib/compose-layout.sh && compose_layout_print 2>&1 )" || rc=$?
+      if (( rc == 0 )); then echo "   on the $(source scripts/lib/compose-layout.sh && echo "$OLIVA_COMPOSE_LAYOUT") compose layout"
+      else sed 's/^!! compose-layout: /   !! /' <<< "$out"; fi
+      return 0
+    }
+    [[ -f scripts/lib/compose-layout.sh ]] && step "compose layout" layout_board
+    step "docker compose ps" "${DEV[@]}" ps
     # The one-shot `migrate` service (1.11.0): `ps` hides an exited container, so its last
     # run is shown here. A failed one keeps every PHP service from starting; say why.
     migrate_state() {
       local cid code
-      cid="$(docker compose ps -aq migrate 2>/dev/null)" || { echo "   (Docker is not answering; skipped)"; return 0; }
+      cid="$("${DEV[@]}" ps -aq migrate 2>/dev/null)" || { echo "   (Docker is not answering; skipped)"; return 0; }
       [[ -n "$cid" ]] || { echo "   (migrate has not run in this stack yet)"; return 0; }
       code="$(docker inspect -f '{{.State.ExitCode}} {{.State.Status}} {{.State.FinishedAt}}' "$cid" 2>/dev/null)"
       case "$code" in
@@ -120,15 +163,28 @@ case "$cmd" in
         *" running "*) echo "   running now" ;;
         *) echo "   !! last run FAILED: exit ${code%% *}. No PHP service starts until it passes."
            echo "   !! Last lines (docker compose logs migrate):"
-           docker compose logs --no-color --tail 8 migrate 2>/dev/null | sed 's/^/      /'
+           "${DEV[@]}" logs --no-color --tail 8 migrate 2>/dev/null | sed 's/^/      /'
            echo "   !! Fix the migration, then: docker compose up -d --wait" ;;
       esac
     }
     step "migrate (last run)" migrate_state
+    # The app's compose layer (scripts/lib/layer-guard.sh): one line (dev), and each refusal of dev and of
+    # production (a value equal to dev's, APP_ENV: dev, changes nothing in dev and flips production).
+    lout="$( ( source scripts/lib/layer-guard.sh && { layer_guard doctor dev; layer_guard doctor prod 2>&1 >/dev/null; } ) 2>&1 | awk '!seen[$0]++' )" || true
+    [[ -n "$lout" ]] && step "layer" sed 's/^!!/   !!/' <<< "$lout"
+    # X35 (scripts/lib/shared-names.sh): only where a shared network exists (a host), on the shared stack.
+    if docker network inspect data_net >/dev/null 2>&1 || docker network inspect proxy_net >/dev/null 2>&1; then
+      names_board() {
+        ( source scripts/lib/compose-files.sh && source scripts/lib/shared-names.sh \
+          && oliva_compose shared -p "$(basename "$PWD")" && shared_names_guard doctor "${OLIVA_COMPOSE[@]}" \
+          && echo "   ok: nothing else answers this app's names on the shared networks" ) 2>&1 | sed 's/^!!/   !!/'
+      }
+      step "names (shared networks)" names_board
+    fi
     # The default backend's own tooling: not a custom backend's (phase C), said once per check.
     custom_backend() { grep -qsx 'backend=custom' .oliva-app; }
     skip_custom() { echo "   SKIP (backend=custom: outside Oliva's net)"; }
-    migrations_board() { if custom_backend; then skip_custom; else docker compose exec backend bin/console doctrine:migrations:status; fi; }
+    migrations_board() { if custom_backend; then skip_custom; else "${DEV[@]}" exec backend bin/console doctrine:migrations:status; fi; }
     step "migraciones" migrations_board
 
     # T5 — inputs de build horneados que, editados en el host, no surten efecto sin
@@ -137,7 +193,7 @@ case "$cmd" in
     build_inputs_drift() {
       local baked host
       custom_backend && { skip_custom; return 0; }
-      baked="$(docker compose exec -T backend cat /usr/local/share/oliva/build-inputs.sha256 2>/dev/null)" \
+      baked="$("${DEV[@]}" exec -T backend cat /usr/local/share/oliva/build-inputs.sha256 2>/dev/null)" \
         || { echo "   (backend no está arriba o la imagen no trae el manifiesto; se omite)"; return 0; }
       host="$( cd backend 2>/dev/null && sha256sum composer.json composer.lock symfony.lock php-extensions.txt 2>/dev/null \
         | awk '{n=$2; sub(/.*\//,"",n); print $1"  "n}' | sort -k2 )"
@@ -172,13 +228,13 @@ case "$cmd" in
       local cuid huid pid
       # Read from the host (/proc of the backend's main process): no `id` needed in the image, the
       # same for any backend (since 1.13.0). Off Linux (Docker Desktop) /proc is the VM's: not measurable.
-      pid="$(docker inspect -f '{{.State.Pid}}' "$(docker compose ps -q backend 2>/dev/null)" 2>/dev/null)"
+      pid="$(docker inspect -f '{{.State.Pid}}' "$("${DEV[@]}" ps -q backend 2>/dev/null)" 2>/dev/null)"
       [[ -n "$pid" && "$pid" != 0 ]] || { echo "   (backend no está arriba; se omite)"; return 0; }
       cuid="$(stat -c %u "/proc/$pid" 2>/dev/null)" || { echo "   (not measurable on this host: /proc of the container's process is not visible)"; return 0; }
       huid="$(id -u)"
       if custom_backend; then
         # A custom backend's dev override sets no user on purpose (its comments say when to): report it.
-        echo "   backend runs as UID $cuid (backend=custom: docker-compose.override.yml decides; its comments say when to run as your user)"
+        echo "   backend runs as UID $cuid (backend=custom: compose/backend/dev.yml decides; its comments say when to run as your user)"
         return 0
       fi
       if [ "$cuid" = "$huid" ]; then
@@ -215,7 +271,7 @@ case "$cmd" in
     mounts_board() {
       # shellcheck source=/dev/null
       source scripts/lib/bind-guard.sh || return 0
-      if bind_guard docker compose; then echo "   every bind-mount source of the dev stack exists"; fi
+      if bind_guard "${DEV[@]}"; then echo "   every bind-mount source of the dev stack exists"; fi
       return 0
     }
     step "bind mounts (dev)" mounts_board
@@ -225,13 +281,23 @@ case "$cmd" in
     queue_board() {
       # shellcheck source=/dev/null
       source scripts/lib/env-check.sh && source scripts/lib/queue-guard.sh || return 0
-      if queue_guard docker compose; then echo "   ok: nothing routed asynchronously without a worker"; fi
+      if queue_guard "${DEV[@]}"; then echo "   ok: nothing routed asynchronously without a worker"; fi
       return 0
     }
     step "colas" queue_board
     # Lo que Compose RESUELVE para cada servicio (no lo que dice el .env): secretos
     # faltantes/públicos, slots reemplazados. Informa; el exit code no corta a doctor.
-    env_board() { scripts/oliva/env.sh check || true; }
+    # Staging where it is set up here (.env.staging); a host running a staging project without the file
+    # cannot redeploy it (env check stops), and says so here first (C9 of E-backend-slot phase D step 6).
+    env_board() {
+      scripts/oliva/env.sh check || true
+      if [[ -f .env.staging ]]; then
+        echo "   staging (.env.staging):"
+        scripts/oliva/env.sh check --staging || true
+      elif [[ -n "$(docker ps -a --filter "label=com.docker.compose.project=$(basename "$PWD")-staging" -q 2>/dev/null)" ]]; then
+        echo "   !! a staging stack ($(basename "$PWD")-staging) runs on this host, but there is no .env.staging here: its next deploy stops → ./oliva env init --staging"
+      fi
+    }
     step "env" env_board
     step "deps due" scripts/oliva/deps.sh due
     # Acciones de UPGRADING.md sin guard que esta máquina no reconoció (./oliva ack).

@@ -61,7 +61,7 @@ apply_identity_rule() {
   while IFS= read -r f; do
     git cat-file -e "$pre:$f" 2>/dev/null || continue
     if [[ -e "$f" ]] && git diff --quiet "$pre" -- "$f" 2>/dev/null \
-       && ! git diff --name-only --diff-filter=U | grep -qxF "$f"; then
+       && ! grep -qxF "$f" <<< "$(git diff --name-only --diff-filter=U)"; then
       continue    # untouched by the merge
     fi
     git checkout -q "$pre" -- "$f"
@@ -139,27 +139,6 @@ apply_slot_rule() {
     echo "   [moved out of a replaced slot]  $f  → taken from Oliva (this app never had it)"
   done < <(git diff --name-only --diff-filter=U)
   return 0
-}
-
-# docker-compose.override.yml is SHARED: a merge combines Oliva's changes with the app's. In an app
-# with its own backend, a change Oliva makes to the default backend's dev blocks (a new mount of a
-# PHP file, say) can merge cleanly into the app's backend blocks. Say so; bind_guard (doctor,
-# verify) then reports a mount whose source does not exist (E-backend-slot, QC8).
-# Only those blocks are compared (step 10b): a change to the gateway, the frontend or the database
-# is Oliva's to make there, and telling the app to check its backend for it was noise.
-override_notice() {
-  local pre="$1" ref="$2" base
-  [[ "$(oliva_slot backend 2>/dev/null)" == custom ]] || return 0
-  base="$(git merge-base "$pre" "$ref")"
-  git diff --quiet "$base" "$ref" -- docker-compose.override.yml && return 0
-  [[ "$(git show "$base:docker-compose.override.yml" 2>/dev/null | oliva_service_blocks "$OLIVA_BACKEND_IMAGE_SERVICES")" \
-     == "$(git show "$ref:docker-compose.override.yml" 2>/dev/null | oliva_service_blocks "$OLIVA_BACKEND_IMAGE_SERVICES")" ]] && return 0
-  echo
-  echo "── docker-compose.override.yml: Oliva changed it, and this app has backend=custom ──"
-  echo "   Check that the backend services' blocks are still yours (migrate, backend, worker,"
-  echo "   realtime-relay, scheduler): Oliva's changes there are for its default backend."
-  echo "   ./oliva doctor reports a bind mount whose source does not exist. What Oliva changed:"
-  echo "   git diff $base $ref -- docker-compose.override.yml"
 }
 
 upstream_version() { git show "${1:-$UP}:OLIVA_VERSION" 2>/dev/null || echo "0.0.0"; }
@@ -247,7 +226,6 @@ cmd_start() {
   git merge --no-ff --no-edit -m "$msg" "$ref" && merged=1
   apply_identity_rule "$pre" "$ref"
   apply_slot_rule "$pre" "$ref"
-  override_notice "$pre" "$ref"
   if (( merged )); then
     # The rule may have changed files after a clean merge: they belong in the merge commit.
     git diff --quiet HEAD && git diff --cached --quiet HEAD || git commit -q --amend --no-edit
@@ -270,7 +248,21 @@ cmd_start() {
         backend/symfony.lock)
           echo "   [LOCK]   $f  → combinar a mano (registro de recipes; casi siempre: unión de ambos)";;
         *)
-          if is_owned "$f"; then
+          # 1.14.0 renamed the compose files. An edit of the app's in an old one is NOT moved by hand into a
+          # new file (git's pairing of the renames varies, N8; a kept old override is loaded silently, N9):
+          # ./oliva init --adopt reads it from git history and proves where it lands.
+          if [[ " docker-compose.yml docker-compose.override.yml docker-compose.prod.yml docker-compose.staging.yml docker-compose.shared-infra.yml " == *" $f "* ]] \
+             && git cat-file -e "$ref:compose.base.yml" 2>/dev/null && ! git cat-file -e "$ref:$f" 2>/dev/null; then
+            echo "   [LAYOUT] $f  → a file of the compose layout before 1.14.0, which Oliva removed: git rm $f"
+            echo "            Do not copy your edits anywhere by hand: after the merge commit, ./oliva init --adopt"
+            echo "            reads them from git history, carries them to compose.override.yml and proves it."
+          elif [[ "$f" == compose.yaml || "$f" =~ ^compose\.(base|prod|staging|shared-infra)\.yml$ || "$f" =~ ^compose/[^/]+/dev\.yml$ ]] \
+               && ! git cat-file -e "$pre:compose.base.yml" 2>/dev/null; then
+            # The same crossing, with git pairing an old file to a new one (N8): the conflict lands in Oliva's file.
+            echo "   [LAYOUT] $f  → Oliva's new compose file, which git paired with an old one of yours: git checkout --theirs -- $f"
+            echo "            Your edits are not lost: after the merge commit, ./oliva init --adopt reads them from git"
+            echo "            history, carries them to compose.override.yml and proves it."
+          elif is_owned "$f"; then
             # NUNCA sugerir theirs a ciegas: el fork pudo haber agregado algo que necesita
             # (caso real: bcmath en backend/Dockerfile). Mostrar qué cambió el fork.
             echo "   [OLIVA]  $f  → es del framework. Lo que el FORK cambió desde el último sync:"
@@ -312,8 +304,13 @@ cmd_start() {
     echo
     info "Oliva cambió dependencias ($changed_manifests) → corré scripts/oliva/sync.sh locks"
   fi
+  # The crossing into the 1.14.0 compose layout: the app's dev edits are carried by init --adopt, which
+  # verify's step compose-layout (and every deploy) requires. On this branch, before verify.
+  if is_app && ! git cat-file -e "$pre:compose.base.yml" 2>/dev/null && git cat-file -e "$ref:compose.base.yml" 2>/dev/null; then
+    info "this merge brings the 1.14.0 compose layout: once the merge is committed, here, before verify: ./oliva init --adopt"
+  fi
+  is_app || warn "this app is not initialized (no $OLIVA_APP_MARKER). Once the merge is committed, here, before verify: ./oliva init --adopt"
   info "al terminar: scripts/oliva/sync.sh verify y, si pasa, git switch main && git merge --no-ff $branch"
-  is_app || warn "this app is not initialized (no $OLIVA_APP_MARKER). After the merge is committed: ./oliva init --adopt"
 }
 
 # ── locks ──────────────────────────────────────────────────────────────────────

@@ -94,7 +94,9 @@ TMP="$(mktemp -d)"
 CALLER_PROJECT="${COMPOSE_PROJECT_NAME:-}"
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME
 # app_dc …: Compose on the app's own files, as the caller would run it (its project name).
-app_dc() { env ${CALLER_PROJECT:+COMPOSE_PROJECT_NAME="$CALLER_PROJECT"} docker compose -f docker-compose.yml -f docker-compose.prod.yml "$@"; }
+# Oliva's own production files, never the app's layer: the harness is hermetic on purpose (E-backend-slot,
+# M1 group C), the one compose file list outside scripts/lib/compose-files.sh (oliva-compose-list: hermetic).
+app_dc() { env ${CALLER_PROJECT:+COMPOSE_PROJECT_NAME="$CALLER_PROJECT"} docker compose -f compose.base.yml -f compose.prod.yml "$@"; }  # oliva-compose-list: hermetic
 dc() { docker compose --env-file /dev/null --project-directory "$TMP" -p "$P" -f "$HARNESS" "$@"; }
 
 # Everything of the harness, by the project label Compose puts on it. Not `docker compose
@@ -182,7 +184,7 @@ if [[ -z "$IMAGE" ]]; then
   # labels its images, and the labels change the ID, so a plain `docker build` of the same target
   # was another image, and the verdict never applied to the one deployed (measured, phase C step 6).
   app_dc build -q backend >/dev/null \
-    || die "the prod backend does not build (docker compose -f docker-compose.yml -f docker-compose.prod.yml build backend)"
+    || die "the prod backend does not build (docker compose -f compose.base.yml -f compose.prod.yml build backend)"  # oliva-compose-list: hermetic
   IMAGE="$(app_dc config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
   [[ -n "$IMAGE" ]] || die "cannot tell the prod backend's image name from the compose files"
   STAGING="$P-backend:staging"
@@ -203,24 +205,25 @@ build -t "$GATEWAY_IMAGE" gateway
 shipped_trust() {
   local d="$TMP/trust" f
   mkdir -p "$d"
-  cp docker-compose.yml docker-compose.prod.yml docker-compose.shared-infra.yml "$d/"
+  cp compose.base.yml compose.prod.yml compose.shared-infra.yml "$d/"  # oliva-compose-list: hermetic
   # Every env_file the compose files name must exist for `config` to run.
-  grep -hoE '^[[:space:]]*-[[:space:]]+\.env[A-Za-z0-9._-]*' docker-compose*.yml | awk '{print $2}' \
+  grep -hoE '^[[:space:]]*-[[:space:]]+\.env[A-Za-z0-9._-]*' compose.base.yml compose.prod.yml compose.shared-infra.yml | awk '{print $2}' \
     | sort -u | while read -r f; do : > "$d/$f"; done
+  local files=(-f compose.base.yml -f compose.prod.yml)  # oliva-compose-list: hermetic, Oliva's shipped trust
   (cd "$d" && env -u GATEWAY_TRUSTED_PROXIES docker compose --env-file /dev/null -p trust \
-      -f docker-compose.yml -f docker-compose.prod.yml "$@" config 2>/dev/null) \
+      "${files[@]}" "$@" config 2>/dev/null) \
     | _ec_service_env gateway | awk -F'\t' '$1 == "GATEWAY_TRUSTED_PROXIES" { print $2 }'
 }
 TRUST_PROD="$(shipped_trust)"
-TRUST_SHARED="$(shipped_trust -f docker-compose.shared-infra.yml)"
+TRUST_SHARED="$(shipped_trust -f compose.shared-infra.yml)"  # oliva-compose-list: hermetic, Oliva's shipped trust
 [[ -n "$TRUST_PROD" && -n "$TRUST_SHARED" ]] \
-  || die "could not resolve GATEWAY_TRUSTED_PROXIES from docker-compose.prod.yml / docker-compose.shared-infra.yml"
+  || die "could not resolve GATEWAY_TRUSTED_PROXIES from compose.prod.yml / compose.shared-infra.yml"
 
 # ── The backend's environment: what a real stack hands it ────────────────────────
 # .env.example as `./oliva env init` starts from it, every generated secret of the manifests
 # filled with a fresh value (a production image refuses empty, placeholder and publicly known
 # ones), the database pointed at the harness; then .env.backend, in the same order as
-# docker-compose.yml's env_file.
+# compose.base.yml's env_file.
 DB_PASSWORD="$(openssl rand -hex 16)"
 db_url() { printf 'postgresql://conformance:%s@%s:5432/%s%s' "${3:-$DB_PASSWORD}" "${2:-database}" "$1" "$SUFFIX"; }
 make_env() {

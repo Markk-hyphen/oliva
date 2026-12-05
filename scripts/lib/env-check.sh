@@ -25,6 +25,8 @@
 # the host, where there is no jq.
 
 source "$(dirname "${BASH_SOURCE[0]}")/backend-slot.sh"
+# The flattener and the service → slot map (phase D): the app's services, and every value of a service.
+source "$(dirname "${BASH_SOURCE[0]}")/layer-guard.sh"
 OLIVA_MANIFESTS=(scripts/oliva/env.manifest env.manifest)
 OLIVA_PUBLIC_LIST="scripts/oliva/known-public-secrets.sha256"
 # Where the JWT private key can be. Since 1.11.0: ./secrets/jwt in every environment, made
@@ -42,12 +44,16 @@ oliva_manifest_rows() {
   for f in "${OLIVA_MANIFESTS[@]}"; do
     [[ -f "$f" ]] || continue
     skip=" "; [[ "$f" == "${OLIVA_MANIFESTS[0]}" ]] && skip=" ${OLIVA_MANIFEST_SKIP_SLOTS:-} "
-    awk -v f="$f" -v skip="$skip" '
+    awk -v f="$f" -v oliva="${OLIVA_MANIFESTS[0]}" -v skip="$skip" '
       /^[[:space:]]*(#|$)/ { next }
       { sub(/[[:space:]]+#.*$/, "") }
       NF < 4 { printf "ERROR: %s:%d: expected NAME SLOT KIND VALUE\n", f, NR > "/dev/stderr"; bad = 1; next }
-      $3 !~ /^(secret|stateful|derived|plain)$/ {
-        printf "ERROR: %s:%d: unknown kind \"%s\" (secret, stateful, derived, plain)\n", f, NR, $3 > "/dev/stderr"; bad = 1; next }
+      $3 == "share" && f == oliva { printf "ERROR: %s:%d: kind share is the app'"'"'s (its own env.manifest), never Oliva'"'"'s\n", f, NR > "/dev/stderr"; bad = 1; next }
+      $3 == "share" && $1 !~ /^[A-Za-z_][A-Za-z0-9_]*$/ && ($1 !~ /^secrets\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/ || $1 ~ /(^|\/)\.\.?(\/|$)/) {
+        printf "ERROR: %s:%d: a share row names a variable or a path under secrets/ (secrets/jwt), not \"%s\"\n", f, NR, $1 > "/dev/stderr"; bad = 1; next }
+      $3 == "share" && $4 != "-" { printf "ERROR: %s:%d: a share row has no value rule: write - (it shares, it does not generate)\n", f, NR > "/dev/stderr"; bad = 1; next }
+      $3 !~ /^(secret|stateful|derived|plain|share)$/ {
+        printf "ERROR: %s:%d: unknown kind \"%s\" (secret, stateful, derived, plain, share)\n", f, NR, $3 > "/dev/stderr"; bad = 1; next }
       index(skip, " " $2 " ") { next }
       { print $1 "\t" $2 "\t" $3 "\t" $4 }
       END { exit bad }' "$f" || rc=1
@@ -119,6 +125,38 @@ _ec_service_block() {
   awk -v s="  $1:" '/^[^ ]/ { top = $0; ins = 0; next } top == "services:" && /^  [^ ]/ { ins = ($0 == s); next } ins'
 }
 
+# _ec_scalar <scalar as `config` prints it> → REPLY = its value: YAML's double quotes (\\ and \") and single
+# quotes ('') undone, `$$` → `$`, as _ec_service_env reads environment values. Plain scalars stay as they are
+# (`x\y` printed plain is x\y). Into REPLY, not stdout: it runs once per scalar of a service, with no subshell.
+_ec_scalar() {
+  local v="$1" q="'" bs='\' dq='"'
+  if (( ${#v} >= 2 )) && [[ "${v:0:1}" == "$dq" && "${v: -1}" == "$dq" ]]; then
+    v="${v:1:${#v}-2}"; v="${v//"$bs$bs"/$'\x01'}"; v="${v//"$bs$dq"/$dq}"; v="${v//$'\x01'/$bs}"
+  elif (( ${#v} >= 2 )) && [[ "${v:0:1}" == "$q" && "${v: -1}" == "$q" ]]; then
+    v="${v:1:${#v}-2}"; v="${v//"$q$q"/$q}"
+  fi
+  REPLY="${v//'$$'/'$'}"
+}
+
+# _ec_carries <value> <secret> → 0 when the value IS the secret, or contains it and the secret has 16+
+# characters (decision S3 of phase D step 6: a hand-built URL with the password inside is equal to nothing;
+# below 16 characters a substring match would hit ordinary words). Compared in memory, never printed.
+_ec_carries() { [[ "$1" == "$2" ]] || { (( ${#2} >= 16 )) && [[ "$1" == *"$2"* ]]; }; }
+
+# _ec_url_password <url> → the password of scheme://user:password@host, when it has one.
+_ec_url_password() { [[ "$1" =~ ://[^:/@]*:([^@]*)@ ]] && printf '%s' "${BASH_REMATCH[1]}"; }
+
+# _ec_layer_service_names <file> → the services a compose file declares (its text: the keys right under
+# `services:`, whatever the indent). Tells compose.app.yml's services (every stack) from compose.override.yml's
+# (dev only) in the dev stack's config, where both are merged.
+_ec_layer_service_names() {
+  [[ -f "$1" ]] || return 0
+  awk '/^[^[:space:]#]/ { ins = ($0 ~ /^services:[[:space:]]*$/); ind = -1; next }
+       !ins || /^[[:space:]]*(#|$)/ { next }
+       { n = match($0, /[^ ]/) - 1; if (ind < 0) ind = n
+         if (n == ind) { k = substr($0, n + 1); sub(/:.*/, "", k); gsub(/["'"'"']/, "", k); print k } }' "$1"
+}
+
 # _ec_matches_localhost <ERE> → 0 matches "localhost", 1 does not, 2 the pattern does not parse.
 _ec_matches_localhost() { [[ localhost =~ $1 ]]; }
 
@@ -168,7 +206,7 @@ _ec_upstream_replaced() {
 }
 
 # The stack a `config` output describes, from its gateway image tag: dev, prod or staging.
-_ec_stack_env() { _ec_service_block gateway | awk '/^    image:/ { n = split($2, a, ":"); print a[n]; exit }'; }
+_ec_stack_env() { _ec_service_block gateway | awk '!f && /^    image:/ { n = split($2, a, ":"); print a[n]; f = 1 }'; }
 
 # What each slot's route is, for messages.
 _ec_route() { case "$1" in backend) echo "/api and /health" ;; realtime) echo "/.well-known/mercure" ;; *) echo "/" ;; esac; }
@@ -182,6 +220,106 @@ _ec_realtime_hub() {
     [[ "$name" == GATEWAY_REALTIME_UPSTREAM ]] && up="$val"
   done < <(_ec_service_env gateway <<< "$1")
   [[ -n "$up" ]] && _ec_upstream_replaced realtime "$up"
+}
+
+# ── Staging against production (phase D step 6: OD8-C, OD8-D/X36, C2–C6) ─────────────
+# Called by env_check on the staging stack; reads env_check's locals (RES, AENV, APPSVC, STGV, rows, services,
+# jdir, bslot, global_err, errors). Production's configuration is resolved to compare (no container is
+# touched): on the shared stack, project NAME without "-staging". FAIL CLOSED: a production that does not
+# resolve stops staging, since nothing below could be compared (until 1.14.0 deploy-staging.sh skipped the
+# vhost check in that case).
+#   C2  each secret staging runs on (Oliva's backend/realtime rows, the app's generated ones) set in
+#       .env.staging and different from production's: else staging signs what production accepts (X36)
+#   C6  every other variable of the app (its manifest, what compose.app.yml interpolates) set in .env.staging:
+#       nothing of production's is inherited unseen (production's mail, payment, third-party keys)
+#   C5  staging's DATABASE_URL not on production's database
+#   C3/C4 every mount of /app/config/jwt on secrets/jwt-staging, and a key pair that is not production's
+_ec_staging_checks() {
+  local a p="" pproj="" pcfg name slot kind rule svc pv sv
+  for a in "$@"; do [[ "$p" == -p ]] && pproj="$a"; p="$a"; done
+  pproj="${pproj%-staging}"
+  if ! pcfg="$(oliva_compose shared ${pproj:+-p "$pproj"} && "${OLIVA_COMPOSE[@]}" config 2>/dev/null)"; then
+    global_err+=("staging: production's configuration (the shared stack${pproj:+ of project $pproj}) does not resolve, so staging cannot be compared with it (its secrets, its database, its vhost) → fix production's first: ./oliva env check, or a deploy's own message")
+    errors=1; return 0
+  fi
+  local -A PRES=() PAENV=()
+  while IFS=$'\t' read -r name pv; do [[ -n "$name" ]] && PRES[$name]="$pv"; done < <(_ec_service_env backend <<< "$pcfg")
+  for svc in "${!APPSVC[@]}"; do
+    while IFS=$'\t' read -r name pv; do [[ -n "$name" ]] && PAENV[$svc|$name]="$pv"; done < <(_ec_service_env "$svc" <<< "$pcfg")
+  done
+
+  local -A done_=()
+  while IFS=$'\t' read -r name slot kind rule; do
+    [[ "$kind" == share || -n "${done_[$name]:-}" ]] && continue
+    done_[$name]=1
+    svc="$(_ec_slot_service "$slot")"
+    [[ "$services" == *" $svc "* ]] || continue
+    local app=0; [[ -n "${APPSVC[$svc]:-}" ]] && app=1
+    local in_app_manifest=0
+    awk -v n="$name" '!/^[[:space:]]*#/ && $1 == n && $3 != "share" { f = 1 } END { exit !f }' env.manifest 2>/dev/null && in_app_manifest=1
+    if (( app )); then sv="${AENV[$svc|$name]:-}"; pv="${PAENV[$svc|$name]:-}"; else sv="${RES[$name]:-}"; pv="${PRES[$name]:-}"; fi
+    case "$kind" in
+      secret)
+        # Oliva's (backend, realtime) and the app's generated ones: staging's own (C2). The app's secrets a
+        # person provides: set in .env.staging, production's value allowed there on purpose (C6).
+        if [[ "$rule" == "-" ]] && (( in_app_manifest )); then
+          [[ -n "${STGV[$name]+x}" ]] || { global_err+=("staging: $name is not in .env.staging, so staging would use production's → set it there (production's value too, if staging should share it: then it is a decision, not an accident)"); errors=1; }
+        elif [[ -z "${STGV[$name]+x}" ]]; then
+          global_err+=("staging: $name is not in .env.staging, so staging runs on production's: a token or signature made by staging would be valid in production → ./oliva env init (it gives staging its own)")
+          errors=1
+        elif [[ -n "$sv" && "$sv" == "$pv" ]]; then
+          global_err+=("staging: $name in .env.staging is production's value: a token or signature made by staging would be valid in production → ./oliva env init (it replaces it with staging's own)")
+          errors=1
+        fi ;;
+      stateful|derived)
+        # Oliva's database and broker rows: staging has its own through DATABASE_URL (C5) and RABBITMQ_DSN (the
+        # vhost check). The app's: like any app variable (C6).
+        if (( in_app_manifest )) && [[ -z "${STGV[$name]+x}" ]]; then
+          global_err+=("staging: $name is not in .env.staging, so staging would use production's → set staging's own there"); errors=1
+        fi ;;
+      plain)
+        if (( in_app_manifest )) && [[ -z "${STGV[$name]+x}" ]]; then
+          global_err+=("staging: $name is not in .env.staging, so staging would use production's value unseen → set it there (production's value too, if that is right: then it is a decision)"); errors=1
+        fi ;;
+    esac
+  done <<< "$rows"
+
+  # C6: what compose.app.yml interpolates, beyond the manifest (Oliva's variables are Oliva's to check).
+  local v ov
+  ov=" $(_lg_oliva_vars | tr '\n' ' ') "
+  while IFS= read -r v; do
+    [[ -z "$v" || -n "${done_[$v]:-}" || "$ov" == *" $v "* ]] && continue
+    case "$v" in COMPOSE_PROJECT_NAME|OLIVA_STACK) continue ;; esac
+    done_[$v]=1
+    [[ -n "${STGV[$v]+x}" ]] && continue
+    global_err+=("staging: compose.app.yml interpolates \${$v}, which .env.staging does not set: staging would take production's value from .env → set it in .env.staging (production's value too, if that is right)")
+    errors=1
+  done < <(grep -vE '^[[:space:]]*#' compose.app.yml 2>/dev/null | grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*' | sed 's/^\${//' | sort -u)
+
+  # C5: the database.
+  local sdb pdb
+  _ec_db_id() { [[ "$1" =~ ://([^@/]*@)?([^:/?]+)(:([0-9]+))?/([^?]*) ]] && printf '%s:%s/%s' "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]:-5432}" "${BASH_REMATCH[5]}"; }
+  sdb="$(_ec_db_id "${RES[DATABASE_URL]:-}")"; pdb="$(_ec_db_id "${PRES[DATABASE_URL]:-}")"
+  if [[ "$services" == *" backend "* && -n "$sdb" && "$sdb" == "$pdb" ]]; then
+    global_err+=("staging: DATABASE_URL points at production's database ($sdb): staging's seed replaces the data it finds → provision staging's own (~/infra/scripts/provision-postgres.sh <app>_staging_db <app>_staging_user) and set it in .env.staging")
+    errors=1
+  fi
+
+  # C4: every service that mounts the key pair mounts staging's (a compose file could still put production's).
+  local n s
+  for n in "${!VT[@]}"; do
+    [[ "${VT[$n]}" == /app/config/jwt ]] || continue
+    s="${n%%|*}"
+    [[ "${VS[$n]}" == "$PWD/secrets/jwt-staging" ]] && continue
+    global_err+=("staging: $s mounts ${VS[$n]#"$PWD"/} on /app/config/jwt, not staging's own pair (secrets/jwt-staging): its tokens would be production's → remove the mount that replaces compose.staging.yml's (compose.app.yml?)")
+    errors=1
+  done
+  # C3: staging's pair is not production's (public keys compared: they are not secret, and never printed).
+  if [[ "$bslot" == default && -f secrets/jwt-staging/public.pem && -f secrets/jwt/public.pem ]] \
+     && cmp -s secrets/jwt-staging/public.pem secrets/jwt/public.pem; then
+    global_err+=("staging: secrets/jwt-staging holds production's key pair (a copy of secrets/jwt): staging's tokens would be valid in production → delete secrets/jwt-staging and run ./oliva env init --staging (staging's users log in again)")
+    errors=1
+  fi
 }
 
 # ── The check ────────────────────────────────────────────────────────────────────
@@ -199,6 +337,20 @@ env_check() {
     echo "!! env: there is no .env in $(basename "$PWD") → ./oliva env init" >&2
     return 1
   fi
+  # The staging stack interpolates from .env THEN .env.staging (compose-files.sh). Without the second file
+  # Compose says only "file not found"; staging is set up on this host by one command (C1 of step 6).
+  local _a _prev=""
+  for _a in "$@"; do
+    if [[ "$_prev" == --env-file && ! -f "$_a" ]]; then
+      if [[ "$_a" == .env.staging ]]; then
+        echo "!! env: there is no .env.staging here: staging is not set up on this checkout → ./oliva env init --staging (it creates it with staging's own secrets), then set DATABASE_URL in it" >&2
+      else
+        echo "!! env: $_a does not exist (this stack interpolates from it)" >&2
+      fi
+      return 1
+    fi
+    _prev="$_a"
+  done
   # A custom backend (phase C): Oliva's `backend` rows (APP_SECRET, JWT_PASSPHRASE,
   # SYMFONY_TRUSTED_HOSTS) are the default backend's, not the replacement's. The app's own
   # env.manifest is read whole: its backend variables are its replacement's.
@@ -208,11 +360,38 @@ env_check() {
   else
     rows="$(oliva_manifest_rows)" || { echo "!! env: fix the manifest errors above and run again." >&2; return 1; }
   fi
-  # If Compose can't resolve the configuration there is nothing reliable to assert.
-  if ! cfg="$("$@" config 2>/dev/null)"; then
-    echo "!! env: could not resolve the configuration ($* config failed): not checked." >&2
-    return 0
+  # A configuration Compose cannot resolve is an ERROR, never "not checked": until 1.14.0 this returned 0
+  # and every guard after it did the same, so a deploy reached its build with nothing checked (N1 of
+  # E-backend-slot phase D: the previous deploy.sh crossing to a renamed layout). The first guard of
+  # every deploy and of verify is this one: it stops there, naming Compose's own error.
+  local cerr; cerr="$(mktemp)"
+  if ! cfg="$("$@" config 2>"$cerr")"; then
+    echo "!! env: Compose cannot resolve this stack's configuration, so nothing can be checked:" >&2
+    grep -v '^[[:space:]]*$' "$cerr" | sed -n '1,3s/^/!!   /p' >&2
+    # Compose's YAML errors name a line, not the file ("yaml: line 2: …"): find it by loading each file
+    # of the list alone. A file alone may fail for other reasons (a network the base defines): only a
+    # YAML error counts.
+    # Captured, never piped into grep -q: under pipefail Compose's own non-zero exit would win (gotcha 39).
+    local a prev="" bad="" one
+    for a in "$@"; do
+      if [[ "$prev" == -f && -f "$a" ]]; then
+        # compose.yaml includes the others: test each file it lists, not the entry point.
+        local -a cand=("$a")
+        [[ "$a" == compose.yaml ]] && mapfile -t cand < <(sed -nE 's/^[[:space:]]+-[[:space:]]+(compose[A-Za-z0-9._/-]*\.ya?ml)[[:space:]]*$/\1/p' "$a")
+        local c
+        for c in "${cand[@]}"; do
+          [[ -f "$c" ]] || continue
+          one="$(docker compose --project-directory "$PWD" -f "$c" config --no-interpolate -q 2>&1 || true)"
+          [[ "$one" == yaml:* || "$one" == *$'\n'yaml:* ]] && bad+=" $c"
+        done
+      fi
+      prev="$a"
+    done
+    [[ -n "$bad" ]] && echo "!! The YAML that does not parse:$bad" >&2
+    echo "!! Fix the file it names (a compose file, .env, .env.staging), then run this again." >&2
+    rm -f "$cerr"; return 1
   fi
+  rm -f "$cerr"
   services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"
 
   while IFS=$'\t' read -r name val; do [[ -n "$name" ]] && RES[$name]="$val"; done < <(_ec_service_env backend <<< "$cfg")
@@ -240,7 +419,76 @@ env_check() {
   local stackenv knob_prefix="" gw_edge=standalone
   stackenv="$(_ec_stack_env <<< "$cfg")"
   [[ "$stackenv" == staging ]] && knob_prefix=STAGING_
-  _ec_service_block gateway <<< "$cfg" | grep -qE '^      proxy_net:' && gw_edge=shared
+  grep -qE '^      proxy_net:' <<< "$(_ec_service_block gateway <<< "$cfg")" && gw_edge=shared
+
+  # Staging interpolates .env, then .env.staging (which also loads last as an env_file): what is "in the
+  # file" for a message is in either, the later one winning. STGV holds .env.staging alone (C2, C6).
+  local -A STGV=()
+  if [[ "$stackenv" == staging && -f .env.staging ]]; then
+    while IFS= read -r line; do
+      [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+      name="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
+      if [[ "$val" =~ ^\"(.*)\"$ || "$val" =~ ^\'(.*)\'$ ]]; then val="${BASH_REMATCH[1]}"; fi
+      STGV[$name]="$val"; FILEV[$name]="$val"
+    done < .env.staging
+  fi
+
+  # ── The app's services (phase D, OD10-5) ──
+  # Every service of this stack that no slot of Oliva's owns (scripts/oliva/slot-services.txt, the map as
+  # data). compose.app.yml's are held to every rule; in dev, a service only compose.override.yml declares is
+  # dev-only, where an Oliva secret reaching it is announced, not refused (decision S4).
+  if [[ ! -f scripts/oliva/slot-services.txt ]]; then
+    echo "!! env: scripts/oliva/slot-services.txt is missing: it is Oliva's (it says which services are Oliva's). Restore it: git checkout -- scripts/oliva/slot-services.txt" >&2
+    return 1
+  fi
+  local -A APPSVC=() STRICT=() AENV=()
+  local layer_names; layer_names=" $(_ec_layer_service_names compose.app.yml | tr '\n' ' ')"
+  for svc in $services; do
+    oliva_service_slot "$svc" >/dev/null && continue
+    APPSVC[$svc]=1
+    if [[ "$stackenv" != dev || "$layer_names" == *" $svc "* ]]; then STRICT[$svc]=1; fi
+    while IFS=$'\t' read -r name val; do [[ -n "$name" ]] && AENV[$svc|$name]="$val"; done < <(_ec_service_env "$svc" <<< "$cfg")
+  done
+  local flat; flat="$(_lg_flatten raw <<< "$cfg")"
+
+  # Oliva's secrets, with the values this stack resolves (the backend's environment holds .env whole, and
+  # .env.staging in staging). Only values that ARE secrets: missing, a placeholder or publicly known are not,
+  # and a URL counts through its password. On a custom backend the default backend's rows are not Oliva's
+  # concern (OLIVA_MANIFEST_SKIP_SLOTS, above).
+  local -a SEC_N=() SEC_V=()
+  local -A OLIVA_SECRET=()
+  local orows
+  orows="$(OLIVA_MANIFESTS=("${OLIVA_MANIFESTS[0]}"); [[ "$bslot" == custom ]] && export OLIVA_MANIFEST_SKIP_SLOTS=backend; oliva_manifest_rows 2>/dev/null)"
+  while IFS=$'\t' read -r name slot kind rule; do
+    case "$kind" in secret|stateful|derived) ;; *) continue ;; esac
+    OLIVA_SECRET[$name]=1
+    val="${RES[$name]:-}"
+    if [[ "$kind" == derived ]]; then
+      t="$(_ec_url_password "$val")" || continue
+      oliva_unhealthy "$t" >/dev/null && continue
+    else
+      oliva_unhealthy "$val" >/dev/null && continue
+    fi
+    SEC_N+=("$name"); SEC_V+=("$val")
+  done <<< "$orows"
+
+  # `share` rows of the app's manifest: SERVICE receives NAME (one of Oliva's secrets, or a directory under
+  # secrets/) on purpose. Announced on every run; a row naming something that is not Oliva's secret, or a
+  # service of Oliva's, is an error. A row for a service not in this stack is silent (absent = silent).
+  local -A SHARE=()
+  local -a share_lines=()
+  while IFS=$'\t' read -r name slot kind rule; do
+    [[ "$kind" == share ]] || continue
+    if [[ "$name" != secrets/* && -z "${OLIVA_SECRET[$name]:-}" ]]; then
+      global_err+=("env.manifest: \"$name $slot share\" names $name, which is not one of Oliva's secrets ($(printf '%s ' "${!OLIVA_SECRET[@]}" | tr ' ' '\n' | sort | paste -sd, - | sed 's/,/, /g')): a share row is for those, or a directory under secrets/ → fix the row, or declare the app's own variable with its kind")
+      errors=1; continue
+    fi
+    if oliva_service_slot "$slot" >/dev/null; then
+      global_err+=("env.manifest: \"$name $slot share\" names $slot, one of Oliva's services: share lets a service of the app receive one of Oliva's secrets → name the app's service")
+      errors=1; continue
+    fi
+    [[ -n "${APPSVC[$slot]:-}" ]] && SHARE[$slot]+=" $name"
+  done <<< "$rows"
   for slot in backend realtime frontend; do
     up="${GW[GATEWAY_${slot^^}_UPSTREAM]:-}"
     if up="$(_ec_upstream_replaced "$slot" "$up")"; then REPLACED[$slot]="$up"; fi
@@ -270,7 +518,7 @@ env_check() {
         if [[ -n "$gval" && "$(printenv "$knob" 2>/dev/null)" == "$gval" ]]; then
           global_warn+=("$knob=$fval in .env does not reach the gateway (it resolves \"$gval\"): your shell exports $knob, which wins over .env → unset it")
         else
-          global_warn+=("$knob=$fval in .env does not reach the gateway (it resolves \"$gval\"): an \`environment:\` entry in a compose file sets it (docker-compose.override.yml?) → remove that entry, or the .env line")
+          global_warn+=("$knob=$fval in .env does not reach the gateway (it resolves \"$gval\"): an \`environment:\` entry in a compose file sets it (compose/gateway/dev.yml, compose.app.yml or compose.override.yml?) → remove that entry, or the .env line")
         fi
       fi
       # Oliva's own default for this stack: nothing to judge (a missing service is other guards' call).
@@ -302,7 +550,7 @@ env_check() {
       done < <(_ec_upstreams "$gval")
     done
 
-    # Staging never inherits production's knobs (docker-compose.staging.yml). Say what that means
+    # Staging never inherits production's knobs (compose.staging.yml). Say what that means
     # whenever production replaces a slot, and say it every run when staging shares production's
     # backend or hub on purpose: staging's traffic then reaches production's data or subscribers.
     if [[ "$stackenv" == staging ]]; then
@@ -337,22 +585,33 @@ env_check() {
 
   # _fix <name> <fix> → the fix to print. When the resolved value isn't the one in .env,
   # fixing .env can't help: something overrides it, and that is the trap this file exists for.
+  # Compared with the value the row's own service resolves ($val, set by the loop below).
+  local envfiles=.env; [[ "$stackenv" == staging ]] && envfiles=".env or .env.staging"
+  # Where a fix goes: staging's values live in .env.staging (X36); a fix in .env would change production.
+  local envfix=.env; [[ "$stackenv" == staging ]] && envfix=.env.staging
   _fix() {
-    if [[ "${FILEV[$1]:-}" == "${RES[$1]:-}" ]]; then echo "$2"; return 0; fi
-    echo "this value does not come from .env: another env file (.env.backend?) or an \`environment:\` entry overrides it. Remove it there; secrets live in .env only"
+    if [[ "${FILEV[$1]:-}" == "$val" ]]; then echo "$2"; return 0; fi
+    echo "this value does not come from $envfiles: another env file (.env.backend?) or an \`environment:\` entry (compose.app.yml?) overrides it. Remove it there; secrets live in $envfiles only"
   }
 
+  # _ec_row_val <service> <name>: NAME as that service resolves it (one of the app's, or the backend).
+  _ec_row_val() { if [[ -n "${APPSVC[$1]:-}" ]]; then printf '%s' "${AENV[$1|$2]:-}"; else printf '%s' "${RES[$2]:-}"; fi; }
+
   while IFS=$'\t' read -r name slot kind rule; do
+    [[ "$kind" == share ]] && continue
     svc="$(_ec_slot_service "$slot")"
     # Absent: the slot's service isn't in this stack and nothing points elsewhere. Silent.
     if [[ "$services" != *" $svc "* && -z "${REPLACED[$slot]:-}" ]]; then continue; fi
     [[ -n "${SLOT_SEEN[$slot]:-}" ]] || { SLOT_SEEN[$slot]=1; slot_order+=("$slot"); }
-    val="${RES[$name]:-}"
+    # A row of the app's manifest whose SLOT names one of the app's services is read on THAT service (M16:
+    # read on the backend, a service running with a placeholder passed, and a backend without the value
+    # failed a service that had it). Everything else, on the backend, which holds .env whole.
+    if [[ -n "${APPSVC[$svc]:-}" ]]; then val="${AENV[$svc|$name]:-}"; else val="${RES[$name]:-}"; fi
 
     if [[ -n "${REPLACED[$slot]:-}" ]]; then
       # Replaced: only what Oliva still depends on, the connection value itself.
       if [[ "$kind" == derived ]] && { [[ -z "$val" ]] || [[ "$val" =~ (your_|PROVISIONED|\<[a-z_]+\>|changeme) ]]; }; then
-        _err "$slot" "$name still has a placeholder in it → $(_fix "$name" "set the real connection value in .env")"
+        _err "$slot" "$name still has a placeholder in it → $(_fix "$name" "set the real connection value in $envfix")"
       fi
       continue
     fi
@@ -364,13 +623,13 @@ env_check() {
             # CI has no real value for a secret a person provides; everything else still applies.
             _warn "$slot" "$name $why (a person provides it; not required in CI)"
           elif [[ "$rule" == "-" ]]; then
-            _err "$slot" "$name $why → $(_fix "$name" "set its real value in .env (a person provides this one)")"
+            _err "$slot" "$name $why → $(_fix "$name" "set its real value in $envfix (a person provides this one)")"
           else
             _err "$slot" "$name $why → $(_fix "$name" "./oliva env init")"
           fi
         fi
-        if [[ "$rule" == same:* && -n "$val" && "$val" != "${RES[${rule#same:}]:-}" ]]; then
-          _err "$slot" "$name differs from ${rule#same:}: they must be the same value → set both to the same in .env"
+        if [[ "$rule" == same:* && -n "$val" && "$val" != "$(_ec_row_val "$svc" "${rule#same:}")" ]]; then
+          _err "$slot" "$name differs from ${rule#same:}: they must be the same value → set both to the same in $envfix"
         fi ;;
       stateful)
         if why="$(oliva_unhealthy "$val" is)"; then
@@ -380,8 +639,8 @@ env_check() {
         t="$rule"
         while [[ "$t" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)\}(.*)$ ]]; do
           src="${BASH_REMATCH[1]}"; t="${BASH_REMATCH[2]}"
-          if [[ -n "${RES[$src]:-}" && "$val" != *"${RES[$src]}"* ]]; then
-            _err "$slot" "$name does not carry the value of $src: the service and the app would disagree → fix $name in .env (or delete the line and run ./oliva env init)"
+          if [[ -n "$(_ec_row_val "$svc" "$src")" && "$val" != *"$(_ec_row_val "$svc" "$src")"* ]]; then
+            _err "$slot" "$name does not carry the value of $src: the service and the app would disagree → fix $name in $envfix (or delete the line and run ./oliva env init)"
             break
           fi
         done ;;
@@ -395,6 +654,137 @@ env_check() {
       [[ "$slot" != realtime && -n "${RT[$name]+x}" ]] && leaked+="realtime:$name "
     fi
   done <<< "$rows"
+
+  # ── Oliva's secrets reaching a service that does not own them, BY VALUE (OD10-5, S3, S4) ──
+  # The check above goes by name, on three of Oliva's services. A value carries a secret under any name
+  # (PDF_KEY: "${JWT_PASSPHRASE}"), and anywhere in the service: a command, a label, a healthcheck, a build
+  # argument. So every scalar of the service's resolved block is compared with every secret, in memory.
+  # Covered (not reported): what the service owns (the hub, its key) or what the app shares with it. A cover
+  # covers EVERY secret its value equals or contains: MERCURE_JWT_SECRET is MERCURE_PUBLISHER_JWT_KEY by
+  # design (same:), and DATABASE_URL holds POSTGRES_PASSWORD; sharing one gives the other, and is said.
+  # _ec_svc_covers <service> <names…> → COVER (values) for _ec_leaks
+  _ec_svc_covers() {
+    local i n; COVER=()
+    shift
+    for n in "$@"; do
+      for i in "${!SEC_N[@]}"; do [[ "${SEC_N[$i]}" == "$n" ]] && COVER+=("${SEC_V[$i]}"); done
+    done
+    # The loop's status is its last [[ ]]'s: 1 whenever the last secret is not a cover. Under a caller's set -e
+    # that killed ./oliva env check with no output (step 9; tests/env-secrets.sh X).
+    return 0
+  }
+  # _ec_leaks <service> <strict 0|1>: one line per scalar carrying an uncovered secret, naming them all.
+  _ec_leaks() {
+    local T="$1" strict="$2" path raw i c hit covered where msg
+    local -a hits
+    while IFS=$'\t' read -r path raw; do
+      [[ "$path" == "services.$T."* ]] || continue
+      _ec_scalar "$raw"
+      hits=()
+      for i in "${!SEC_N[@]}"; do
+        _ec_carries "$REPLY" "${SEC_V[$i]}" || continue
+        covered=0
+        for c in "${COVER[@]}"; do _ec_carries "$c" "${SEC_V[$i]}" && { covered=1; break; }; done
+        (( covered )) || hits+=("${SEC_N[$i]}")
+      done
+      (( ${#hits[@]} )) || continue
+      where="${path#services."$T".}"
+      if [[ -n "${APPSVC[$T]:-}" ]]; then
+        # One share row per distinct value: secrets with the same value (same:) are covered by either row.
+        local -a rows_s=(); local -A seenv=(); local same="" k
+        for c in "${hits[@]}"; do
+          for k in "${!SEC_N[@]}"; do [[ "${SEC_N[$k]}" == "$c" ]] && break; done
+          if [[ -n "${seenv[${SEC_V[$k]}]+x}" ]]; then same+="${same:+, }$c = ${seenv[${SEC_V[$k]}]}"; continue; fi
+          seenv[${SEC_V[$k]}]="$c"; rows_s+=("$c  $T  share  -")
+        done
+        msg="$T: $where carries $(IFS=,; echo "${hits[*]}" | sed 's/,/, /g') (Oliva's secret$( (( ${#hits[@]} > 1 )) && echo s)$([[ -n "$same" ]] && echo "; same value: $same")): whoever runs $T can do what it signs or opens → if $T needs it, declare it in env.manifest: $(printf '%s; ' "${rows_s[@]}" | sed 's/; $//'); otherwise take it out of the compose file"
+        unset seenv
+        if (( strict )); then global_err+=("$msg"); errors=1
+        else global_warn+=("$msg (dev only: compose.override.yml, announced, not refused)"); fi
+      else
+        global_err+=("$T: $where carries $(IFS=,; echo "${hits[*]}" | sed 's/,/, /g'), one of Oliva's secrets, which $T has no use for → take it out (an \`environment:\` entry in compose.app.yml or compose.override.yml?)")
+        errors=1
+      fi
+    done <<< "$flat"
+  }
+  local -a COVER=()
+  local path raw msg
+  for svc in "${!APPSVC[@]}"; do
+    # shellcheck disable=SC2086  # SHARE holds names separated by spaces
+    _ec_svc_covers "$svc" ${SHARE[$svc]:-}
+    _ec_leaks "$svc" "${STRICT[$svc]:-0}"
+  done
+  for svc in frontend gateway realtime; do
+    [[ "$services" == *" $svc "* ]] || continue
+    if [[ "$svc" == realtime ]]; then _ec_svc_covers "$svc" MERCURE_PUBLISHER_JWT_KEY; else COVER=(); fi
+    _ec_leaks "$svc" 0
+  done
+
+  # What each share row gives (announced on every run, like a replaced slot): the variable itself and every
+  # other secret its value equals or contains. A row whose service does not receive it is dead: said.
+  local sn i j got also
+  for svc in $(printf '%s\n' "${!SHARE[@]}" | sort); do
+    for sn in ${SHARE[$svc]}; do
+      [[ "$sn" == secrets/* ]] && continue   # the binds, below
+      got=0; also=""
+      for i in "${!SEC_N[@]}"; do
+        [[ "${SEC_N[$i]}" == "$sn" ]] || continue
+        while IFS=$'\t' read -r path raw; do
+          [[ "$path" == "services.$svc."* ]] || continue
+          _ec_scalar "$raw"; _ec_carries "$REPLY" "${SEC_V[$i]}" && { got=1; break; }
+        done <<< "$flat"
+        for j in "${!SEC_N[@]}"; do
+          (( i == j )) && continue
+          if [[ "${SEC_V[$j]}" == "${SEC_V[$i]}" ]]; then also+="${also:+, }${SEC_N[$j]} (same value)"
+          elif _ec_carries "${SEC_V[$i]}" "${SEC_V[$j]}"; then also+="${also:+, }${SEC_N[$j]} (inside it)"; fi
+        done
+      done
+      if (( got )); then
+        share_lines+=("$svc receives $sn (share, env.manifest)${also:+; that also gives it $also}")
+      else
+        global_warn+=("env.manifest shares $sn with $svc, but $svc does not receive it in this stack → remove the row if it is no longer needed")
+      fi
+    done
+  done
+
+  # A bind of ./secrets (or of anything holding it: the checkout itself holds .env too) into a service that
+  # does not own it is the same leak, as a file. Declared with a share row naming the directory
+  # (secrets/jwt  pdf  share  -); the public key alone, read-only, is announced, never refused.
+  local -A VT=() VS=() VR=() VY=()
+  local n src tgt
+  while IFS=$'\t' read -r path raw; do
+    [[ "$path" =~ ^services\.([^.]+)\.volumes\.\[([0-9]+)\]\.(type|source|target|read_only)$ ]] || continue
+    _ec_scalar "$raw"
+    case "${BASH_REMATCH[3]}" in
+      type) VY[${BASH_REMATCH[1]}|${BASH_REMATCH[2]}]="$REPLY" ;; source) VS[${BASH_REMATCH[1]}|${BASH_REMATCH[2]}]="$REPLY" ;;
+      target) VT[${BASH_REMATCH[1]}|${BASH_REMATCH[2]}]="$REPLY" ;; read_only) VR[${BASH_REMATCH[1]}|${BASH_REMATCH[2]}]="$REPLY" ;;
+    esac
+  done <<< "$flat"
+  for n in "${!VS[@]}"; do
+    svc="${n%%|*}"; src="${VS[$n]}"; tgt="${VT[$n]:-}"
+    [[ "${VY[$n]:-}" == bind ]] || continue
+    # Holds secrets/: the source is secrets/ itself, inside it, or a directory above it.
+    [[ "$src" == "$PWD/secrets" || "$src" == "$PWD/secrets/"* || "$PWD/secrets" == "$src/"* || "$src" == / ]] || continue
+    if [[ -n "${APPSVC[$svc]:-}" ]]; then
+      local cov=0 sp
+      for sp in ${SHARE[$svc]:-}; do
+        [[ "$sp" == secrets/* ]] || continue
+        [[ "$src" == "$PWD/$sp" || "$src" == "$PWD/$sp/"* ]] && cov=1
+      done
+      if (( cov )); then
+        share_lines+=("$svc mounts ${src#"$PWD"/} on $tgt (share, env.manifest)")
+      elif [[ "$src" == "$PWD"/secrets/*/public.pem && "${VR[$n]:-}" == true ]]; then
+        share_lines+=("$svc mounts ${src#"$PWD"/} read-only on $tgt (a public key: announced, not refused)")
+      else
+        msg="$svc: mounts ${src#"$PWD"/} on $tgt, which holds Oliva's secrets$([[ "$PWD/secrets" == "$src/"* || "$src" == / ]] && echo " (secrets/ and .env are inside it)") → if $svc needs a key, mount only its directory and declare it in env.manifest (secrets/jwt  $svc  share  -), or only public.pem read-only; otherwise remove the mount"
+        if [[ -n "${STRICT[$svc]:-}" ]]; then global_err+=("$msg"); errors=1
+        else global_warn+=("$msg (dev only: compose.override.yml, announced, not refused)"); fi
+      fi
+    elif [[ "$svc" == frontend || "$svc" == gateway || "$svc" == realtime ]]; then
+      global_err+=("$svc: mounts ${src#"$PWD"/} on $tgt, which holds Oliva's secrets, and $svc has no use for them → remove that mount (compose.app.yml or compose.override.yml?)")
+      errors=1
+    fi
+  done
 
   # The backend/relay POST updates to MERCURE_URL. With a `realtime` hub in the stack, a
   # MERCURE_URL still pointing at the backend itself (the pre-1.10.0 default) makes the
@@ -469,7 +859,7 @@ env_check() {
   # private ranges (its edge proxy). A standalone production gateway trusting more lets a
   # client from those ranges forge its IP, unless a real proxy is in front: say so, every run.
   if [[ "${RES[APP_ENV]:-}" == prod && "$services" == *" gateway "* ]] \
-     && ! _ec_service_block gateway <<< "$cfg" | grep -qE '^      proxy_net:'; then
+     && ! grep -qE '^      proxy_net:' <<< "$(_ec_service_block gateway <<< "$cfg")"; then
     case "${GW[GATEWAY_TRUSTED_PROXIES]:-}" in
       127.0.0.1/32|"127.0.0.1/32 ::1/128"|::1/128) ;;
       *) global_warn+=("the gateway of this standalone production stack trusts X-Forwarded-For from \"${GW[GATEWAY_TRUSTED_PROXIES]:-private_ranges}\": a client coming from there can forge its IP (login throttling). Right only if a real proxy sits in front of this host → otherwise remove GATEWAY_TRUSTED_PROXIES from .env") ;;
@@ -498,14 +888,29 @@ env_check() {
     done < <(git ls-files 2>/dev/null | grep -E '(^|/)\.env[^/]*$')
   fi
 
+  # Where this stack's backend reads the JWT key pair: the source of its mount on /app/config/jwt
+  # (secrets/jwt; secrets/jwt-staging in staging since 1.14.0, X36). Read from the resolved config, never
+  # assumed: a fixed path tested staging's passphrase against production's key. -e/-r on a name that is
+  # not a path (no mount found) fall back to Oliva's default location.
+  local -a jkeys=("${OLIVA_JWT_KEYS[0]}") ; local jdir="${OLIVA_JWT_KEYS[0]%/*}" jenv=.env
+  for n in "${!VT[@]}"; do
+    [[ "${n%%|*}" == backend && "${VT[$n]}" == /app/config/jwt && "${VY[$n]:-}" == bind ]] || continue
+    jdir="${VS[$n]#"$PWD"/}"; jkeys=("$jdir/private.pem")
+  done
+  [[ "$stackenv" == staging ]] && jenv=".env.staging"
+  local jk="${jkeys[0]}" jinit="./oliva env init"
+  [[ "$jdir" == secrets/jwt-staging ]] && jinit="./oliva env init --staging"
+  # The pre-1.11.0 dev location only matters for the default directory.
+  [[ "$jdir" == "${OLIVA_JWT_KEYS[0]%/*}" ]] && jkeys+=("${OLIVA_JWT_KEYS[1]}")
+
   # The key pair must exist: since 1.11.0 nothing generates it at boot, and without it the
   # backend starts fine and every login fails. Only where the default backend runs.
   if [[ "$bslot" == default && -n "${RES[JWT_PASSPHRASE]:-}" && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" \
-        && ! -e "${OLIVA_JWT_KEYS[0]}" ]]; then
-    if [[ -e "${OLIVA_JWT_KEYS[1]}" ]]; then
-      global_err+=("the JWT key pair is still in ${OLIVA_JWT_KEYS[1]%/*}, where the backend no longer reads it (since Oliva 1.11.0) → ./oliva env init (it moves it, same keys)")
+        && ! -e "$jk" ]]; then
+    if [[ ${#jkeys[@]} -gt 1 && -e "${jkeys[1]}" ]]; then
+      global_err+=("the JWT key pair is still in ${jkeys[1]%/*}, where the backend no longer reads it (since Oliva 1.11.0) → ./oliva env init (it moves it, same keys)")
     else
-      global_err+=("there is no JWT key pair in ${OLIVA_JWT_KEYS[0]%/*}: every login would fail → ./oliva env init (it generates it)")
+      global_err+=("there is no JWT key pair in $jdir: every login would fail → $jinit (it generates it)")
     fi
     errors=1
   fi
@@ -514,35 +919,38 @@ env_check() {
   # (`user:` in the override), and a root-owned 0600 key, left by a production stack before
   # 1.11.0, cannot be read: the backend starts and every login fails. The passphrase check
   # below would still pass, since it reaches a root-owned key through a root container.
-  if [[ "$bslot" == default && -e "${OLIVA_JWT_KEYS[0]}" && ! -r "${OLIVA_JWT_KEYS[0]}" && "$services" == *" backend "* ]]; then
-    if _ec_service_block backend <<< "$cfg" | grep -qE '^    user: "?[1-9]'; then
-      global_err+=("${OLIVA_JWT_KEYS[0]} is not readable by you, and this stack's backend runs as you: every login would fail → ./oliva env init (it gives the directory back to you)")
+  if [[ "$bslot" == default && -e "$jk" && ! -r "$jk" && "$services" == *" backend "* ]]; then
+    if grep -qE '^    user: "?[1-9]' <<< "$(_ec_service_block backend <<< "$cfg")"; then
+      global_err+=("$jk is not readable by you, and this stack's backend runs as you: every login would fail → $jinit (it gives the directory back to you)")
       errors=1
     else
-      global_warn+=("${OLIVA_JWT_KEYS[0]} is owned by root → ./oliva env init gives it back to you (the backend here runs as root and can read it)")
+      global_warn+=("$jk is owned by root → $jinit gives it back to you (the backend here runs as root and can read it)")
     fi
   fi
   # A pair left in the pre-1.11.0 dev location next to the real one is no longer read.
-  if [[ -e "${OLIVA_JWT_KEYS[0]}" && -e "${OLIVA_JWT_KEYS[1]}" ]]; then
-    global_warn+=("${OLIVA_JWT_KEYS[1]%/*} still holds a key pair the backend no longer reads (it reads ${OLIVA_JWT_KEYS[0]%/*}) → delete it: rm -r ${OLIVA_JWT_KEYS[1]%/*}")
+  if [[ ${#jkeys[@]} -gt 1 && -e "$jk" && -e "${jkeys[1]}" ]]; then
+    global_warn+=("${jkeys[1]%/*} still holds a key pair the backend no longer reads (it reads $jdir) → delete it: rm -r ${jkeys[1]%/*}")
   fi
 
-  # The JWT private key must open with the passphrase the backend will get.
+  # The JWT private key must open with the passphrase the backend will get (staging's own, in staging).
   if [[ "$bslot" == default && -n "${RES[JWT_PASSPHRASE]:-}" ]]; then
-    for f in "${OLIVA_JWT_KEYS[@]}"; do
+    for f in "${jkeys[@]}"; do
       [[ -e "$f" ]] || continue
       if [[ ! -r "$f" ]] && ! docker version >/dev/null 2>&1; then
         global_warn+=("$f is owned by root and Docker isn't reachable: could not check that JWT_PASSPHRASE opens it")
       elif ! oliva_key_opens "$f" "${RES[JWT_PASSPHRASE]}"; then
-        global_err+=("JWT_PASSPHRASE does not open $f: every login would fail → ./oliva env init (it re-encrypts the key, same key pair)")
+        global_err+=("JWT_PASSPHRASE (in $jenv) does not open $f: every login would fail → $jinit (it re-encrypts the key, same key pair)")
         errors=1
       fi
     done
   fi
 
+  [[ "$stackenv" == staging ]] && _ec_staging_checks "$@"
+
   # Every manifest variable needs its placeholder in .env.example (what `env init` copies).
   if [[ -f .env.example ]]; then
     while IFS=$'\t' read -r name slot kind rule; do
+      [[ "$kind" == share ]] && continue
       grep -qE "^$name=" .env.example || global_warn+=("$name is in a manifest but not in .env.example → add it there with a placeholder")
     done <<< "$rows"
   fi
@@ -561,7 +969,11 @@ env_check() {
   # ── Output ──
   local printed=0 state
   for slot in "${slot_order[@]}"; do
-    if [[ "$slot" == backend && "$bslot" == custom ]]; then
+    if [[ -n "${APPSVC[$slot]:-}" ]]; then
+      # A row whose SLOT is one of the app's services (M16): read on that service.
+      if [[ -n "${SLOT_ERR[$slot]:-}${SLOT_WARN[$slot]:-}" ]]; then state="the app's service"
+      else [[ "$mode" == full ]] || continue; state="the app's service  ok"; fi
+    elif [[ "$slot" == backend && "$bslot" == custom ]]; then
       state="custom (your own backend): Oliva's backend variables (APP_SECRET, JWT_PASSPHRASE, SYMFONY_TRUSTED_HOSTS) and JWT keys are the default backend's, not checked; your backend's own come from env.manifest"
     elif [[ -n "${REPLACED[$slot]:-}" ]]; then
       state="REPLACED (points at \"${REPLACED[$slot]}\", not Oliva's $(_ec_slot_service "$slot") service): its credentials and data are not checked by Oliva"
@@ -574,6 +986,7 @@ env_check() {
     [[ -n "${SLOT_ERR[$slot]:-}" ]]  && printf '%s' "${SLOT_ERR[$slot]}"  | sed 's/^/      !! /' >&2
     [[ -n "${SLOT_WARN[$slot]:-}" ]] && printf '%s' "${SLOT_WARN[$slot]}" | sed 's/^/      !  /' >&2
   done
+  for line in "${share_lines[@]}"; do printf '   %-9s %s\n' share "$line"; printed=1; done
   for line in "${global_err[@]}";  do echo "   !! $line" >&2; printed=1; done
   for line in "${global_warn[@]}"; do echo "   !  $line" >&2; printed=1; done
   [[ "$printed" == 0 && "$mode" == full ]] && echo "   nothing to check: no slot is active."

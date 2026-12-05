@@ -1,5 +1,5 @@
 #!/bin/bash
-# oliva-migrate — the command of the one-shot `migrate` service (docker-compose.yml).
+# oliva-migrate — the command of the one-shot `migrate` service (compose.base.yml).
 #
 # The database lifecycle used to run inside the server's entrypoint, on every start of
 # the backend container. A failed migration then put the backend in a restart loop while
@@ -33,8 +33,8 @@ until db_error="$(COLUMNS=1000 php bin/console dbal:run-sql -q 'SELECT 1' 2>&1)"
 	# Errors that waiting cannot fix: give up at once instead of retrying for a minute
 	# (measured: a wrong password was retried 60 times, 67 s). A host that does not resolve
 	# yet, or refuses connections, is still retried: the database may be starting.
-	if [ "$rc" -eq 255 ] || printf '%s' "$db_error" | grep -qiE \
-		'password authentication failed|database "[^"]*" does not exist|role "[^"]*" does not exist|no pg_hba\.conf entry'; then
+	if [ "$rc" -eq 255 ] || grep -qiE \
+		'password authentication failed|database "[^"]*" does not exist|role "[^"]*" does not exist|no pg_hba\.conf entry' <<< "$db_error"; then
 		attempts=0
 	fi
 	attempts=$((attempts - 1))

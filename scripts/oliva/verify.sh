@@ -6,11 +6,22 @@
 # Uso (desde la raíz del repo):
 #   scripts/oliva/verify.sh                       # todo
 #   OLIVA_VERIFY_SKIP="schema prod-build" scripts/oliva/verify.sh
+#   OLIVA_VERIFY_ONLY="layer" scripts/oliva/verify.sh   # only the steps named (CI: the static layer step);
+#                                                       # the others are not run and not listed
 #
 # Pasos (nombre entre corchetes = lo que acepta OLIVA_VERIFY_SKIP):
+#   [compose]     Docker Compose is at least the minimum Oliva supports (2.26.0 since 1.14.0, OD11).
+#                 Every stack verify checks comes from scripts/lib/compose-files.sh (dev: compose.yaml
+#                 plus the app's compose.override.yml; prod: compose.base.yml + compose.prod.yml + the layer)
+#   [compose-layout] static: the app is on the 1.14.0 compose layout and keeps it (scripts/lib/compose-layout.sh):
+#                 no docker-compose*.yml left, .oliva-app records the adopted layout, compose.app.yml and
+#                 compose/backend/dev.yml present, Oliva's compose files as Oliva ships them, no COMPOSE_FILE
+#                 in .env. Fix: what each line says, almost always ./oliva init --adopt
 #   [env]         el entorno que Compose resuelve es sano: ningún secreto faltante, placeholder
 #                 o públicamente conocido, ninguno en un archivo trackeado ni en el frontend
 #                 (scripts/lib/env-check.sh). Fix habitual: ./oliva env init
+#                 Since 1.14.0 also, where .env.staging exists, the staging stack: its own secrets and
+#                 key pair (not production's), every app variable set there, its own database
 #   [queue]       messages routed to an asynchronous transport have a worker to consume them
 #                 (profile `queues`), or OLIVA_QUEUE_CONSUMER=external says they are consumed
 #                 elsewhere (scripts/lib/queue-guard.sh). Not to be confused with prod-worker.
@@ -39,6 +50,9 @@
 #   [tests]       `oliva-test` in the dev backend (the contract's Tests hook, since 1.13.0; the
 #                 default's runs PHPUnit, preparing the test database when a test boots the kernel).
 #                 Absent: WARN "no tests declared". Was `phpunit`: OLIVA_VERIFY_SKIP=phpunit still skips it
+#   [names]       X35 (since 1.14.0, scripts/lib/shared-names.sh): on the shared and staging stacks, no other
+#                 project's container answers a name they resolve on data_net/proxy_net. SKIP when this
+#                 machine has no shared network
 #   [conformance] backend=custom only (1.13.0): the ./oliva conformance verdict for the prod image just
 #                 built. PASS conformant, FAIL a mandatory clause failed, WARN not tested for this image
 #
@@ -64,11 +78,22 @@ source "$(dirname "$0")/../lib/env-check.sh"
 source "$(dirname "$0")/../lib/queue-guard.sh"
 source "$(dirname "$0")/../lib/backend-guard.sh"
 source "$(dirname "$0")/../lib/bind-guard.sh"
+source "$(dirname "$0")/../lib/compose-files.sh"
+source "$(dirname "$0")/../lib/layer-guard.sh"
+source "$(dirname "$0")/../lib/compose-layout.sh"
+source "$(dirname "$0")/../lib/shared-names.sh"
 require_repo_root
+# The two stacks verify checks, from the one helper (scripts/lib/compose-files.sh): dev as a bare
+# `docker compose up` resolves it (the app's dev-only file included), and production standalone.
+oliva_compose dev || die "cannot build the dev stack's command"; DEV=("${OLIVA_COMPOSE[@]}")
+oliva_compose prod || die "cannot build the production stack's command"; PROD=("${OLIVA_COMPOSE[@]}")
 [[ -f .env ]] || die "falta .env → ./oliva env init"
 
 SKIP=" ${OLIVA_VERIFY_SKIP:-} "
 [[ "$SKIP" == *" phpunit "* ]] && SKIP+="tests "     # the step's name before 1.13.0
+ONLY="${OLIVA_VERIFY_ONLY:-}"; ONLY=" ${ONLY//,/ } "
+# only_off <name>: OLIVA_VERIFY_ONLY is set and does not name this step (it is then neither run nor listed).
+only_off() { [[ "$ONLY" != "  " && "$ONLY" != *" $1 "* ]]; }
 RESULTS=()
 FAILED=0
 BACKEND_SLOT="$(oliva_slot backend)" || die "fix .oliva-app first."
@@ -79,6 +104,7 @@ CUSTOM_OWN=()
 STEP_WARN=0
 step() {
   local name="$1"; shift
+  only_off "$name" && return 0
   if [[ "$SKIP" == *" $name "* ]]; then RESULTS+=("SKIP  $name"); return 0; fi
   info "[$name]"
   STEP_WARN=0
@@ -88,25 +114,48 @@ step() {
 }
 # A step that reads the default backend (PHP, Symfony, FrankenPHP): skipped, out loud, under a custom one.
 step_default() {
+  only_off "$1" && return 0
   if [[ "$BACKEND_SLOT" == custom ]]; then
     RESULTS+=("SKIP  $1 (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=("$1"); return 0
   fi
   step "$@"
 }
 
-be() { docker compose exec -T backend "$@"; }
+be() { "${DEV[@]}" exec -T backend "$@"; }
 
-do_env()        { env_check full docker compose; }
+# Staging too where it is set up here (.env.staging): until 1.14.0 only deploy-staging.sh checked it, on the
+# host, so a staging on production's secrets (X36) or an app variable it lacked was found at deploy time.
+do_env() {
+  local rc=0
+  env_check full "${DEV[@]}" || rc=1
+  if [[ -f .env.staging ]]; then
+    local -a stg=()
+    echo "staging (.env.staging):"
+    oliva_compose staging -p "$(basename "$PWD")-staging" && stg=("${OLIVA_COMPOSE[@]}")
+    env_check full "${stg[@]}" || rc=1
+  fi
+  return $rc
+}
 # Static, before `up`: an app that routes messages and runs no worker fails every dispatch
 # in dev too (no broker either). Same check the deploys abort on.
 do_queue() {
-  queue_guard docker compose || return 1
-  realtime_guard docker compose || return 1
+  queue_guard "${DEV[@]}" || return 1
+  realtime_guard "${DEV[@]}" || return 1
   echo "queues: nothing routed asynchronously without a consumer (worker or realtime relay)"
 }
 # An app carries the marker written by `./oliva init`. A repo that received Oliva 1.7.0 and
 # has none is still wearing Oliva's identity: say how to fix it. Oliva's own repository is
 # told apart by its project files, which never reach an app. Costs nothing otherwise.
+do_compose_layout() {
+  if compose_layout_guard; then
+    if _cl_is_oliva; then echo "Oliva itself: its compose files are the reference"
+    else echo "on the $OLIVA_COMPOSE_LAYOUT compose layout; Oliva's compose files as Oliva $(cat OLIVA_VERSION) ships them"; fi
+    return 0
+  fi
+  local e; for e in "${CL_ERR[@]}"; do warn "$e"; done
+  return 1
+}
+
 do_app() {
   local f
   if is_app; then
@@ -118,7 +167,7 @@ do_app() {
       || { warn "AGENTS.md does not import the framework guide: its first line must be @docs/oliva/agent-guide.md"; return 1; }
     if [[ "$(oliva_slot backend)" == custom ]]; then
       echo "backend=custom (backend/CONTRACT.md)"
-      backend_card_guard docker compose || return 1
+      backend_card_guard "${DEV[@]}" || return 1
     fi
   elif [[ -e docs/roadmap.md ]]; then
     echo "Oliva itself"
@@ -130,22 +179,22 @@ do_app() {
 # Plus the builds of the dev and prod stacks: every target exists, every `oliva` context is
 # passed (build_guard). The deploys run the same checks before `down`.
 do_backend() {
-  build_guard docker compose || return 1
-  build_guard docker compose -f docker-compose.yml -f docker-compose.prod.yml || return 1
+  build_guard "${DEV[@]}" || return 1
+  build_guard "${PROD[@]}" || return 1
   echo "every build target and build context resolves (dev, prod)"
 }
 do_mounts() {
-  bind_guard docker compose || return 1
-  bind_guard docker compose -f docker-compose.yml -f docker-compose.prod.yml || return 1
+  bind_guard "${DEV[@]}" || return 1
+  bind_guard "${PROD[@]}" || return 1
   echo "every bind-mount source exists (dev, prod)"
 }
-do_up()         { docker compose up -d --build --wait; }
+do_up()         { "${DEV[@]}" up -d --build --wait; }
 # From the gateway container (busybox wget in Oliva's own image): no curl, no shell needed in the
 # backend's image, the same for any backend. Host: localhost, as the healthcheck sends it.
 do_health() {
   local tmp body code ct
   tmp="$(mktemp)"
-  body="$(docker compose exec -T gateway wget -S -q -O - -T 5 --header 'Host: localhost' http://backend/health 2>"$tmp")" || true
+  body="$("${DEV[@]}" exec -T gateway wget -S -q -O - -T 5 --header 'Host: localhost' http://backend/health 2>"$tmp")" || true
   code="$(sed -n 's/^ *HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p' "$tmp" | sed -n '$p')"
   ct="$(sed -n 's/^ *[Cc]ontent-[Tt]ype: *//p' "$tmp" | sed -n '$p' | tr -d '\r')"
   rm -f "$tmp"
@@ -162,7 +211,7 @@ do_health() {
 # GATEWAY_PORT set in .env, so a second app's verify tested the first app's gateway on :80).
 gw_base() {
   local hp
-  hp="$(docker compose port gateway 80 2>/dev/null | sed -n 1p)"
+  hp="$("${DEV[@]}" port gateway 80 2>/dev/null | sed -n 1p)"
   [[ -n "$hp" ]] || { warn "this stack's gateway publishes no port for 80 (is it up?)"; return 1; }
   echo "http://localhost:${hp##*:}"
 }
@@ -186,8 +235,38 @@ do_gateway() {
   [[ -n "$hdr" ]] || { warn "no Content-Security-Policy header through the gateway"; return 1; }
   echo "/gateway-health ok; /health JSON; / HTML; CSP present (this stack's gateway, $base)"
 }
+# The app's compose layer (scripts/lib/layer-guard.sh), dev and production: PASS with what it adds, FAIL on
+# anything a layer may not do, SKIP (set below) when compose.app.yml and compose.override.yml add nothing.
+LAYER_EMPTY=0
+do_layer() {
+  local rc=0 dev prod
+  layer_guard verify dev || rc=1
+  dev="$LG_SUMMARY"; (( LG_WARN )) && STEP_WARN=1
+  # With the dev stack up (after [up], or in CI after its `up --wait`): how the layer's services are doing (OD9-2).
+  [[ -n "$("${DEV[@]}" ps -q 2>/dev/null)" ]] && layer_status "${DEV[@]}"
+  layer_guard verify prod || rc=1
+  prod="$LG_SUMMARY"; (( LG_WARN )) && STEP_WARN=1
+  if (( rc == 0 )) && [[ -z "$dev$prod" ]]; then LAYER_EMPTY=1; return 0; fi
+  (( rc == 0 )) && echo "layer: dev ${dev:-nothing}; prod ${prod:-nothing}"
+  return $rc
+}
+# X35 (lib/shared-names.sh): the shared and staging stacks, where the shared networks exist on this machine
+# (a host, or a dev machine running the simulation); SKIP otherwise, said.
+do_names() {
+  local rc=0 any=0
+  docker network inspect data_net >/dev/null 2>&1 || docker network inspect proxy_net >/dev/null 2>&1 \
+    || { echo "names: no shared network (data_net, proxy_net) on this machine: nothing to collide with"; NAMES_SKIP=1; return 0; }
+  oliva_compose shared -p "$(basename "$PWD")" && { any=1; shared_names_guard verify "${OLIVA_COMPOSE[@]}" || rc=1; }
+  if [[ -f .env.staging ]]; then
+    oliva_compose staging -p "$(basename "$PWD")-staging" && { shared_names_guard verify "${OLIVA_COMPOSE[@]}" || rc=1; }
+  fi
+  (( any )) || rc=1
+  return $rc
+}
 do_worker_mode() {
-  be curl -fsS http://localhost:2019/config/apps/frankenphp | grep -q '"workers":\[{' \
+  local fcfg
+  fcfg="$(be curl -fsS http://localhost:2019/config/apps/frankenphp)" || fcfg=""
+  [[ "$fcfg" == *'"workers":[{'* ]] \
     || { warn "the dev backend runs no FrankenPHP worker (classic mode): is FRANKENPHP_CONFIG set, maybe empty, in .env? Remove it"; return 1; }
   echo "FrankenPHP worker mode on (dev, like production)"
 }
@@ -196,7 +275,7 @@ do_migrations() {
   if [[ "$BACKEND_SLOT" == default ]]; then be bin/console doctrine:migrations:up-to-date; return; fi
   # A custom backend: Oliva cannot read its migrations; the contract's proof is migrate's exit.
   local cid code
-  cid="$(docker compose ps -aq migrate 2>/dev/null)"
+  cid="$("${DEV[@]}" ps -aq migrate 2>/dev/null)"
   [[ -n "$cid" ]] || { warn "migrate has not run in this stack"; return 1; }
   code="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
   [[ "$code" == 0 ]] || { warn "the last migrate run exited $code: docker compose logs migrate"; return 1; }
@@ -220,20 +299,20 @@ do_tests() {
 # Under backend=custom: the ./oliva conformance verdict for the prod image just built.
 do_conformance() {
   local img out rc=0
-  img="$(docker compose -f docker-compose.yml -f docker-compose.prod.yml config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
+  img="$("${PROD[@]}" config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
   [[ -n "$img" ]] || { warn "cannot tell which image is the prod backend's"; return 1; }
   out="$(oliva_conformance_status "$img")" || rc=$?
   echo "$out"
   case $rc in 0) return 0 ;; 2) STEP_WARN=1; return 0 ;; *) return 1 ;; esac
 }
-do_prod_build() { docker compose -f docker-compose.yml -f docker-compose.prod.yml build backend frontend gateway; }
+do_prod_build() { "${PROD[@]}" build backend frontend gateway; }
 # The default: every profile, since its image carries every command a backend-image service can
 # run. A custom backend: the profiles this checkout turns on, like the deploys, since its image only
 # needs the commands of the services it uses (what the card declares; the guards check they match).
 do_gate() {
   local prof=(--profile '*')
   [[ "$BACKEND_SLOT" == custom ]] && prof=()
-  "$(dirname "$0")/../lib/image-gate.sh" docker compose -f docker-compose.yml -f docker-compose.prod.yml "${prof[@]}"
+  "$(dirname "$0")/../lib/image-gate.sh" "${PROD[@]}" "${prof[@]}"
 }
 
 # Tras el prod-build: worker mode tiene que quedar prendido en prod. Dos mitades, las dos
@@ -241,7 +320,7 @@ do_gate() {
 #   worker-image: la imagen hornea el valor (si alguien lo saca del Dockerfile, arranca apagado).
 #   worker-env:   el .env de ESTE checkout no lo pisa a vacío (el CI no ve el .env real).
 do_prod_worker() {
-  local prod=(docker compose -f docker-compose.yml -f docker-compose.prod.yml) rc=0
+  local prod=("${PROD[@]}") rc=0
   guard_worker_image "${prod[@]}" || rc=1
   guard_worker_env "${prod[@]}" || rc=1
   (( rc == 0 )) && echo "worker mode: horneado en la imagen y sin pisar en el env"
@@ -297,9 +376,9 @@ do_mercure() {
   local key pub sub marker gw url
   gw="$(gw_base)/.well-known/mercure" || return 1
   # The hub's own key (it signs and checks), and the URL the backend publishes to, as Compose resolves it.
-  key="$(docker compose exec -T realtime printenv MERCURE_PUBLISHER_JWT_KEY | tr -d '\r')"
+  key="$("${DEV[@]}" exec -T realtime printenv MERCURE_PUBLISHER_JWT_KEY | tr -d '\r')"
   [[ -n "$key" ]] || { warn "MERCURE_PUBLISHER_JWT_KEY is empty in the realtime hub"; return 1; }
-  url="$(docker compose config 2>/dev/null | _ec_service_env backend | awk -F'\t' '$1 == "MERCURE_URL" { print $2 }')"
+  url="$("${DEV[@]}" config 2>/dev/null | _ec_service_env backend | awk -F'\t' '$1 == "MERCURE_URL" { print $2 }')"
   url="${url:-http://realtime/.well-known/mercure}"
   pub="$(jwt "$key" '{"mercure":{"publish":["*"]}}')"
   sub="$(jwt "$key" '{"mercure":{"subscribe":["*"]}}')"
@@ -311,7 +390,7 @@ do_mercure() {
   curl -sN --max-time 5 -H "Authorization: Bearer $sub" "$gw?topic=oliva/verify" > /tmp/v-auth.out &
   curl -sN --max-time 5 "$gw?topic=oliva/verify" > /tmp/v-anon.out &
   sleep 1
-  docker compose exec -T gateway wget -q -O /dev/null -T 5 --header "Authorization: Bearer $pub" \
+  "${DEV[@]}" exec -T gateway wget -q -O /dev/null -T 5 --header "Authorization: Bearer $pub" \
     --post-data "topic=oliva/verify&data=$marker&private=on" "$url" \
     || { wait; warn "the hub refused the publish, or $url did not answer (MERCURE_URL / the hub's key)"; return 1; }
   wait
@@ -320,6 +399,8 @@ do_mercure() {
   echo "publish al hub OK; privado entregado solo al suscriptor con token, por el gateway"
 }
 
+step compose oliva_compose_version_guard
+step compose-layout do_compose_layout
 step env         do_env
 step app         do_app
 step queue       do_queue
@@ -332,18 +413,25 @@ step_default worker-mode do_worker_mode
 step_default dev-cache   do_dev_cache
 step gateway     do_gateway
 # The hub is its own service (profile `realtime`). No hub in this stack, nothing to test.
-if grep -qx realtime <<< "$(docker compose ps --services 2>/dev/null)"; then step mercure do_mercure
-else RESULTS+=("SKIP  mercure (realtime profile off)"); fi
+if grep -qx realtime <<< "$("${DEV[@]}" ps --services 2>/dev/null)"; then step mercure do_mercure
+elif ! only_off mercure; then RESULTS+=("SKIP  mercure (realtime profile off)"); fi
 step migrations  do_migrations
 step_default schema do_schema
 step tests       do_tests
 step prod-build  do_prod_build
 step gate        do_gate
+step layer       do_layer
+(( LAYER_EMPTY )) && RESULTS[-1]="SKIP  layer (compose.app.yml adds nothing)"
+NAMES_SKIP=0
+step names       do_names
+(( NAMES_SKIP )) && RESULTS[-1]="SKIP  names (no shared network on this machine)"
 step_default prod-worker do_prod_worker
-if [[ "$BACKEND_SLOT" == custom ]]; then RESULTS+=("SKIP  ci-build (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
+if only_off ci-build; then :
+elif [[ "$BACKEND_SLOT" == custom ]]; then RESULTS+=("SKIP  ci-build (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
 elif fork_has_extensions; then step ci-build do_ci_build
 else RESULTS+=("SKIP  ci-build (php-extensions.txt vacío)"); fi
 [[ "$BACKEND_SLOT" == custom ]] && step conformance do_conformance
+(( ${#RESULTS[@]} )) || die "OLIVA_VERIFY_ONLY=\"${OLIVA_VERIFY_ONLY:-}\" names no step of verify (the names in brackets at the top of scripts/oliva/verify.sh)"
 
 echo
 echo "── verify: $(basename "$PWD") ──"

@@ -136,14 +136,14 @@ Y le cambia tres cosas:
 ./scripts/deploy-staging.sh
 ```
 
-Hace, en orden: `git pull` (salteable con `SKIP_PULL=1`) → `down` → `up -d --build` con
-los 4 overlays y `--wait` (el servicio `migrate` migra la base de staging antes que nada) →
+Hace, en orden: `git pull` (salteable con `SKIP_PULL=1`) → `down` → `up -d --build` del stack
+`staging` (`./oliva compose-files staging`) y `--wait` (el servicio `migrate` migra la base de staging antes que nada) →
 `oliva-seed` (since 1.12.0: `fixtures:load` with the `staging` group, purge then load).
 
 Para reiniciar con datos frescos sin volver a traer código: `SKIP_PULL=1 ./scripts/deploy-staging.sh`.
 
 Para bajarlo: `./scripts/down-staging.sh`. **Nunca borra volúmenes** (no pasa `-v`), así
-que la DB desechable sobrevive; para purgarla de verdad hay que bajar a mano con `-v`.
+que la DB desechable sobrevive; para purgarla de verdad: `docker compose -p <app>-staging $(./oliva compose-files staging) down -v`.
 
 ### Seeding: Foundry + Doctrine Fixtures
 
@@ -157,20 +157,20 @@ producción sería destructiva — por eso prod no tiene ni el comando (no insta
 
 ### Un gotcha de precedencia que ya costó caro
 
-`docker-compose.prod.yml` hardcodea `environment: APP_ENV=prod`. En Compose,
+`compose.prod.yml` hardcodea `environment: APP_ENV=prod`. En Compose,
 `environment:` > `env_file:` > `ENV` de la imagen — así que ese valor pisaba el
-`.env.staging` **y** el `ENV` del Dockerfile, pese a que `staging.yml` se apila encima.
+`.env.staging` **y** el `ENV` del Dockerfile, pese a que `compose.staging.yml` se apila encima.
 Síntoma real: `fixtures:load` fallaba con "command not defined", porque `prod` no está en
-`bundles.php`. Por eso `docker-compose.staging.yml` fija `environment: [APP_ENV=staging]`
+`bundles.php`. Por eso `compose.staging.yml` fija `environment: [APP_ENV=staging]`
 explícito en backend y scheduler.
 
 Regla general para diagnosticar cualquier env var que no toma el valor esperado: primero
 `docker exec <c> printenv VAR` y `docker compose ... config` (para ver de qué capa sale),
 recién después editar algo.
 
-> `docker-compose.staging.yml` usa `env_file: !override` para **reemplazar** la lista del
+> `compose.staging.yml` usa `env_file: !override` para **reemplazar** la lista del
 > base en vez de concatenarla, de modo que quede `[.env, .env.backend, .env.staging]` y
-> `.env.staging` cargue último. Requiere **Docker Compose ≥ 2.24**.
+> `.env.staging` cargue último. Oliva requires **Docker Compose ≥ 2.26.0** (since 1.14.0).
 
 ---
 

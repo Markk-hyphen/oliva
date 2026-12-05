@@ -57,7 +57,7 @@ guard_worker_env() {
   local cfg
   _ug_backend_custom && return 0
   cfg="$("$@" config backend 2>/dev/null)" || return 0
-  _ug_service_block backend <<<"$cfg" | grep -qE '^ +FRANKENPHP_CONFIG: ""$' || return 0
+  grep -qE '^ +FRANKENPHP_CONFIG: ""$' <<<"$(_ug_service_block backend <<<"$cfg")" || return 0
   cat >&2 <<'EOF'
 
 !! ================================================================
@@ -67,7 +67,7 @@ guard_worker_env() {
 !! Fix: borrar la línea FRANKENPHP_CONFIG= del .env (y de .env.backend
 !! si está) de este host, y volver a deployar.
 !! Si es un opt-out deliberado a modo clásico (environment: de
-!! docker-compose.prod.yml), este aviso es esperado.
+!! compose.prod.yml), este aviso es esperado.
 !! ================================================================
 
 EOF
@@ -101,7 +101,7 @@ guard_dev_ports() {
 guard_worker_image() {
   local img
   _ug_backend_custom && return 0
-  img="$("$@" config backend 2>/dev/null | _ug_service_block backend | awk '$1 == "image:" { print $2; exit }')"
+  img="$("$@" config backend 2>/dev/null | _ug_service_block backend | awk '!f && $1 == "image:" { print $2; f = 1 }')"
   if [[ -z "$img" ]]; then
     echo "!! worker-image: no pude resolver la imagen del backend con este compose" >&2
     return 1
@@ -110,8 +110,11 @@ guard_worker_image() {
     echo "!! worker-image: la imagen $img no existe localmente (¿falta el build?)" >&2
     return 1
   fi
-  docker image inspect "$img" --format '{{range .Config.Env}}{{println .}}{{end}}' \
-    | grep -qx 'FRANKENPHP_CONFIG=import worker.Caddyfile' && return 0
+  # Captured, then matched: `inspect | grep -q` under pipefail can be false although grep
+  # matched (X37).
+  local img_env
+  img_env="$(docker image inspect "$img" --format '{{range .Config.Env}}{{println .}}{{end}}')" || img_env=""
+  grep -qx 'FRANKENPHP_CONFIG=import worker.Caddyfile' <<<"$img_env" && return 0
   echo "!! worker-image: $img NO hornea FRANKENPHP_CONFIG=import worker.Caddyfile" >&2
   echo "!!   worker mode arrancaría APAGADO (ver backend/Dockerfile, stage prod)" >&2
   return 1

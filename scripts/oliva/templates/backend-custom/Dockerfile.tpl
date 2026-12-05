@@ -41,4 +41,4 @@ FROM app AS staging
 
 FROM staging AS dev
 # Development. Give this stage instructions of its own when it needs them (a dev server with
-# hot reload, extra tools). docker-compose.override.yml shows how to mount your source.
+# hot reload, extra tools). compose/backend/dev.yml shows how to mount your source.
