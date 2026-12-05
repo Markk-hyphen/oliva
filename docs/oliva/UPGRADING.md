@@ -620,6 +620,10 @@ None. Nothing here asks anything of an app.
   `frontend/index.html`. Its backend half changed: `backend/public/live.php` is gone, replaced
   by `backend/src/Controller/LiveController.php` at `/api/live`. If you kept the demo, point
   `PUBLISH` in `live.js` at `/api/live` (the merge does it when you had not edited the file).
+  **Removing it means removing `backend/src/Controller/LiveController.php` too** (X45: an
+  app that adopts without this step keeps an unauthenticated `POST /api/live` that publishes to
+  the hub, reachable by anyone, with nothing left calling it). `./oliva init "<name>"` on a new
+  app does this for you; `./oliva init --adopt` does not touch `backend/` and leaves it to you.
 - [merge] `backend/phpunit.dist.xml`: keep the new `KERNEL_CLASS` line if you resolve a conflict
   here. Without it the first test that boots the kernel fails before it runs.
 - [decision] If `./oliva doctor` now says the repo has no `origin` remote, it has no CI and no

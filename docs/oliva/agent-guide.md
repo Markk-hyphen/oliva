@@ -682,6 +682,12 @@ whatever was written in `.env` was ignored, with no error anywhere. Design and r
   Oliva's) in the same commit that adds it to `.env.example`: `NAME SLOT KIND VALUE`. Kind
   `secret` with `gen:hex32` if it can be generated, `secret` with `-` if a person provides it
   (an API key), `plain` if it isn't secret. Then `env init` and `env check` cover it.
+  **A secret shaped as a DSN** (`MAILER_DSN`, `TELEGRAM_DSN`) is still `secret`: no placeholder
+  parses as a real DSN (a production build that warms its cache would break on one), so `env
+  check` accepts `null://…` — Symfony's own no-op transport, Mailer's and Notifier's alike — as
+  the one neutral value a tracked file may hold for it. Declaring it `plain` to dodge the check
+  takes the variable out of every secret protection (the tracked-file scan, the by-value leak
+  search, staging's own secrets): never do that for a credential, even to unblock a build.
 - **`./oliva env init` instead of `cp .env.example .env`**, and again whenever `env check` says
   so. It only touches what is missing, a placeholder or publicly known, and it re-encrypts the
   JWT key when the passphrase changes. Never change `JWT_PASSPHRASE` by hand: the key stays

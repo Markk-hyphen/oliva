@@ -69,6 +69,16 @@ oliva_is_public() {
 }
 oliva_is_placeholder() { [[ "$1" =~ ^(your_|generate_with_|changeme) || "$1" =~ _here$ || "$1" =~ ^\<.*\>$ ]]; }
 
+# X40 (measured 2026-12-05): a secret shaped as a DSN (MAILER_DSN, TELEGRAM_DSN) has no value that
+# satisfies both checks that touch a TRACKED file: a placeholder like "your_mailer_dsn_here" is not
+# a valid DSN, and Symfony parses it when a production image warms its cache at build time, so the
+# build breaks; a real DSN is a real secret, which a tracked file must never hold. Symfony's null
+# transports (Mailer and Notifier both ship one) parse fine and carry no credential by construction,
+# so `null://...` is accepted here as neutral — but ONLY for this one check (a tracked file's value):
+# `oliva_is_placeholder` itself stays as it was, so a real `.env` secret deliberately set to
+# `null://...` (a person opting a DSN out, e.g. no Telegram bot in dev) is never flagged as missing.
+oliva_is_neutral_dsn() { [[ "$1" =~ ^null:// ]]; }
+
 # oliva_unhealthy <value> <was|is> → prints why and returns 0 if it can't stand as a secret.
 oliva_unhealthy() {
   local verb="${2:-is}"
@@ -882,6 +892,7 @@ env_check() {
         [[ -z "$val" ]] && continue
         oliva_is_placeholder "$val" && continue
         oliva_is_public "$val" && continue
+        oliva_is_neutral_dsn "$val" && continue
         global_err+=("$name has a real value in $f, which is tracked by git → move it to .env (gitignored), leave a placeholder there, and rotate it if it was ever pushed")
         errors=1
       done <<< "$rows"
