@@ -1602,3 +1602,23 @@ Phase 2 (realtime hub, target 1.10.0) starts at the runbook's step 1 and must de
 - **Found during execution, not foreseen:** N7–N17 (git pairs the old override unpredictably, tags cannot locate Oliva at an app's version, the identity half of `--adopt` committed untracked files…); X37 (`| grep -q` under pipefail, hit three times while writing the phase); `./oliva compose-files --files` exited 1 on every stack; the guide's first PDF example was wrong (a variable in `.env` already reaches Oliva's services); two live suites stale since step 6; **`./oliva env check` exited 1 printing nothing with realtime on** (step 6's code, hidden because every other caller runs it out of `set -e`'s reach; fixed twice, tested as people run it); a suite that could not birth its app from a clean tree; X38.
 - **Decided against:** a short cut for an empty layer in `doctor` (0.4 s; a wrong "empty" would hide a layer silently).
 - **Not done here:** the push of `main` and `release` (the maintainer's call); a real host (none): a layer service with real traffic behind the edge, X35 with several real apps; per-project shared networks (the `oliva-shared-infra` kit); X38.
+
+## [scaffolding · planning] four states per slot, the kind mechanism and the sync hand-off, planned (runbook)
+**Hash:** this commit
+**Branch:** `main`
+**Date:** 2026-12-05
+
+### Changes
+| File | Type | Description |
+|---|---|---|
+| `docs/roadmap/epics/E-official-services-runbook.md` | new | The runbook of the scaffolding: 1.14.2 (P1 sync hand-off, P2 `deps.sh` by slot state and the `die`-in-`$(…)` class, P3 release) and 1.15.0 (step 0 OM7–OM13, phases A state model, B absent, C kind mechanism with a test kind, D FastAPI to the contract, E its net, F `./oliva slot`, G CI/docs/release). Findings H1–H6, rules C1–C10, measurements OM1–OM6, risks N1–N13, the sensitive-points table with a 💥 per row, open questions Q1–Q6 each with where it came from, what it blocks and the recommendation. |
+| `docs/roadmap/epics/E-official-services.md` | modified | Status; the maintainer's scope (absent designed from the first line, gateway not absentable); decisions OS8–OS11. |
+| `agent-commits.md` | modified | This entry. |
+
+### Why
+- *Scope (the maintainer):* scaffolding offers at birth what Oliva offers today, every service replaceable and able to be absent; a state model designed without absent would be reworked in every reader, the sync, the compose assembly and every guard.
+- *OS8, kinds materialized:* the `release` branch carries Symfony in `backend/` (H5), so an official kind cannot travel by the merge; a manifest per file class with `git merge-file` is deterministic (no rename guessing, #57) and grows N+M. Discarded: a branch per combination (N×M, untested), an overlay branch per kind (rename detection).
+- *OS9, the hand-off in 1.14.2 alone:* #55 made every change to the sync's own logic arrive one hop late (it cost 1.13.2 and phase D's manual `init --adopt`); the code that hands off must be in the apps before the hop that needs it. Only on `start` (N13: `doctor` calls `check` every session).
+- **Measured while planning, not assumed (Compose 2.26.0, git 2.43):** `include` interpolates variables (not used: the state would live in the untracked `.env`); a `depends_on` on an undefined service invalidates the project even with `required: false` and under `--profile '*'` (every `down`/deploy), hence joints; nested include paths resolve against the including file (a root-relative path worked only from the root); `merge-file` keeps the current mode; conflicts seeded in the index behave as git's own (rerere records them). `deps.sh` in a custom app (H3): `update` dies with a false "constraints without a ceiling" message.
+- **Corrected during the writing (re-check pass):** hand-off on `check` removed (N13); `→ migrate` edges are joints; overlapping slot paths (N11); `init` recreating an absent frontend from templates (N12).
+- **Not done here:** nothing built; Q1–Q6 unanswered; OM7–OM13 to measure in step 0.

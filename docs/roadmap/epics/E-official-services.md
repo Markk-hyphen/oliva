@@ -1,9 +1,10 @@
 # Epic — Official services: more than one supported kind per slot
 
-> **Status:** draft (2026-11-27); phase 0 step 0 analysed (2026-12-05: OS3 resolved — FastAPI
-> first, by the maintainer's own need, not a community signal that does not exist yet; OS6–OS7,
-> the generic-mechanism risk below). Nothing built yet. Next session: phase 0 measurement
-> against a real FastAPI scaffold, in the method of the backend-slot epic. · **Origin:** the
+> **Status:** planned (2026-12-05). Scope widened to the whole scaffolding (roadmap item 3): four
+> states per slot — default, official kind, custom, absent — chosen at birth (OS10). Decisions
+> OS6–OS11 taken; the runbook is [`E-official-services-runbook.md`](E-official-services-runbook.md)
+> (1.14.2: the sync hand-off; 1.15.0: the state model, absent slots, the kind mechanism, FastAPI).
+> Nothing built yet. Next: 1.14.2, step P1. · **Origin:** the
 > backend-slot epic's phase C, which made every slot declared and tested from outside, and the
 > maintainer's question that followed: now that nothing depends on anything, can Oliva offer more
 > than one robust backend and frontend?
@@ -140,6 +141,24 @@ calling it generic.
 |---|---|
 | OS6 | **Order resolved:** FastAPI first, as a backend kind. Not from a community signal — Oliva has no external users to read one from yet — but from the maintainer's own judgement of what is worth building and proving the mechanism with. OS3's "analysed against what the community needs" is superseded for this round; revisit if Oliva ever has outside users to read a real signal from. |
 | OS7 | **The kind mechanism is built on the two-tier split above:** the state format, the optional-hooks model and the card-file pattern are generalized now, for both slots, informed by the backend/frontend asymmetry already visible without a frontend kind; same-origin assets, the frontend's signals clause and anything else frontend-specific are explicitly left to the first real frontend kind's own phase 0, not guessed at here. |
+
+## Scope and decisions for the scaffolding (the maintainer's, 2026-12-05)
+
+**Scope.** Scaffolding offers, at birth, what Oliva offers today: several services, each replaceable
+and each able to be absent; the app chooses which to integrate. Absent is designed with the state
+model from the first line, not after it: a model built without it would be reworked everywhere it is
+read (the marker's readers, the sync's slot rule, the compose assembly, every guard).
+
+| # | Decision |
+|---|---|
+| OS8 | **Kinds travel materialized.** Sources in `scripts/oliva/kinds/<slot>/<kind>/` with a manifest classing each file (`owned`, `shared`, `app`, `lock`); birth copies them into the slot; every sync applies the kind's difference between the app's previous version and the new one, by class, with 3-way merges (`git merge-file`) whose conflicts are seeded in git's index (measured: `UU`, commit refused, rerere records them). Why: deterministic (the manifest says what moved; no rename guessing, #57), grows as N+M, reviewed as code on `main`. Discarded: a `release` branch per combination (N×M untested branches) and an overlay branch per kind (git's rename detection) |
+| OS9 | **The sync hands off to the destination's engine** (`sync.sh start` only), released alone as 1.14.2: #55 made every change to the sync's own logic arrive one hop late, and cost 1.13.2 and phase D's manual `init --adopt` step |
+| OS10 | **Four states per slot** (`default`, an official kind by name, `custom`, `absent`), designed together. **The gateway is not absentable**: it is the only published port and what makes one origin |
+| OS11 | **Build order:** the state model, then absent for every slot, then kinds (FastAPI). Release split decided by size, never by cutting the design |
+
+Findings H1–H6, the combination rules C1–C10, measurements OM1–OM6 (Compose `include` and
+`depends_on` semantics on 2.26.0, `git merge-file` and seeded conflicts) and the open questions Q1–Q6
+are in the runbook.
 
 ## Open questions (next session)
 
