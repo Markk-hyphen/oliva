@@ -28,6 +28,24 @@ require_clean_tree() {
     || die "hay cambios sin commitear en archivos versionados. Commitealos o stasheálos antes."
 }
 
+# X43 (measured 2026-12-05): a tree with root-owned files (dev ran as root before 1.8.0) aborts
+# `git merge` HALFWAY through, with "Permission denied" writing one of them — leaving dozens of
+# untracked files in the working tree but NO MERGE_HEAD (git never recorded the merge as in
+# progress), a confusing state for anyone who doesn't already know the cause. Catching it before
+# the merge starts means the merge never gets to abort this way. `node_modules` is pruned: npm
+# routinely leaves root-owned files there too, but it is never part of a merge (gitignored).
+require_writable_tree() {
+  local -a offenders
+  mapfile -t offenders < <(find backend frontend -path '*/node_modules' -prune -o ! -writable -print 2>/dev/null)
+  (( ${#offenders[@]} == 0 )) && return 0
+  die "$(printf '%s\n' \
+    "${#offenders[@]} archivo(s) no son escribibles (root-owned, de cuando dev corría como root antes de Oliva 1.8.0):" \
+    "  ${offenders[0]}$( (( ${#offenders[@]} > 1 )) && echo " (y $(( ${#offenders[@]} - 1 )) más)" )" \
+    "Un merge con esto en el medio aborta a mitad de camino (deja archivos sin trackear, sin MERGE_HEAD)." \
+    "Fix antes de syncear:" \
+    "  docker run --rm -v \"\$PWD/backend:/b\" alpine chown -R $(id -u):$(id -g) /b/config /b/migrations /b/src /b/tests /b/var")"
+}
+
 # Oliva's own project files: never reach an app (release.sh removes them from `release`).
 project_paths() { grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt 2>/dev/null || true; }
 

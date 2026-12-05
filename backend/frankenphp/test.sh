@@ -11,8 +11,11 @@
 set -eu
 cd /app
 if grep -rqsE 'KernelTestCase|WebTestCase|ApiTestCase' tests; then
-  bin/console --env=test --no-interaction doctrine:database:create --if-not-exists --quiet
-  bin/console --env=test --no-interaction doctrine:migrations:migrate --allow-no-migration --quiet
+  # X41 (measured 2026-12-05): `--quiet` hid the real cause of a failure here (a Postgres collation
+  # drift, X42) behind a bare, unexplained FAIL — only a WARNING reached the log, no error. Without
+  # it, a failure prints what actually broke.
+  bin/console --env=test --no-interaction doctrine:database:create --if-not-exists
+  bin/console --env=test --no-interaction doctrine:migrations:migrate --allow-no-migration
   echo "oliva-test: test database ready (created if missing, migrations applied)"
 fi
 # Dev runs as the host's user and /app is the image's (root): PHPUnit could not create its
