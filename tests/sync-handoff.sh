@@ -10,7 +10,9 @@
 # Needs the tag v1.14.1. No docker. Exit 0 every assertion held, 1 otherwise. Oliva's own test.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 mkdir -p "$WORK"; WORK="$(cd "$WORK" && pwd -P)"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 # The hand-off's temporary directories land here, so "nothing left behind" is checkable.

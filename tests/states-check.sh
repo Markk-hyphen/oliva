@@ -10,7 +10,9 @@
 # Exit 0 every assertion held, 1 otherwise. Oliva's own test: a project path, never in an app.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 FAILS=0
 ok()  { echo "   PASS  $*"; }
@@ -31,7 +33,7 @@ cleanup() {
   ids="$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -E "^states-[dc]$RUN(-staging)?-")"; [[ -n "$ids" ]] && docker rmi $ids >/dev/null 2>&1
   return 0
 }
-trap cleanup EXIT
+trap 'r=$?; cleanup; oliva_test_src_check "$r"' EXIT
 
 cutapp() {
   local dir="$WORK/$1"

@@ -15,7 +15,9 @@
 #   tests/slot-ownership.sh [workdir]      about 2 minutes, no image built
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME OLIVA_STACK
 FAILS=0

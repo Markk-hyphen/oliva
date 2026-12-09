@@ -16,7 +16,9 @@ set -uo pipefail
 # first branch run). This suite's apps are named by their -p only.
 unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES OLIVA_STACK
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 FAILS=0
 ok()  { echo "   PASS  $*"; }

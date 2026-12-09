@@ -20,7 +20,9 @@
 # Exit 0 every assertion held, 1 otherwise. Oliva's own test: a project path, never in an app.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-W="${1:-$(mktemp -d)}"; mkdir -p "$W"; W="$(cd "$W" && pwd -P)"
+source "$SRC/tests/lib/workdir.sh"
+W="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME OLIVA_STACK
 FAILS=0; ok() { echo "   PASS  $*"; }; bad() { echo "   FAIL  $*"; FAILS=$((FAILS + 1)); }

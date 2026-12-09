@@ -24,7 +24,9 @@
 # might be on this host) and removes everything it made on exit.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME OLIVA_STACK
 FAILS=0
@@ -55,7 +57,7 @@ cleanup() {
   [[ -z "$left" ]] || echo "!! cleanup left behind: $left" >&2
   true
 }
-trap cleanup EXIT
+trap 'r=$?; cleanup; oliva_test_src_check "$r"' EXIT
 
 knob() { sed -i "/^$1=/d" "$A/.env"; [[ $# -lt 2 ]] || echo "$1=$2" >> "$A/.env"; }
 health() { docker run --rm --network proxy_net --entrypoint curl lylive-backend:prod -s --max-time 5 "http://$1-gateway/health" 2>/dev/null || echo "NO ANSWER"; }

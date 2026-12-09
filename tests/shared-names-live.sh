@@ -16,7 +16,9 @@
 #   tests/shared-names-live.sh [workdir]
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset CI COMPOSE_PROFILES COMPOSE_FILE COMPOSE_PROJECT_NAME
 FAILS=0
@@ -58,7 +60,7 @@ Y
 unproj() { docker compose -p "$1" -f "$WORK/$1.yml" down -t 0 >/dev/null 2>&1; }
 PROJS="infra other1 other2 old190 infra2 intr p-prod p-stg infra-alt"
 cleanup() { for p in $PROJS; do unproj "$p"; done; docker rm -f x35lone >/dev/null 2>&1; for n in $created; do docker network rm "$n" >/dev/null 2>&1; done; }
-trap cleanup EXIT
+trap 'r=$?; cleanup; oliva_test_src_check "$r"' EXIT
 g() { ( cd "$d" && source scripts/lib/compose-files.sh && source scripts/lib/shared-names.sh \
         && oliva_compose "$2" -p "$1" && shared_names_guard "${3:-deploy}" "${OLIVA_COMPOSE[@]}" ) > "$OUT" 2>&1; RC=$?; }
 

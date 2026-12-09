@@ -13,7 +13,9 @@
 #   tests/ci-helpers.sh [workdir]
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset CI COMPOSE_PROFILES COMPOSE_FILE COMPOSE_PROJECT_NAME OLIVA_STACK GITHUB_OUTPUT
 FAILS=0
@@ -40,9 +42,10 @@ d="$(cutapp "$APPN")"; ( cd "$d" && ./oliva init "Ci App" >/dev/null 2>&1 && ./o
   && sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgresql://s:ci-helpers-stg@postgres:5432/s_db|' .env.staging )
 # A broken OLIVA_VERIFY_ONLY runs the whole verify, `up` included (a mutant did, and left a stack on :80 and :5432
 # after its directory was gone): whatever this suite starts goes down with it, by project label.
-trap 'ids="$(docker ps -aq --filter "label=com.docker.compose.project=$APPN")"; [[ -n "$ids" ]] && docker rm -f $ids >/dev/null
+trap 'r=$?; ids="$(docker ps -aq --filter "label=com.docker.compose.project=$APPN")"; [[ -n "$ids" ]] && docker rm -f $ids >/dev/null
       docker volume ls -q --filter "label=com.docker.compose.project=$APPN" | xargs -r docker volume rm >/dev/null 2>&1
-      docker network ls -q --filter "label=com.docker.compose.project=$APPN" | xargs -r docker network rm >/dev/null 2>&1' EXIT
+      docker network ls -q --filter "label=com.docker.compose.project=$APPN" | xargs -r docker network rm >/dev/null 2>&1
+      oliva_test_src_check "$r"' EXIT
 layer()    { printf '%s\n' "$2" > "$1/compose.app.yml"; }
 override() { printf '%s\n' "$2" > "$1/compose.override.yml"; }
 restore()  { ( cd "$1" && git checkout -q compose.app.yml ); rm -f "$1/compose.override.yml"; }

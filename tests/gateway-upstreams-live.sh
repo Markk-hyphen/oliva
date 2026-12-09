@@ -17,7 +17,9 @@
 # infra might be on this host) and removes everything it made on exit.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset GATEWAY_BACKEND_UPSTREAM GATEWAY_REALTIME_UPSTREAM GATEWAY_FRONTEND_UPSTREAM COMPOSE_PROFILES \
       STAGING_GATEWAY_BACKEND_UPSTREAM STAGING_GATEWAY_REALTIME_UPSTREAM STAGING_GATEWAY_FRONTEND_UPSTREAM
@@ -47,7 +49,7 @@ cleanup() {
   [[ -z "$left" ]] || echo "!! cleanup left behind: $left" >&2
   true
 }
-trap cleanup EXIT
+trap 'r=$?; cleanup; oliva_test_src_check "$r"' EXIT
 
 knob() { sed -i "/^$1=/d" "$A/.env"; [[ $# -lt 2 ]] || echo "$1=$2" >> "$A/.env"; }
 # get <network> <url> [curl args…]: a request from a container on that network (the backend image has curl)
