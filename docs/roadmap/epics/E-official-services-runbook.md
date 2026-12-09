@@ -16,7 +16,7 @@ keeps honouring it on every sync.
 **State (2026-12-09):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
 after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-A, step A3 (A0–A2 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+B, step B1 (phase A done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -888,3 +888,36 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   adopt-layout (59), deps-slot (23), layer-guard (77), env-secrets (90), verify-slot (72, docker). Shellcheck
   (docker image; it is not installed on this host, so A1's "clean" is re-proven here): no warning that `main`
   does not already have. actionlint: no new finding. CI on GitHub: run 48367815299, 16 jobs green (the custom-backend control included).
+- **A3 — the rules** (`feat/scaffolding`, 2026-12-09). `oliva_states_check` in the reader: the marker
+  (C9, C10, and C1 through the data: the gateway has one state), then C2–C7 over the capabilities; C8 stays a
+  birth check (`--demo` is not in the marker; `init` already refuses it with `custom`). Called by doctor (the
+  app line: `slots: …` or the refusals), verify (first step `states`; red stops verify, and it runs even when
+  `OLIVA_VERIFY_ONLY` leaves it out), both deploys before the compose layout and `down` (`DEPLOY ABORTED: the
+  slots…`), and CI's slot step (refusal → `::error`, notice → `::notice`). Messages name the evidence and the
+  fix, never a rule number (OS15). **Found while measuring, fixed:** since A1 the reader accepted states no
+  tool runs (`database=absent` → valid, while the dev stack still started `database`, silently). Now
+  `slot-states.txt` lists them as `pending` and they are refused ("knows the state but does not run it yet");
+  phase B removes each line as the state lands. A rule whose only fix is a pending state (a custom card's
+  `Uses queues: no` with the queue slot present) is announced, not refused, and becomes a refusal by itself
+  when the line goes. C6 has a capability of its own, `publishes-through-database` (the default: yes; custom:
+  no; a kind: its `kind.txt`). The check loads the card reader itself: without it a custom card's `no` would
+  read as "not declared" and pass. verify read the backend's state before its first step and died there on a
+  typo; it now reads it after `states`. Proof: `tests/slot-state.sh` (+25: every pending state, each rule
+  with phase B simulated, custom yes/no/pending, a kind as evidence, no rule number in any message) and
+  `tests/states-check.sh` (new, 50, ~1 min, docker): apps born from the tree, each broken marker alone
+  (pending, typo, duplicate, unknown slot, gateway absent, both absent, tied slots, no database, realtime
+  through a table, custom queue, custom cron) red in doctor, verify (first step, stopped), `deploy.sh` and
+  `deploy-staging.sh` (before the compose layout and the build); a sentinel service of the project still
+  running after the refused deploys, **with a control** (a `down` of the project removes it). The first
+  sentinel (`docker run` with hand-made labels) was not something `down` removes: the control caught it, and
+  the leftover then made the project guard refuse the next run; the sentinel is now a compose service, and
+  the test removes whatever carries its run's names. Both added to CI (`compose-ends`). 💥 product, each alone,
+  each red: the pending gate off; C2, C3, C4, C6 off; C5/C7 never refusing; the announcement refusing; the card
+  reader not loaded; C6 repeating C4's fix; a card's `pending` read as no; the queue left out of the loop.
+  Without the explicit marker check it stays green: `oliva_states` checks first and an empty read stops,
+  a second barrier; with both removed a typo passes and the test is red. 💥 wiring, each red: either deploy
+  without the check (and then the deploy really built and started the stack with `database=absent`: the
+  risk, measured), verify without the step or going on after it, doctor on the marker check only. The three
+  real apps' markers (copies): valid, silent. No compose file changed (`config` identical by construction).
+  Not done: doctor/verify on synced copies of the three apps (they are on 1.14.x; deferred to B1, where
+  compose changes and that proof matters). Battery green: slot-state (63), states-check (50), sync-slot-rule (48), sync-handoff (30), slot-ownership (29), init-custom (38), custom-guards (37), compose-layout (66), adopt-layout (59), deps-slot (23), layer-guard (77), env-secrets (90), verify-slot (72). Shellcheck: nothing new vs `main`.
