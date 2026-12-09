@@ -22,6 +22,7 @@ set -euo pipefail
 # a hand-off (see sync_handoff). Oliva's data files are read from it, never from the app's tree (N1).
 OLIVA_DATA_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 source "$(dirname "$0")/lib.sh"
+source "$(dirname "$0")/../lib/slot-state.sh"   # the marker's one reader (scaffolding A1)
 source "$(dirname "$0")/../lib/upgrade-guards.sh"
 require_repo_root
 
@@ -121,7 +122,7 @@ slot_paths_custom() {   # <slot>\t<path>, for every slot this app replaced
   local slot path
   while read -r slot path; do
     [[ -z "$slot" || "$slot" == \#* ]] && continue
-    [[ "$(oliva_slot "$slot")" == custom ]] && printf '%s\t%s\n' "$slot" "$path"
+    slot_owned_by_app "$slot" && printf '%s\t%s\n' "$slot" "$path"
   done < <( { [[ -n "$SLOT_REF" ]] && git show "$SLOT_REF:$OLIVA_SLOT_PATHS" 2>/dev/null; } || cat "$(oliva_data_file "$OLIVA_SLOT_PATHS")" 2>/dev/null)
   # X33 (1.13.2): without this the loop's status is its last `[[ … ]]`, false in a default app, and
   # `rows="$(slot_paths_custom)"` killed the sync under `set -e` right after the merge, silently.
@@ -137,7 +138,7 @@ in_custom_slot() {      # in_custom_slot <file> → 0 when a replaced slot owns 
 apply_slot_rule() {
   local pre="$1" ref="$2" base slot path f added changed shown=0 rows
   SLOT_REF="$ref"
-  oliva_slot_states >/dev/null || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
+  oliva_marker_check || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
   rows="$(slot_paths_custom)"
   [[ -n "$rows" ]] || return 0
   base="$(git merge-base "$pre" "$ref")"
@@ -216,7 +217,7 @@ sync_handoff() {            # returns when this engine merges; otherwise execs t
 # never hidden: the app sees what changed and that it is not for it.
 upgrade_notes() {
   local ref="$1" since="$2"
-  git show "$ref:docs/oliva/UPGRADING.md" 2>/dev/null | awk -v since="$since" -v slots=" $(oliva_slot_states 2>/dev/null) " '
+  git show "$ref:docs/oliva/UPGRADING.md" 2>/dev/null | awk -v since="$since" -v slots=" $(oliva_states | paste -sd' ') " '
     /^## [0-9]+\.[0-9]+\.[0-9]+/ { ver=$2; printing = (ver != since); if (ver == since) exit }
     printing && /^- \[[^]]*slot: *[a-z-]+=[a-z]+/ {
       sl = $0; sub(/^.*slot: */, "", sl); sub(/[],].*$/, "", sl)
@@ -269,7 +270,7 @@ cmd_start() {
   require_writable_tree
   # Before anything is merged: a slot state Oliva cannot read would leave the slot rule unable to
   # tell what is the app's, halfway through a merge.
-  oliva_slot_states >/dev/null || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
+  oliva_marker_check || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
   local ref="${1:-$UP}" mine theirs branch pre
   mine="$(local_oliva_version)"; theirs="$(upstream_version "$ref")"
   (( $(git rev-list --count HEAD.."$ref") > 0 )) || { info "nada para traer: ya incluye $ref."; return 0; }
@@ -401,8 +402,8 @@ cmd_locks() {
   base="$(git merge-base "$ours" "$theirs")"
 
   local php=1 bstate
-  bstate="$(oliva_slot backend)" || die "fix .oliva-app first."
-  [[ "$bstate" == custom ]] && php=0
+  bstate="$(oliva_state backend)" || die "fix .oliva-app first."
+  slot_is_oliva_default backend || php=0
   for manifest in backend/composer.json frontend/package.json; do
     [[ -f "$manifest" ]] || continue
     grep -qE '^(<<<<<<<|>>>>>>>)' "$manifest" && die "$manifest tiene marcadores de conflicto: resolvelo primero."
@@ -411,7 +412,7 @@ cmd_locks() {
 
   # composer
   if (( ! php )); then
-    info "SKIP composer (backend=custom: backend/ is this app's, its dependencies are its own)"
+    info "SKIP composer (backend=$bstate: not Oliva's PHP, its dependencies are its own)"
   elif ! git diff --quiet "$base" "$theirs" -- backend/composer.lock backend/composer.json \
      || grep -qE '^(<<<<<<<|>>>>>>>)' backend/composer.lock; then
     local pkgs
