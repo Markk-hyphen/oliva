@@ -221,8 +221,11 @@ upgrade_notes() {
   # Captured first: awk stops at the local version's section, and a `git show | awk` cut short is a SIGPIPE
   # that pipefail turns into a dead sync (exit 141, measured on CI with the 92 KB UPGRADING.md of 1.15.0).
   doc="$(git show "$ref:docs/oliva/UPGRADING.md" 2>/dev/null)" || return 0
+  local older; older="$(git show "$ref:docs/oliva/UPGRADING-archive.md" 2>/dev/null)" || older=""   # 1.15.0 on; a ref before has none
+  doc+=$'\n'"$older"
   awk -v since="$since" -v slots=" $(oliva_states | paste -sd' ') " '
     function newer(a, b,   x, y, i) { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 } return 0 }
+    /^# / { printing = 0 }                                     # the title of a file (the archive follows): never a note
     /^## [0-9]+\.[0-9]+\.[0-9]+/ { printing = newer($2, since) }
     printing && /^- \[[^]]*slot: *[a-z-]+=[a-z]+/ {
       sl = $0; sub(/^.*slot: */, "", sl); sub(/[],].*$/, "", sl)

@@ -157,7 +157,8 @@ oliva_acked_version() {
 # (y >= OLIVA_TAGGED_SINCE), cuyo lugar está en $1 (ej. "host" o "local host decisión").
 # Lee UPGRADING.md de git, no del disco: en el host deploy.sh borra docs/ del working tree.
 pending_upgrade_actions() {
-  git show HEAD:docs/oliva/UPGRADING.md 2>/dev/null | awk \
+  # The sections before 1.12.0 moved to their own file in 1.15.0: an app acknowledged that far back still sees them.
+  { git show HEAD:docs/oliva/UPGRADING.md; git show HEAD:docs/oliva/UPGRADING-archive.md || true; } 2>/dev/null | awk \
     -v acked="$(oliva_acked_version)" -v cur="$(_ug_current_version)" \
     -v floor="$OLIVA_TAGGED_SINCE" -v places=" $1 " -v slots=" $(oliva_states | paste -sd' ') " '
     function vnum(v,  a) { split(v, a, "."); return a[1] * 1000000 + a[2] * 1000 + a[3] }

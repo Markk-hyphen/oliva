@@ -232,7 +232,11 @@ for kind in "" custom; do
 done
 # 💥 N14: an app on 1.14.1 syncs straight to 1.15.0: its own engine merges (no hand-off), nothing renders.
 crossapp x141 v1.14.1 || bad "birth at v1.14.1 failed"
-synced x141
+synced x141; rc=$?
+# The old engine must have MERGED (rc 0, 1.15.0's files here): before 1.15.0 split UPGRADING.md, it died of
+# SIGPIPE with a recent git before merging (X46), and the checks below passed on an app still on 1.14.1.
+[[ $rc == 0 ]] && [[ "$(cat "$W/x141/OLIVA_VERSION")" == 1.15.0 && -f "$W/x141/compose.base.yml" ]] \
+  && ok "N14: 1.14.1's own engine merged 1.15.0 (rc 0), with any git" || { bad "N14: the 1.14.1 engine's sync: rc $rc, OLIVA_VERSION $(cat "$W/x141/OLIVA_VERSION")"; tail -4 "$W/x141.sync" | sed 's/^/        /'; }
 grep -q "compose_layout=1.14.0" "$W/x141/.oliva-app" && [[ ! -f "$W/x141/compose.state.yml" ]] && ok "💥 N14 control: 1.14.1's engine leaves the layout at 1.14.0, no state file" || bad "N14: the old engine rendered (the case proves nothing)"
 out="$( cd "$W/x141" && bash scripts/lib/compose-layout.sh 2>&1 )"; rc=$?
 (( rc != 0 )) && grep -q "init --adopt" <<< "$out" && ok "💥 N14: the guard is red and names ./oliva init --adopt" || bad "N14: guard rc $rc: $out"

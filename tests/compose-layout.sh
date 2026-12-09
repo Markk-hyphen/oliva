@@ -52,7 +52,7 @@ sed -i 's|          files: \${{ steps.files.outputs.files }}|          files: \|
 check "💥 a bake files: list written by hand in ci.yml: caught" 'grep -q "^            compose.base.yml$" "$d/.github/workflows/ci.yml" && [[ -n "$(drift "$d")" ]]'
 
 # ── What people read (step 8): no old file name and no hand-written list ─────────────────────────
-# docs/oliva (UPGRADING.md's older sections describe their own versions: left out), the README, the
+# docs/oliva (UPGRADING.md and its archive: older sections describe their own versions, left out), the README, the
 # init templates and the app's files Oliva ships. An old name is allowed only on a line that says it is
 # the pre-1.14.0 layout. A compose file list there is a command a person copies: `$(./oliva compose-files
 # <stack>)` instead.
@@ -60,12 +60,12 @@ readers() {   # readers <root>: the offending lines
   local root="$1"
   ( cd "$root" && {
       grep -rnE '(docker-)compose[A-Za-z0-9._-]*\.ya?ml' docs/oliva README.md scripts/oliva/templates compose.app.yml env.manifest .env.example 2>/dev/null \
-        | grep -v '^docs/oliva/UPGRADING.md:' | grep -vE '1\.14\.0'
+        | grep -vE '^docs/oliva/UPGRADING(-archive)?.md:' | grep -vE '1\.14\.0'
       # The 1.14 overlays, gone in 1.15.0 (split by slot and level): allowed on a line naming the version.
       grep -rnE 'compose\.(prod|staging|shared-infra)\.yml' docs/oliva README.md scripts/oliva/templates compose.app.yml env.manifest .env.example backend/docs 2>/dev/null \
-        | grep -v '^docs/oliva/UPGRADING.md:' | grep -vE '(before|until) 1\.15\.0|1\.14\.[0-9]'
+        | grep -vE '^docs/oliva/UPGRADING(-archive)?.md:' | grep -vE '(before|until) 1\.15\.0|1\.14\.[0-9]'
       grep -rnE -- '-f[[:space:]]+"?(\./)?(docker-)?compose[A-Za-z0-9._/-]*\.ya?ml' docs/oliva README.md scripts/oliva/templates 2>/dev/null \
-        | grep -v '^docs/oliva/UPGRADING.md:'
+        | grep -vE '^docs/oliva/UPGRADING(-archive)?.md:'
     } )
 }
 echo "── what people read: the current file names, commands from the helper"
