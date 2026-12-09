@@ -36,11 +36,11 @@ require_repo_root
 # (PHP): ok" (a green for a layer that never ran), `update` died on a missing FROM. The images (Trivy), the
 # frontend and the actions are every app's. Asked lazily: `due` (doctor, every session) needs no slot.
 php_backend() {
-  local st
-  st="$(oliva_slot backend)" || die "fix .oliva-app first: deps cannot tell whose backend this is."
-  [[ "$st" == default ]]
+  oliva_state backend >/dev/null || die "fix .oliva-app first: deps cannot tell whose backend this is."
+  slot_is_oliva_default backend
 }
-SKIP_PHP="SKIP (backend=custom: outside Oliva's net)"
+# The SKIP line names the state; computed where it is printed (php_backend may have run in a subshell).
+skip_php() { echo "SKIP (backend=$(oliva_state backend): outside Oliva's net)"; }
 
 DUE_DAYS="${OLIVA_DEPS_DUE_DAYS:-45}"
 AUDIT_DUE_DAYS="${OLIVA_AUDIT_DUE_DAYS:-7}"   # CVEs se mueven más rápido que el ciclo de frescura
@@ -223,7 +223,7 @@ report_eol() {
     if [[ -n "$php" ]]; then eol_line php "$php"; else warn "EOL: could not read PHP's version from backend/Dockerfile's FROM"; fi
     if [[ -n "$sf" ]]; then eol_line symfony "$sf"; else warn "EOL: could not read extra.symfony.require from backend/composer.json"; fi
   else
-    echo "   php, symfony: $SKIP_PHP"
+    echo "   php, symfony: $(skip_php)"
   fi
   [[ -n "$node" ]]   && eol_line nodejs "$node"
   [[ -n "$pg" ]]     && eol_line postgresql "$pg"
@@ -232,7 +232,7 @@ report_eol() {
 
 report_composer() {
   echo "## Composer (dependencias directas desactualizadas)"
-  php_backend || { echo "   $SKIP_PHP"; return 0; }
+  php_backend || { echo "   $(skip_php)"; return 0; }
   run_composer outdated "$IGNORE_EXT" --direct --locked --format=json 2>/dev/null \
     | jq -r '.locked[]? | "   \(if ."latest-status"=="semver-safe-update" then "↑ " else "⇑ " end) \(.name) \(.version) → \(.latest)\(if ."latest-status"=="semver-safe-update" then "" else "  (fuera del rango: major/manual)" end)"' \
     || warn "composer outdated falló"
@@ -415,7 +415,7 @@ check_frankenphp_runtime() {
 
 report_runtime() {
   echo "## Runtime PHP / FrankenPHP (compilados del source — invisibles a Trivy)"
-  php_backend || { echo "   $SKIP_PHP"; return 0; }
+  php_backend || { echo "   $(skip_php)"; return 0; }
   check_runtime || true   # en el reporte es informativo; el exit code lo maneja `audit`
 }
 
@@ -447,7 +447,7 @@ cmd_audit() {
   if (( php )); then
     run_composer audit --locked 2>&1 | tee "$tmp/composer" || { composer_rc=1; warn "composer audit reporta CVEs"; }
   else
-    echo "   $SKIP_PHP"
+    echo "   $(skip_php)"
   fi
   echo
   echo "## Frontend (yarn audit)"
@@ -460,7 +460,7 @@ cmd_audit() {
   if (( php )); then
     check_runtime || { runtime_rc=1; warn "runtime: PHP está atrás en su rama (ver arriba)"; }
   else
-    echo "   $SKIP_PHP"
+    echo "   $(skip_php)"
   fi
   rc=$(( composer_rc | yarn_rc | images_rc | runtime_rc ))
 
@@ -504,7 +504,7 @@ audit_summary() {
   mapfile -t ids < <(grep -oE 'PKSA(-[a-z0-9]{4}){3}' "$tmp/composer" 2>/dev/null | sort -u)
   record composer "${ids[@]}"
   if (( ! php )); then
-    row "composer" "$SKIP_PHP" "" ""
+    row "composer" "$(skip_php)" "" ""
   elif (( ${#ids[@]} )); then
     row "composer" "${#ids[@]} advisories" "$(new_in composer)" "scripts/oliva/deps.sh update (what remains needs a constraint change)"
   elif (( composer_rc )); then
@@ -535,7 +535,7 @@ audit_summary() {
   fi
 
   if (( ! php )); then
-    row "runtime (PHP)" "$SKIP_PHP" "" ""
+    row "runtime (PHP)" "$(skip_php)" "" ""
   else
     if (( runtime_rc )); then row "runtime (PHP)" "behind its branch" "" "bump the FROM in backend/Dockerfile"
     elif (( RUNTIME_UNCHECKED )); then row "runtime (PHP)" "not checked, see above" "?" "the reason is the warning above"
@@ -567,7 +567,7 @@ cmd_update() {
     info "composer update (dentro de los rangos de composer.json)"
     run_composer update "$IGNORE_EXT" --no-install --no-scripts --with-all-dependencies
   else
-    info "composer: $SKIP_PHP"
+    info "composer: $(skip_php)"
   fi
   info "yarn upgrade (dentro de los rangos de package.json)"
   run_yarn upgrade
@@ -605,7 +605,7 @@ cmd_update() {
 chore(deps): update dependencies within constraints ($(date +%F))
 
 Composer packages changed:
-$( (( php )) && echo "${summary:-- (sin cambios en composer.lock)}" || echo "- $SKIP_PHP" )
+$( (( php )) && echo "${summary:-- (sin cambios en composer.lock)}" || echo "- $(skip_php)" )
 
 Frontend: yarn upgrade within package.json ranges (see yarn.lock diff).
 Verified with scripts/oliva/verify.sh.
