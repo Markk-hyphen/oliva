@@ -11,6 +11,12 @@ OLIVA_REMOTE_URL="${OLIVA_REMOTE_URL:-https://github.com/Markk-hyphen/oliva.git}
 # developed; it carries Oliva's README, log and roadmap, which are not an app's.
 OLIVA_BRANCH="${OLIVA_BRANCH:-release}"
 
+# Where Oliva's own data files (project-paths.txt, owned-paths.txt, slot-paths.txt …) are read from:
+# this checkout for every tool; sync.sh sets it to the tree it runs from, which under a hand-off is the
+# destination's, not the app's previous version (1.14.2, runbook N1). App state (OLIVA_VERSION,
+# .oliva-app, .oliva/) is always the checkout's.
+OLIVA_DATA_ROOT="${OLIVA_DATA_ROOT:-.}"
+
 die()  { echo "ERROR: $*" >&2; exit 1; }
 info() { echo ">> $*"; }
 warn() { echo "!! $*" >&2; }
@@ -47,7 +53,7 @@ require_writable_tree() {
 }
 
 # Oliva's own project files: never reach an app (release.sh removes them from `release`).
-project_paths() { grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt 2>/dev/null || true; }
+project_paths() { grep -vE '^[[:space:]]*(#|$)' "$OLIVA_DATA_ROOT/scripts/oliva/project-paths.txt" 2>/dev/null || true; }
 
 # The paths that are an app's IDENTITY: written by the app, never by Oliva. A sync keeps
 # the app's version of each, whatever the merge did (see apply_identity_rule in sync.sh).
@@ -121,7 +127,7 @@ require_bounded_constraints() {
   img="$(composer_tool_image)"
   out="$(docker run --rm \
     -v "$PWD/backend/composer.json:/c/composer.json:ro" \
-    -v "$PWD/scripts/oliva/unbound-constraints.php:/c/check.php:ro" \
+    -v "$(cd "$OLIVA_DATA_ROOT" && pwd)/scripts/oliva/unbound-constraints.php:/c/check.php:ro" \
     --entrypoint php "$img" /c/check.php /c/composer.json)" && return 0
   warn "backend/composer.json tiene constraints sin techo: composer podría instalar un major sin aviso."
   echo "$out" | sed 's/^/     /' >&2

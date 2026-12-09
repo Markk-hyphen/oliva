@@ -18,11 +18,28 @@
 # El remote de Oliva se llama `oliva-upstream` (OLIVA_REMOTE para cambiarlo). Si no
 # existe, `check`/`start` dicen cómo agregarlo.
 set -euo pipefail
+# The tree this engine runs from: the app's root in a normal run, the destination's extracted scripts under
+# a hand-off (see sync_handoff). Oliva's data files are read from it, never from the app's tree (N1).
+OLIVA_DATA_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/../lib/upgrade-guards.sh"
 require_repo_root
 
 UP="${OLIVA_REMOTE}/${OLIVA_BRANCH}"
+
+# Under a hand-off this engine runs from a temporary copy of the destination's scripts, and removes it on
+# exit: only that directory, only when this engine really runs from it and it lives under the temp root
+# with the hand-off's prefix (N2). A normal run, or a variable pointing anywhere else, removes nothing.
+handoff_cleanup() {
+  local d="${OLIVA_SYNC_HANDED_OFF:-}" root
+  [[ -n "$d" && -d "$d" ]] || return 0
+  d="$(cd "$d" && pwd -P)"; root="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+  [[ "$d" == "$OLIVA_DATA_ROOT" && "$d" == "$root"/oliva-sync.* ]] && rm -rf -- "$d"
+  return 0
+}
+# EXIT alone covers SIGINT and SIGTERM: bash runs the EXIT trap when one of them ends it (measured in
+# tests/sync-handoff.sh H5, with and without INT/TERM traps: same result).
+[[ -z "${OLIVA_SYNC_HANDED_OFF:-}" ]] || trap handoff_cleanup EXIT
 
 ensure_remote() {
   git remote get-url "$OLIVA_REMOTE" >/dev/null 2>&1 \
@@ -105,7 +122,7 @@ slot_paths_custom() {   # <slot>\t<path>, for every slot this app replaced
   while read -r slot path; do
     [[ -z "$slot" || "$slot" == \#* ]] && continue
     [[ "$(oliva_slot "$slot")" == custom ]] && printf '%s\t%s\n' "$slot" "$path"
-  done < <( { [[ -n "$SLOT_REF" ]] && git show "$SLOT_REF:$OLIVA_SLOT_PATHS" 2>/dev/null; } || cat "$OLIVA_SLOT_PATHS" 2>/dev/null)
+  done < <( { [[ -n "$SLOT_REF" ]] && git show "$SLOT_REF:$OLIVA_SLOT_PATHS" 2>/dev/null; } || cat "$(oliva_data_file "$OLIVA_SLOT_PATHS")" 2>/dev/null)
   # X33 (1.13.2): without this the loop's status is its last `[[ … ]]`, false in a default app, and
   # `rows="$(slot_paths_custom)"` killed the sync under `set -e` right after the merge, silently.
   return 0
@@ -163,6 +180,37 @@ apply_slot_rule() {
 
 upstream_version() { git show "${1:-$UP}:OLIVA_VERSION" 2>/dev/null || echo "0.0.0"; }
 
+# ── hand-off (OS9, 1.14.2) ─────────────────────────────────────────────────────
+# #55: a sync used to be run by the app's PREVIOUS sync.sh, so every change to the sync's own logic reached
+# an app one hop late. From 1.14.2, `start` runs the destination's engine: it extracts the ref's
+# scripts/oliva and scripts/lib into a temporary directory and execs its sync.sh, from the app's root.
+# This function is frozen in every app that has it, so it does only that (N3): what it checks is what it
+# needs to decide, everything else is the destination's. Never from `check` (N13: doctor runs it each
+# session; nothing of a ref runs before you ask for the merge).
+OLIVA_SYNC_PROTOCOL=1       # what this engine passes: `sync.sh start <ref>`, cwd the app's root, the vars below
+HANDOFF_TMP=""
+sync_handoff() {            # returns when this engine merges; otherwise execs the destination's
+  local ref="$1" mine theirs proto
+  [[ -z "${OLIVA_SYNC_HANDED_OFF:-}" ]] || return 0                 # already the destination's: no chain
+  mine="$(local_oliva_version)"; theirs="$(upstream_version "$ref")"
+  version_lt "$mine" "$theirs" || return 0                           # not newer: this engine is the right one
+  proto="$(git show "$ref:scripts/oliva/sync-engine.version" 2>/dev/null | tr -d '[:space:]')" || proto=""
+  if [[ -z "$proto" ]]; then
+    info "Oliva $theirs predates the sync hand-off: merging with this checkout's engine (Oliva $mine)."
+    return 0
+  fi
+  [[ "$proto" == "$OLIVA_SYNC_PROTOCOL" ]] \
+    || die "Oliva $theirs's sync engine speaks hand-off protocol '$proto'; this one (Oliva $mine) speaks $OLIVA_SYNC_PROTOCOL. Nothing was changed. Its docs/oliva/UPGRADING.md names the version to sync to first: scripts/oliva/sync.sh start <that version>"
+  { [[ "$ref" == "$OLIVA_REMOTE"/* ]] || git merge-base --is-ancestor "$ref" "$UP" 2>/dev/null; } \
+    || warn "$ref is not on $OLIVA_REMOTE/$OLIVA_BRANCH: its own sync engine runs now, as code you chose to merge."
+  HANDOFF_TMP="$(mktemp -d "${TMPDIR:-/tmp}/oliva-sync.XXXXXX")" || die "could not create a temporary directory for the hand-off."
+  trap 'rm -rf -- "$HANDOFF_TMP"' EXIT     # also on SIGINT/SIGTERM (H5); exec drops it, the destination cleans up
+  git archive "$ref" scripts/oliva scripts/lib | tar -x -C "$HANDOFF_TMP" \
+    && [[ -f "$HANDOFF_TMP/scripts/oliva/sync.sh" ]] || die "could not extract the sync engine of $ref. Nothing was changed."
+  info "handing off to the sync engine of Oliva $theirs (this checkout's is $mine)"
+  OLIVA_SYNC_HANDED_OFF="$HANDOFF_TMP" OLIVA_SYNC_FROM="$mine" exec bash "$HANDOFF_TMP/scripts/oliva/sync.sh" start "$ref"
+}
+
 # Imprime las secciones de docs/oliva/UPGRADING.md de <ref> más nuevas que <versión local>.
 # An action labelled for another slot state (`slot: backend=default` in a custom app) is marked,
 # never hidden: the app sees what changed and that it is not for it.
@@ -183,7 +231,7 @@ is_owned() {
     [[ -z "$p" || "$p" == \#* ]] && continue
     if [[ "$p" == */ ]]; then [[ "$f" == "$p"* ]] && return 0
     else [[ "$f" == "$p" ]] && return 0; fi
-  done < <(git show "${OWNED_REF:-HEAD}:scripts/oliva/owned-paths.txt" 2>/dev/null || cat scripts/oliva/owned-paths.txt 2>/dev/null)
+  done < <(git show "${OWNED_REF:-HEAD}:scripts/oliva/owned-paths.txt" 2>/dev/null || cat "$OLIVA_DATA_ROOT/scripts/oliva/owned-paths.txt" 2>/dev/null)
   return 1
 }
 
@@ -212,13 +260,16 @@ cmd_check() {
 # ── start ──────────────────────────────────────────────────────────────────────
 cmd_start() {
   ensure_remote
+  # Fetch, locate, hand off (N3): everything after this line is the destination's engine from 1.14.2 on.
+  [[ -n "${OLIVA_SYNC_HANDED_OFF:-}" ]] || fetch_upstream
+  sync_handoff "${1:-$UP}"
+  [[ -z "${OLIVA_SYNC_HANDED_OFF:-}" ]] || info "sync engine: Oliva $(upstream_version "${1:-$UP}")'s (handed off from Oliva ${OLIVA_SYNC_FROM:-?})"
   [[ ! -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] || die "ya hay un merge en curso. Terminalo (o git merge --abort)."
   require_clean_tree
   require_writable_tree
   # Before anything is merged: a slot state Oliva cannot read would leave the slot rule unable to
   # tell what is the app's, halfway through a merge.
   oliva_slot_states >/dev/null || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
-  fetch_upstream
   local ref="${1:-$UP}" mine theirs branch pre
   mine="$(local_oliva_version)"; theirs="$(upstream_version "$ref")"
   (( $(git rev-list --count HEAD.."$ref") > 0 )) || { info "nada para traer: ya incluye $ref."; return 0; }

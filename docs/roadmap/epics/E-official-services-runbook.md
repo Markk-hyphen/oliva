@@ -239,7 +239,7 @@ realtime-relay → migrate`, `worker, realtime-relay → backend`. Gateway and f
 | N11 | Overlapping slot paths: the scheduler's `backend/scheduler/` lies inside the backend's `backend/`. Which rule wins when the backend is default and the scheduler absent (or the backend custom and the scheduler default)? | A: the longest path wins, written in the reader and tested both ways; step 0 checks no other overlap exists |
 | N12 | `init` without `--demo` renders `frontend/index.html`, `main.js`, `style.css` from templates: with the frontend absent it would recreate the slot it just removed | B6: the demo removal and the templates are the frontend-default branch only; 💥 a birth with the frontend absent has no `frontend/` path |
 | N13 | Hand-off on `check` would run upstream code from a read-only command that `doctor` calls at every session start | P1: hand-off on `start` only; `check` stays the app's own (a mis-parsed note there is cosmetic, a merge is not) |
-| N14 | **An app that jumps past 1.14.2 never hands off.** `sync.sh start` merges `oliva-upstream/main` by default, and the engine that runs is the app's own: an app still on 1.14.0/1.14.1 (the three real apps today) syncing once `main` is 1.15.0 is merged by its old engine; nothing renders `state.yml` or writes the layout line, the 1.14.0 `init --adopt` story again. Found 2026-12-09 reading `cmd_start` (`ref="${1:-$UP}"`) | 1.15.0: the `compose-layout` guard detects "1.15.0 files, no rendered `state.yml`/old layout line" and names the fix (one command that renders and writes, run by the new code already in the tree); `UPGRADING.md` 1.15.0 says to sync to `v1.14.2` first (`sync.sh start v1.14.2`); 💥 in OM11: an app copy on 1.14.1 synced straight to 1.15.0 → red with that fix, then green after it |
+| N14 | **An app that jumps past 1.14.2 never hands off.** `sync.sh start` merges `oliva-upstream/release` by default (the tip, whatever version it is), and the engine that runs is the app's own: an app still on 1.14.0/1.14.1 (the three real apps today) syncing once `release` is 1.15.0 is merged by its old engine; nothing renders `state.yml` or writes the layout line, the 1.14.0 `init --adopt` story again. Found 2026-12-09 reading `cmd_start` (`ref="${1:-$UP}"`) | 1.15.0: the `compose-layout` guard detects "1.15.0 files, no rendered `state.yml`/old layout line" and names the fix (one command that renders and writes, run by the new code already in the tree); `UPGRADING.md` 1.15.0 says to sync to `v1.14.2` first (`sync.sh start v1.14.2`); 💥 in OM11: an app copy on 1.14.1 synced straight to 1.15.0 → red with that fix, then green after it |
 
 ## Method (every step)
 
@@ -417,4 +417,25 @@ Docs: agent guide, README, roadmap item 3 corrected (absent, the shared-infra fl
 
 ## Results
 
-(The ledger: one line per step done, with its commit and what was measured. Empty.)
+(The ledger: one line per step done, with its commit and what was measured.)
+
+- **P1 — hand-off** (`feat/sync-handoff`, 2026-12-09). `sync_handoff` (22 lines, the only frozen part) +
+  `scripts/oliva/sync-engine.version` (protocol 1) + `OLIVA_DATA_ROOT` (lib.sh, backend-slot.sh
+  `oliva_data_file`, sync.sh: derived from where the engine runs). 🔍 N1's list, measured by grep of the
+  `start` path: Oliva data read relative to the cwd = `slot-paths.txt`, `slot-services.txt` (at source
+  time), `owned-paths.txt` fallback, `project-paths.txt`, `unbound-constraints.php`; app state that must stay
+  the checkout's = `OLIVA_VERSION`, `.oliva-app`, `.oliva/acked-version`. Proof `tests/sync-handoff.sh`
+  (H1–H5, N3; ~20 s, no docker), green twice in a row. Each 💥 ran alone and turned red for its reason:
+  hand-off call removed → no trace (H1); an engine reading the cwd's data → sees the app's OLDTREE/bogus
+  markers (H2), and leaves its directory (the cleanup is tied to the data root); `OLIVA_SYNC_HANDED_OFF` at
+  the app's `scripts/oliva`, at the app's root, at a decoy `oliva-sync.*` → nothing removed (H3); `check` →
+  nothing of the ref runs, no temp dir (H4). Product mutations, each alone: the destination's EXIT cleanup
+  removed → H1 and both "while merging" red; the old engine's EXIT trap removed → both "while extracting"
+  red; the temp-root check removed → the "app's root" 💥 red. **Measured and acted on:** INT/TERM traps on
+  either side changed nothing (bash runs the EXIT trap on SIGINT/SIGTERM), so they were dropped. Real path:
+  copies of the three apps (1.14.0) synced to a test 1.14.2 by their own 1.14.0 engine (clean, no hand-off,
+  as expected), then to a synthetic 1.14.3: all three handed off (trace from `oliva-sync.*`), clean merge,
+  rc 0, no temp dir, clean tree. Regression: sync-slot-rule, slot-ownership, compose-layout, adopt-layout,
+  init-custom, custom-guards, verify-slot. Seen, pre-existing, not acted on: `upgrade_notes` prints the whole
+  history when the app's version has no section (only possible on an unreleased version: `release.sh`
+  requires the section).
