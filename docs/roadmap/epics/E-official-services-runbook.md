@@ -990,3 +990,22 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   (30), sync-handoff (30), env-secrets (90), bind-mounts (35), ci-helpers (28), deps-slot (23), gateway-upstreams
   (50), verify-slot (72); image-gate (23), probes (13), image-identity (15), shared-names-live (22),
   staging-secrets-live (22). shellcheck: nothing new against `main`; actionlint: the two SC2046 already there.
+  **CI on the branch was red** (run 48405987590, both Compose ends, `compose-slots` crossing): the 1.15.0 sync
+  died with 141 after creating its branch, silent. `upgrade_notes` (1.1.0) pipes `git show` into an awk that
+  exits at the local version's section; the 92 KB UPGRADING.md of 1.15.0 is past the pipe buffer, so `git show`
+  got SIGPIPE and `pipefail` ended the sync (a race: the local battery passed). The CI check (X37) reads one
+  line; the `exit` was on another line of the program (X46). Fixed: captured first; a whole-program search
+  found no other case (one in a test, also fixed); CI `shell-pipes` gains a whole-program step (red on the
+  commit before, green after); `sync-slot-rule` S10 (~1 MB document: the old function 141 three times out of
+  three, the new one right; same notes as before on three real ranges). The fix showed what the 141 hid:
+  with a local version the document does not have (ahead of the ref), the notes were the whole history;
+  now sections are compared as versions (identical output for every version the document has, 0.0.0
+  included; ahead: none; S10's control prints the history with the old function).
+  **An incident of the harness, not of the product (X47):** a rerun of `sync-slot-rule` on a directory used
+  before committed three test commits into this checkout (an app that could not be cloned left an empty
+  variable: `git -C ""` and `cd ""` act here), sweeping the uncommitted fixes into one and setting
+  `OLIVA_VERSION` to 9.9.9 in another; not pushed, found because a later test read 9.9.9. Repaired by hand
+  (reset to the pushed commit keeping the files, the two version files from it, the three branches and four
+  logs removed; the swept files byte-equal to what had been committed). Every test that takes a work
+  directory now refuses a used or in-repo one and fails when it changed the checkout (`tests/lib/workdir.sh`);
+  reproduced on a copy before and after.
