@@ -181,3 +181,12 @@ untouched; 1.15.0 bumps `compose_layout` through the hand-off (plus N14: an app 
 5. Testing combinations: each kind against its contract (one control per kind), not every pairing.
 6. Per ecosystem: which tools are stable enough to build the net on.
 7. Queues for official kinds (OS4): when, and with which consumers.
+
+## Scaffolding measurements (step 0, 2026-12-09)
+
+OM7–OM10 and OM13 were measured and the plan re-analysed point by point (R1–R22): results, probes and the
+rewritten phases live in the runbook, [`E-official-services-runbook.md`](E-official-services-runbook.md)
+("Step 0" and "Re-analysis after step 0"). What changed the design: the state file moves to the root
+(`compose.state.yml`), the gateway learns presence and externality from two variables (staging), `.env.backend`
+and the scheduler's crontab join the slot lists, and the combination rules are code over per-state
+capabilities in data (OS9 made the rule file unnecessary).
