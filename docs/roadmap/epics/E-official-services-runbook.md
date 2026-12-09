@@ -16,7 +16,7 @@ keeps honouring it on every sync.
 **State (2026-12-09):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
 after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-A, step A0. Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+A, step A1 (A0 done, ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -798,3 +798,44 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   off (trace from `oliva-sync.*`), clean, rc 0, no temp dir, clean tree. Note for whoever greps a sync log:
   the 1.14.2 notes quote the hand-off line; count `^>> handing off`. The new tests (sync-handoff,
   deps-slot) are not CI jobs (Oliva's tests run locally before a release, as the method says).
+- **A0 — inventory** (`feat/scaffolding`, 2026-12-09; read-only, by grep on the tree at `93363bb`). 114 matching
+  lines, ~70 decision sites in 14 files. Each site labelled with the capability it really asks (H2). This table
+  drives A1–A2: a site missing here is a site A2 forgets.
+
+  **Parsers of `.oliva-app` outside the reader** (H1 re-measured: **11**, not 8):
+
+  | Site | Reads | Becomes |
+  |---|---|---|
+  | `oliva:126` (doctor, identity block) | `grep -qx 'backend=custom'` | `oliva_state backend` |
+  | `oliva:185` `custom_backend()` (doctor; used at 187, 195, 216, 235, 259, 273) | `grep -qsx 'backend=custom'` | capability `slot_is_oliva_default backend` |
+  | `scripts/lib/compose-layout.sh:52` `_cl_app_owned` | `grep -qx "$slot=custom"` | `slot_owned_by_app` |
+  | `scripts/oliva/adopt-layout.sh:224` | `sed -n 's/^backend=//p' … '$p'` (last line wins, C10) | `slot_owned_by_app backend` |
+  | `.github/workflows/ci.yml:43, 437, 562, 608, 655` | **five** copies of the same `sed`+`case` (608 without the `case`: an unknown value is "not custom") | one step sourcing the reader, its outputs reused |
+  | identity fields, not slots: `oliva:117-118`, `verify.sh:162`, `init.sh:181, 193, 208` (`name=`), `compose-layout.sh:62, 74`, `init.sh:157` (`compose_layout=`) | | `oliva_marker_get <key>` in the reader (one parser for every key) |
+  | writers: `init.sh:135, 147, 334, 335`, `adopt-layout.sh:517-519` | `echo … >> .oliva-app`, `sed -i` | `oliva_marker_set <key> <value>` (one writer: no duplicate lines, C10) |
+
+  **Decisions, by the capability they ask:**
+
+  | Capability | Sites |
+  |---|---|
+  | **Oliva's PHP** (`slot_is_oliva_default backend`: Doctrine, Symfony, composer, FrankenPHP, the default's JWT) | `verify.sh:99/118` (`step_default`), `:275` (migrations), `:314`, `:430` (ci-build); `deps.sh:38-43` `php_backend` and its 11 uses; `env-check.sh:339, 522, 821, 839, 849, 858, 930, 944, 958`; `env.sh:333, 447` (JWT dir); `sync.sh:404-414` (composer locks); `upgrade-guards.sh:51` (+58, 103: FrankenPHP guards); doctor's six `custom_backend` uses; CI's PHP steps |
+  | **The app owns the slot's paths** (`slot_owned_by_app`) | `sync.sh:124` (slot rule), `compose-layout.sh:52`, `adopt-layout.sh:224, 275, 368, 413`, `layer-guard.sh:182` (whose `compose/backend/dev.yml` is Oliva's), CI `:608` (which dirs are Oliva's for the pipe lint) |
+  | **Tested from outside** (`slot_tested_from_outside`: card, conformance) | `verify.sh:433` (conformance step), `:440`; `backend-slot.sh:154` `backend_card_guard` (both deploys); `env-check.sh:602` (no Doctrine URL rules), `:987, 998` |
+  | **What the backend supports** (card declarations today; R6's capability data) | `queue-guard.sh:131` (`Uses queues`), `:270` (`Publishes realtime`) |
+  | **Which manifest rows apply** (B3's skip, today only custom) | `env.sh:250, 391`, `env-check.sh:379, 482` |
+  | **Validation** (C9/C10) | `sync.sh:140, 272` (`oliva_slot_states`), `verify.sh:99`, `deps.sh:40`, `env.sh:249, 390`, `env-check.sh:378` (each `die`s on an unknown value) |
+  | **Notes by slot** (UPGRADING actions tagged per slot) | `sync.sh:219`, `upgrade-guards.sh:162` |
+  | **Birth and adopt** | `init.sh:64-67, 127-135, 178-186, 224, 254, 265, 316-334, 354` |
+  | **Display** | `oliva:126-127`, `verify.sh:168`, init's messages |
+
+  **Found, a silent-default pattern (seven sites):** `[[ "$(oliva_slot backend 2>/dev/null)" == custom ]]` in
+  `queue-guard.sh:131, 270`, `layer-guard.sh:182`, `upgrade-guards.sh:51`, `backend-slot.sh:154`, plus doctor's
+  `grep` and CI's `:608`: an unreadable or unknown value (`backend=fastapl`) is swallowed and taken as the
+  default. *Read, not measured:* the deploys and `verify` stop earlier (`env check` and `verify.sh:99` call the
+  reader without `2>/dev/null` and die), so today it is masked there; `doctor` never stops and would run
+  `bin/console` against a custom backend. A2 adds a grep test: no call to the reader with its error discarded;
+  A3's 💥 `backend=fastapl` runs doctor too.
+
+  **For A1:** the reader needs, besides `oliva_state`/capabilities, `oliva_marker_get` and `oliva_marker_set`
+  (seven writers and six identity reads today). The card declarations (`Uses queues`, `Publishes realtime`,
+  `Runs scheduled tasks`) are already the custom state's capability source: R6 reuses them, nothing new to parse.
