@@ -1,0 +1,3 @@
+    handle /.well-known/mercure* {
+        reverse_proxy {$GATEWAY_REALTIME_UPSTREAM:realtime:80}
+    }

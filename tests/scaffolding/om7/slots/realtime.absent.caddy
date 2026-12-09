@@ -1,0 +1,3 @@
+    handle /.well-known/mercure* {
+        respond 404
+    }

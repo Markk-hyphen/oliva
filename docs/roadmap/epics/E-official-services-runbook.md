@@ -399,6 +399,31 @@ handed off.
     no `!override` for the database edge any more: the joint is simply not loaded where the topology says so
     — but in 1.15.0 keep today's overlay semantics and only move the blocks, to keep the identity proof.
 
+- **OM7 (2026-12-09)**, probe `tests/scaffolding/om7/run.sh` (Caddy 2.11.9, live, stub upstreams). Chosen:
+  **A, an `import` whose path takes the slot's state**: `import /etc/caddy/slots/backend.{$OLIVA_GATEWAY_BACKEND:absent}.caddy`
+  (same for realtime and frontend), with `slots/<slot>.present.caddy` (today's route) and
+  `slots/<slot>.absent.caddy` (404; JSON on `/api*` and `/health`).
+  - Present: today's answers. Backend and realtime absent: 404, **even with a stray backend container still
+    running** (N15); frontend absent: `/` 404. No 502 where nothing should answer (N10).
+  - 💥 a typo in the state (`presnt`) or an empty value: **the gateway refuses to start** and names the file
+    (`File to import not found: /etc/caddy/slots/backend.presnt.caddy`); `up --wait` fails. Caddy's
+    `{$VAR:default}` applies only when the variable is unset, never when it is empty.
+  - Rejected, measured: **B** (an absent snippet in `app.d/`): it is imported after `@backend`, named
+    matchers keep their order, so it never matches (with no backend: 502); and it is a second source written
+    into the app's directory. **C** (a runtime `expression` on `{env.…}`, one file): 💥 a typo is silently
+    "absent" — a failure that makes no noise.
+  - **One source:** the variable is set by the compose files themselves. The root base sets
+    `OLIVA_GATEWAY_BACKEND: absent${GATEWAY_BACKEND_UPSTREAM:+-external}`; `compose/backend/base.yml` adds
+    `gateway: environment: OLIVA_GATEWAY_BACKEND: present`. Measured on OM8's split tree: present on the four
+    stacks with the slot loaded, `absent` without it, `absent-external` without it and with the knob set; the
+    bare `docker compose` (through `state.yml`) gives the same, and dropping the slot from `state.yml` turns
+    it `absent`. So the gateway follows whatever loads the slot: the marker, rendered.
+  - **An absent slot with its knob pointing out** (`absent-external`, `slots/backend.absent-external.caddy` =
+    the present route): proxied to the knob. This is the frontend-only app talking to an API elsewhere.
+  - For B2: the `slots/` directory is baked into the gateway image and bind-mounted in dev like `Caddyfile`;
+    staging reads `STAGING_GATEWAY_*`, so staging's base line uses that name (X26 kept); the `@backend`
+    matcher stays duplicated in `handle_errors` (absent never reaches it: 404 is not an error status).
+
 **Q7 (from OM13; answered 2026-12-09: OS18, keep it):** with queue (or realtime, or scheduler) absent, the **default** backend
 keeps its inert joint code (AMQP transports, Mercure bundle, supercronic). *Where it came from:* OM13 found
 it in the backend's own files. *What it blocks:* B1/B6 (what a birth removes) and the S2 promise ("unused

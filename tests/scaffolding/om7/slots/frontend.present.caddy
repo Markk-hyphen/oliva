@@ -1,0 +1,3 @@
+    handle {
+        reverse_proxy {$GATEWAY_FRONTEND_UPSTREAM:frontend:80}
+    }
