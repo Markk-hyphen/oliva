@@ -96,9 +96,33 @@ marker name=app frontend=nope colour=blue
 out="$(bash -ec 'source scripts/lib/slot-state.sh; oliva_marker_check; echo AFTER' 2>&1)"
 grep -q "frontend=nope" <<< "$out" && grep -q '"colour"' <<< "$out" && ! grep -q AFTER <<< "$out" && ok "under set -e: every error printed, then the caller stops" || bad "set -e: $out"
 
-echo "── oliva_slot (the transitional wrapper)"
-marker name=app backend=custom; [[ "$(run oliva_slot backend)" == custom ]] && ok "custom → custom" || bad "wrapper custom"
-marker name=app backend=absent; [[ "$(rc_of oliva_slot backend)" == 1 ]] && err_has "does not handle that state yet" && ok "💥 absent → refused out loud (old callers never take it for default)" || bad "wrapper absent: $(cat "$W/err")"
-marker name=app backend=fastapl; [[ "$(rc_of oliva_slot backend)" == 1 ]] && ok "💥 fastapl → refused" || bad "wrapper fastapl"
+echo "── A2: no tool reads the marker or decides by a state's name outside the reader (grep, on the repository)"
+# Oliva's code: the scripts, the CLI, CI. Tests and templates are not tools.
+# The globs expand inside the repository (the test runs in a temp dir): a glob that matched nothing would
+# scan nothing, silently. So the list is built there, and the scan refuses a short list.
+mapfile -t CODE < <(cd "$SRC" && ls oliva scripts/oliva/*.sh scripts/lib/*.sh scripts/deploy.sh scripts/deploy-staging.sh scripts/down.sh scripts/down-staging.sh .github/workflows/ci.yml)
+(( ${#CODE[@]} >= 25 )) && ok "the scan covers ${#CODE[@]} files of Oliva's code" || bad "the scan covers only ${#CODE[@]} files: a glob did not expand"
+gscan() { ( cd "$SRC" && grep -nE "$1" "${CODE[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -v '^scripts/lib/slot-state.sh:' ); }
+hits="$(gscan '(^|[^a-z_])(sed|grep|awk|cat|tr|head|tail|cut|source)[[:space:]][^|;)]*(\.oliva-app|OLIVA_APP_MARKER|OLIVA_SLOT_MARKER)' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*echo ')"
+[[ -z "$hits" ]] && ok "no reader of .oliva-app outside the reader" || bad "the marker read outside the reader:"$'\n'"$hits"
+hits="$(gscan '>>?[[:space:]]*"?(\$\{?OLIVA_APP_MARKER|\$\{?OLIVA_SLOT_MARKER|\.oliva-app)')"
+[[ -z "$hits" ]] && ok "no writer of .oliva-app outside the reader" || bad "the marker written outside the reader:"$'\n'"$hits"
+hits="$(gscan '(oliva_state|oliva_states|oliva_slot|oliva_slot_states|oliva_marker_get|oliva_marker_check|slot_present|slot_is_oliva_default|slot_owned_by_app|slot_tested_from_outside|backend_can)\b[^|;]*2>/dev/null' | grep -v 'reader-error-shown')"
+[[ -z "$hits" ]] && ok "no call to the reader with its error discarded (except where the line says where it is shown)" || bad "the reader's error discarded:"$'\n'"$hits"
+hits="$(gscan '"\$(\{)?(bslot|bstate|BACKEND_SLOT|BACKEND_STATE|DOCTOR_BACKEND|st|state)(\})?" *(==|!=) *"?(custom|default)\b')"
+[[ -z "$hits" ]] && ok "no decision by comparing a state's name (capabilities instead)" || bad "decisions by a state's name:"$'\n'"$hits"
+hits="$(gscan '\boliva_slot(_states)?\b')"
+[[ -z "$hits" ]] && ok "oliva_slot is gone (no caller was left)" || bad "oliva_slot still called:"$'\n'"$hits"
+
+# A file that calls the reader loads it itself (directly, or through backend-slot.sh, which does): one that
+# relied on its caller's order would get a 127 inside an `if`, read as "no", the default's path, silently.
+RFN='\b(oliva_state|oliva_states|oliva_marker_get|oliva_marker_check|oliva_marker_set|slot_present|slot_is_oliva_default|slot_owned_by_app|slot_tested_from_outside|backend_can)\b'
+hits=""
+for f in "${CODE[@]}"; do
+  [[ "$f" == scripts/lib/slot-state.sh || "$f" == *.yml ]] && continue
+  grep -vE '^[[:space:]]*#' "$SRC/$f" | grep -qE "$RFN" || continue
+  grep -qE 'source .*(slot-state|backend-slot)\.sh' "$SRC/$f" || hits+="$f "
+done
+[[ -z "$hits" ]] && ok "every file that calls the reader sources it itself" || bad "calls the reader without sourcing it: $hits"
 
 echo; (( FAILS == 0 )) && { echo "slot-state: every assertion held"; exit 0; }; echo "slot-state: $FAILS failed"; exit 1

@@ -115,12 +115,15 @@ case "$cmd" in
     # An app is born with ./oliva init (marker .oliva-app). A repo that follows Oliva
     # without it is a clone carrying Oliva's identity; say so, and say what is left
     # of an adoption that a person has to finish.
-    DOCTOR_BACKEND="$(oliva_state backend 2>/dev/null)" || DOCTOR_BACKEND=unreadable
+    # Read once; what the reader cannot read is printed by app_state (oliva_marker_check), so here it is
+    # recorded as "unreadable" and every backend check below is skipped, never run as the default's.
+    DOCTOR_BACKEND="$(oliva_state backend 2>/dev/null)" || DOCTOR_BACKEND=unreadable   # reader-error-shown: app_state
+    DOCTOR_PHP=0; [[ "$DOCTOR_BACKEND" != unreadable ]] && slot_is_oliva_default backend && DOCTOR_PHP=1
     app_state() {
       if [[ -f .oliva-app ]]; then
         local born adopted
-        born="$(oliva_marker_get born_on 2>/dev/null)" || true; adopted="$(oliva_marker_get adopted_on 2>/dev/null)" || true
-        echo "   $(oliva_marker_get name 2>/dev/null) (${born:+born on Oliva $born}${adopted:+adopted on Oliva $adopted})"
+        born="$(oliva_marker_get born_on 2>/dev/null)" || true; adopted="$(oliva_marker_get adopted_on 2>/dev/null)" || true   # reader-error-shown: the check below
+        echo "   $(oliva_marker_get name 2>/dev/null) (${born:+born on Oliva $born}${adopted:+adopted on Oliva $adopted})"   # reader-error-shown: the check below
         # The marker is read by one reader (scaffolding A1): what it cannot read is said here, and the
         # checks below that depend on the backend's state are skipped instead of assuming the default.
         oliva_marker_check 2>&1 | sed 's/^!!/   !!/'
@@ -132,8 +135,8 @@ case "$cmd" in
         [[ "$(head -1 AGENTS.md 2>/dev/null)" == "@docs/oliva/agent-guide.md" ]] \
           || echo "   !! AGENTS.md does not import the framework guide: its first line must be @docs/oliva/agent-guide.md"
         # A custom backend (phase C): said on every run, with what its card still has pending.
-        if slot_tested_from_outside backend 2>/dev/null; then
-          slot_owned_by_app backend 2>/dev/null && echo "   backend=$DOCTOR_BACKEND: your own backend, outside Oliva's net; its contract card is backend/CONTRACT.md"
+        if [[ "$DOCTOR_BACKEND" != unreadable ]] && slot_tested_from_outside backend; then
+          slot_owned_by_app backend && echo "   backend=$DOCTOR_BACKEND: your own backend, outside Oliva's net; its contract card is backend/CONTRACT.md"
           # shellcheck source=/dev/null
           ( source scripts/lib/backend-slot.sh && backend_card_guard "${DEV[@]}" ) 2>&1 | sed 's/^/   /'
           # The conformance verdict for the prod image, when it is built (verify builds it).
@@ -191,7 +194,7 @@ case "$cmd" in
       step "names (shared networks)" names_board
     fi
     # The default backend's own tooling: not a custom backend's (phase C), said once per check.
-    custom_backend() { [[ "$DOCTOR_BACKEND" != default ]]; }    # not Oliva's PHP (or a marker it cannot read)
+    custom_backend() { (( ! DOCTOR_PHP )); }    # not Oliva's PHP (or a marker it cannot read)
     skip_custom() {
       if [[ "$DOCTOR_BACKEND" == unreadable ]]; then echo "   SKIP (.oliva-app cannot be read: see the identity line above)"
       else echo "   SKIP (backend=$DOCTOR_BACKEND: outside Oliva's net)"; fi
@@ -244,7 +247,7 @@ case "$cmd" in
       [[ -n "$pid" && "$pid" != 0 ]] || { echo "   (backend no está arriba; se omite)"; return 0; }
       cuid="$(stat -c %u "/proc/$pid" 2>/dev/null)" || { echo "   (not measurable on this host: /proc of the container's process is not visible)"; return 0; }
       huid="$(id -u)"
-      if slot_owned_by_app backend 2>/dev/null; then
+      if [[ "$DOCTOR_BACKEND" != unreadable ]] && slot_owned_by_app backend; then
         # A custom backend's dev override sets no user on purpose (its comments say when to): report it.
         echo "   backend runs as UID $cuid (backend=custom: compose/backend/dev.yml decides; its comments say when to run as your user)"
         return 0

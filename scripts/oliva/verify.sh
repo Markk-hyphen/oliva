@@ -73,6 +73,7 @@
 # Corre sobre la DB de dev (es la de siempre); no crea ni borra stacks.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+source "$(dirname "$0")/../lib/slot-state.sh"   # the marker's one reader (scaffolding A1)
 source "$(dirname "$0")/../lib/upgrade-guards.sh"
 source "$(dirname "$0")/../lib/env-check.sh"
 source "$(dirname "$0")/../lib/queue-guard.sh"
