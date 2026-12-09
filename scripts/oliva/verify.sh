@@ -96,7 +96,10 @@ ONLY="${OLIVA_VERIFY_ONLY:-}"; ONLY=" ${ONLY//,/ } "
 only_off() { [[ "$ONLY" != "  " && "$ONLY" != *" $1 "* ]]; }
 RESULTS=()
 FAILED=0
-BACKEND_SLOT="$(oliva_slot backend)" || die "fix .oliva-app first."
+# The backend's state, read once by the one reader (scaffolding A1); verify stops on a marker it cannot read.
+BACKEND_STATE="$(oliva_state backend)" || die "fix .oliva-app first."
+slot_is_oliva_default backend && BACKEND_PHP=1 || BACKEND_PHP=0
+slot_tested_from_outside backend && BACKEND_OUTSIDE=1 || BACKEND_OUTSIDE=0
 CUSTOM_OWN=()
 
 # step <name> <function>: PASS, FAIL, or WARN when the function set STEP_WARN (an exit code cannot
@@ -115,8 +118,8 @@ step() {
 # A step that reads the default backend (PHP, Symfony, FrankenPHP): skipped, out loud, under a custom one.
 step_default() {
   only_off "$1" && return 0
-  if [[ "$BACKEND_SLOT" == custom ]]; then
-    RESULTS+=("SKIP  $1 (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=("$1"); return 0
+  if (( ! BACKEND_PHP )); then
+    RESULTS+=("SKIP  $1 (backend=$BACKEND_STATE: outside Oliva's net)"); CUSTOM_OWN+=("$1"); return 0
   fi
   step "$@"
 }
@@ -159,14 +162,14 @@ do_compose_layout() {
 do_app() {
   local f
   if is_app; then
-    echo "$(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")"
+    oliva_marker_get name
     for f in AGENTS.pre-oliva-1.7.md README.pre-oliva-1.7.md; do
       [[ -f "$f" ]] && warn "$f is still here: move what is yours into ${f%.pre-oliva-1.7.md}.md, then delete it"
     done
     [[ "$(head -1 AGENTS.md 2>/dev/null)" == "@docs/oliva/agent-guide.md" ]] \
       || { warn "AGENTS.md does not import the framework guide: its first line must be @docs/oliva/agent-guide.md"; return 1; }
-    if [[ "$(oliva_slot backend)" == custom ]]; then
-      echo "backend=custom (backend/CONTRACT.md)"
+    if (( BACKEND_OUTSIDE )); then
+      echo "backend=$BACKEND_STATE (backend/CONTRACT.md)"
       backend_card_guard "${DEV[@]}" || return 1
     fi
   elif [[ -e docs/roadmap.md ]]; then
@@ -272,7 +275,7 @@ do_worker_mode() {
 }
 do_dev_cache() { dev_cache_stale_check || return 1; echo "Symfony caches fresh"; }
 do_migrations() {
-  if [[ "$BACKEND_SLOT" == default ]]; then be bin/console doctrine:migrations:up-to-date; return; fi
+  if (( BACKEND_PHP )); then be bin/console doctrine:migrations:up-to-date; return; fi
   # A custom backend: Oliva cannot read its migrations; the contract's proof is migrate's exit.
   local cid code
   cid="$("${DEV[@]}" ps -aq migrate 2>/dev/null)"
@@ -311,7 +314,7 @@ do_prod_build() { "${PROD[@]}" build backend frontend gateway; }
 # needs the commands of the services it uses (what the card declares; the guards check they match).
 do_gate() {
   local prof=(--profile '*')
-  [[ "$BACKEND_SLOT" == custom ]] && prof=()
+  (( BACKEND_OUTSIDE )) && prof=()
   "$(dirname "$0")/../lib/image-gate.sh" "${PROD[@]}" "${prof[@]}"
 }
 
@@ -427,16 +430,16 @@ step names       do_names
 (( NAMES_SKIP )) && RESULTS[-1]="SKIP  names (no shared network on this machine)"
 step_default prod-worker do_prod_worker
 if only_off ci-build; then :
-elif [[ "$BACKEND_SLOT" == custom ]]; then RESULTS+=("SKIP  ci-build (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
+elif (( ! BACKEND_PHP )); then RESULTS+=("SKIP  ci-build (backend=$BACKEND_STATE: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
 elif fork_has_extensions; then step ci-build do_ci_build
 else RESULTS+=("SKIP  ci-build (php-extensions.txt vacío)"); fi
-[[ "$BACKEND_SLOT" == custom ]] && step conformance do_conformance
+(( BACKEND_OUTSIDE )) && step conformance do_conformance
 (( ${#RESULTS[@]} )) || die "OLIVA_VERIFY_ONLY=\"${OLIVA_VERIFY_ONLY:-}\" names no step of verify (the names in brackets at the top of scripts/oliva/verify.sh)"
 
 echo
 echo "── verify: $(basename "$PWD") ──"
 printf '   %s\n' "${RESULTS[@]}"
 if (( ${#CUSTOM_OWN[@]} )); then
-  echo "   backend=custom: ${#CUSTOM_OWN[@]} checks are your backend's own, outside Oliva's net: ${CUSTOM_OWN[*]}"
+  echo "   backend=$BACKEND_STATE: ${#CUSTOM_OWN[@]} checks are your backend's own, outside Oliva's net: ${CUSTOM_OWN[*]}"
 fi
 exit $FAILED
