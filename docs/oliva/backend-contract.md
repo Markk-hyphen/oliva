@@ -274,8 +274,8 @@ It needs nothing from the backend's code: it runs the image and makes HTTP reque
   dev stack, and it is always removed, volumes included. It never reads the app's `.env`: the
   backend gets `.env.example` with every generated secret of the manifests freshly made, then
   `.env.backend`, as a real stack would.
-- **The gateway's trust (K10)** is read from what `compose.prod.yml` and
-  `compose.shared-infra.yml` ship, not from this host's `.env`.
+- **The gateway's trust (K10)** is read from what `compose/gateway/prod.yml` and
+  `compose/gateway/shared.yml` ship, not from this host's `.env`.
 - **Output:** one line per assertion, `PASS`, `FAIL` (mandatory, with the reason), `WARN`
   (recommended), `SKIP` (not tested, and why), `DECLARED`. Exit `0` when every mandatory
   assertion passed, `1` when one failed, `2` when none failed but one was not tested (for

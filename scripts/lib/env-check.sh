@@ -574,7 +574,7 @@ env_check() {
       done < <(_ec_upstreams "$gval")
     done
 
-    # Staging never inherits production's knobs (compose.staging.yml). Say what that means
+    # Staging never inherits production's knobs (compose/gateway/staging.yml). Say what that means
     # whenever production replaces a slot, and say it every run when staging shares production's
     # backend or hub on purpose: staging's traffic then reaches production's data or subscribers.
     if [[ "$stackenv" == staging ]]; then

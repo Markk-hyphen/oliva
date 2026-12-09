@@ -67,7 +67,7 @@ guard_worker_env() {
 !! Fix: borrar la línea FRANKENPHP_CONFIG= del .env (y de .env.backend
 !! si está) de este host, y volver a deployar.
 !! Si es un opt-out deliberado a modo clásico (environment: de
-!! compose.prod.yml), este aviso es esperado.
+!! compose/backend/prod.yml), este aviso es esperado.
 !! ================================================================
 
 EOF

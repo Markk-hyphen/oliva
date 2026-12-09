@@ -96,7 +96,7 @@ An app can be born with its own backend, in any language:
 
 Everything Compose creates is derived from the project name (images, networks, volumes, network aliases), so apps never collide on the same Docker host. Staging is just one more app on the same host, with its own throwaway database and seeded data.
 
-Going further, several apps can share one Postgres, RabbitMQ and reverse proxy instead of each running its own. That's the opt-in `compose.shared-infra.yml` overlay. Today it's built around the maintainer's own server layout (the shared services live in a separate infra repo) and isn't packaged for general use; making it a self-contained option is on the roadmap. The runbooks are in [`docs/oliva/agent-guide.md`](docs/oliva/agent-guide.md).
+Going further, several apps can share one Postgres, RabbitMQ and reverse proxy instead of each running its own. That's the opt-in `shared` level (`./oliva compose-files shared`). Today it's built around the maintainer's own server layout (the shared services live in a separate infra repo) and isn't packaged for general use; making it a self-contained option is on the roadmap. The runbooks are in [`docs/oliva/agent-guide.md`](docs/oliva/agent-guide.md).
 
 ---
 
@@ -337,12 +337,11 @@ oliva/
 │   ├── lib/                # guards: env, queues, backend, bind mounts, image gate, upgrade
 │   └── deploy*.sh / down*.sh
 ├── tests/                  # Oliva's own tests and the control backend (does not ship to apps)
-├── compose.base.yml          # Oliva's: every stack's base
-├── compose.yaml              # Oliva's: dev, loaded by a bare `docker compose`
-├── compose/<slot>/dev.yml    # Oliva's: each slot's dev setup
-├── compose.prod.yml
-├── compose.staging.yml
-├── compose.shared-infra.yml  # opt-in: shared Postgres/RabbitMQ/proxy
+├── compose.base.yml          # Oliva's: the gateway and the networks, every stack
+├── compose.yaml              # Oliva's: dev, loaded by a bare `docker compose` (includes compose.state.yml)
+├── compose.state.yml         # this app's dev list, rendered from .oliva-app
+├── compose/<slot>/<level>.yml  # Oliva's: each slot by level (base, dev, prod, shared, staging)
+├── compose/joints/<a>+<b>/   # Oliva's: what two present slots need from each other
 ├── compose.app.yml           # the app's own services, every stack (Oliva ships it empty)
 ├── compose.override.yml      # the app's, dev only (optional; Oliva has none)
 └── secrets/                # the JWT key pair, made by ./oliva env init (gitignored)

@@ -446,7 +446,7 @@ cmd_init_staging() {
 
   # 4. Staging's key pair, once its passphrase is final.
   if ! slot_is_oliva_default backend; then
-    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=$bslot: compose.staging.yml mounts this directory)"; fi
+    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=$bslot: compose/backend/staging.yml mounts this directory)"; fi
   else
     (( failed )) || provision_jwt_keys
   fi

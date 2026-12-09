@@ -27,7 +27,7 @@ Oliva se versiona (`OLIVA_VERSION`, tags `vX.Y.Z`) y las apps hechas con Oliva v
 ```bash
 docker compose up
 ```
-A bare `docker compose` is the dev stack: `compose.yaml` loads `compose.base.yml`, Oliva's dev file of each slot (`compose/<slot>/dev.yml`: it mounts the source code, FrankenPHP worker mode with a watcher, Vite with HMR, and publishes the gateway on `${GATEWAY_PORT:-80}`) and the app's `compose.app.yml`; Compose adds the app's `compose.override.yml` (dev only) when it exists. Which file is whose, and what an app may put in its own: "The app's compose layer" below.
+A bare `docker compose` is the dev stack: `compose.yaml` includes `compose.state.yml`, which lists `compose.base.yml`, the files of each slot this app has (`compose/<slot>/base.yml` and `dev.yml`: they mount the source code, FrankenPHP worker mode with a watcher, Vite with HMR, and publishes the gateway on `${GATEWAY_PORT:-80}`) and the app's `compose.app.yml`; Compose adds the app's `compose.override.yml` (dev only) when it exists. Which file is whose, and what an app may put in its own: "The app's compose layer" below.
 
 **Migrations (since 1.11.0):** a one-shot `migrate` service applies them before any PHP service starts, and `docker compose up -d` runs it again, so a migration you just generated is applied by the next `up`. If it fails, nothing PHP starts, `up --wait` and the deploys fail with `service "migrate" didn't complete successfully`, and `docker compose logs migrate` (or `./oliva doctor`) shows the error. Two runs at once are safe (one wins, the other fails, nothing half-applied) as long as the migration is transactional; one that opts out (`isTransactional(): false`, `CREATE INDEX CONCURRENTLY`) is the app's responsibility.
 
@@ -68,7 +68,7 @@ OLIVA_STACK=prod docker compose $(./oliva compose-files prod) build
 - `docs/oliva/` — docs **del framework** que bajan a cada fork: `actualizaciones.md` (sistema de updates) y `UPGRADING.md` (notas por versión)
 - `scripts/oliva/` — herramientas de mantenimiento y sync (`deps.sh`, `sync.sh`, `verify.sh`, `release.sh`, `owned-paths.txt`)
 - `OLIVA_VERSION` — versión del framework sobre la que está el checkout
-- `compose.base.yml`, `compose.prod.yml`, `compose.shared-infra.yml`, `compose.staging.yml`, `compose.yaml`, `compose/<slot>/dev.yml` — Oliva's compose files (never edited in an app); `compose.app.yml` (every stack) and `compose.override.yml` (dev only) — the app's. See "The app's compose layer"
+- `compose.base.yml`, `compose.yaml`, `compose/<slot>/<level>.yml`, `compose/joints/<a>+<b>/<level>.yml` — Oliva's compose files, by slot and level since 1.15.0 (never edited in an app); `compose.state.yml` — this app's list, rendered from `.oliva-app` (never edited by hand); `compose.app.yml` (every stack) and `compose.override.yml` (dev only) — the app's. See "The app's compose layer"
 - `.env.staging`, `secrets/jwt-staging/` — staging's own values and JWT key pair (gitignored, never production's), created by `./oliva env init --staging`
 - `docs/examples/` — esqueletos de referencia (`*.php.example`) no registrados como código de la app
 - `.env` — this machine's real values, **secrets included**. Gitignored. Created and repaired by `./oliva env init`
@@ -315,15 +315,21 @@ services without editing a file of Oliva's. Design and reasons: `docs/roadmap/ep
 
 | File | Whose | Loaded |
 |---|---|---|
-| `compose.base.yml`, `compose.prod.yml`, `compose.shared-infra.yml`, `compose.staging.yml` | Oliva | the stack they name |
-| `compose.yaml`, `compose/<slot>/dev.yml` | Oliva (`compose/backend/dev.yml` is the app's with `backend=custom`) | dev: a bare `docker compose` |
+| `compose.base.yml` (the gateway, the networks) | Oliva | every stack, first |
+| `compose/<slot>/<level>.yml` (level: `base`, `dev`, `prod`, `shared`, `staging`) | Oliva (with `backend=custom`, `compose/backend/dev.yml`, `dev.queue.yml`, `dev.scheduler.yml` are the app's) | the stacks of that level, while the slot is present |
+| `compose/joints/<a>+<b>/<level>.yml` | Oliva | while both slots are present (what one needs from the other) |
+| `compose.yaml` | Oliva | dev: a bare `docker compose` (it includes `compose.state.yml`) |
+| `compose.state.yml` | rendered from the app's `.oliva-app` (birth, `init --adopt`, the sync) | dev: the list `compose.yaml` includes; never edited by hand |
 | **`compose.app.yml`** | **the app** | **every stack** (dev, production, shared infra, staging), last |
 | **`compose.override.yml`** | **the app** | **dev only** (Compose finds it; every Oliva tool names it) |
 
 Oliva's files are never edited in an app: a sync would overwrite the edit, or carry it silently. The
 `compose-layout` guard compares them with Oliva's version (`scripts/oliva/compose-layout.sha256`) and stops
-`verify`, `doctor` and both deploys while one differs or a pre-1.14.0 `docker-compose*.yml` is left. An app
-crossing from an older Oliva gets there with `./oliva init --adopt` (the sync flow above).
+`verify`, `doctor` and both deploys while one differs, a pre-1.14.0 `docker-compose*.yml` is left,
+`compose.state.yml` differs from what `.oliva-app` says, or a file of a slot the app left out is still there.
+The production, shared and staging lists are built the same way, from the marker (`./oliva compose-files
+<stack>`). An app crossing from an older Oliva gets there with `./oliva init --adopt` (the sync flow above);
+from 1.14.2 the 1.15.0 sync does it by itself.
 
 ### What goes in `compose.app.yml`
 
@@ -436,14 +442,14 @@ app_network  healthcheck` and `~ backend  depends_on: pdf`; after `up`, `layer: 
 `http://pdf:3000/forms/chromium/convert/html` (proven: a real PDF back). If the image was built here instead (`build: ./pdf`), it
 would add `image: ${COMPOSE_PROJECT_NAME}-pdf:${OLIVA_STACK:-dev}`.
 
-## Infra compartida (opcional): `compose.shared-infra.yml`
+## Infra compartida (opcional): the `shared` level (`compose/<slot>/shared.yml`)
 
 Overlay genérico, **opt-in**, para cuando varias apps Oliva comparten un mismo
 VPS con Postgres/RabbitMQ/reverse-proxy en un repo de infra separado (no es
 código de Oliva ni de ninguna app — es su propia capa de Infrastructure-as-Code,
 ver convención en `agent-commands.md`/memoria del proyecto de infra).
 
-Se apila encima de `compose.prod.yml`, no lo reemplaza (`./oliva compose-files shared` is the whole list):
+Since 1.15.0 shared infra is a level: each present slot's `shared.yml` (and the gateway's, `compose/gateway/shared.yml`) stacks on top of its `prod.yml`, never replacing it (`./oliva compose-files shared` is the whole list):
 
 ```bash
 # Standalone (DB propia, de siempre):
@@ -490,8 +496,8 @@ en el `.env` del host (gitignored; nunca en `.env.backend`, que está trackeado)
 > ong` da `ong-frontend`, con `-p ong-staging` da `ong-staging-frontend` —
 > nunca colisionan.
 
-Es reversible: si una app deja de usar infra compartida, simplemente no se pasa
-ese `-f` al arrancar — `compose.prod.yml` standalone sigue intacto (`./oliva compose-files prod`).
+Es reversible: si una app deja de usar infra compartida, simplemente usa la lista `prod`
+(`./oliva compose-files prod`): los archivos `shared.yml` no entran ahí.
 
 **Names on the shared networks (X35, since 1.14.0).** A container on its app network and on `data_net` or
 `proxy_net` is answered, for a name both have, from the first network in name order: for an app named after
@@ -601,7 +607,7 @@ stack de producción.
 2. **Create `.env.staging`** (gitignored: it does NOT come with the pull): `./oliva env init --staging`.
    It writes staging's **own** secrets there (`APP_SECRET`, `JWT_PASSPHRASE`, the Mercure keys, and every
    `gen:` secret of the app's `env.manifest`) and staging's own JWT key pair in `secrets/jwt-staging`, which
-   `compose.staging.yml` mounts instead of production's. Never copy production's: until 1.14.0 staging ran
+   the staging level (`compose/backend/staging.yml`, `compose/scheduler/staging.yml`) mounts instead of production's. Never copy production's: until 1.14.0 staging ran
    on them, and a token staging signed was valid in production (X36). Then set in `.env.staging`:
    `DATABASE_URL` (the URL the previous step printed: host `postgres`, `<app>_staging_user`,
    `<app>_staging_db`), with queues the staging `RABBITMQ_DSN`, and every other variable of the app's
@@ -617,7 +623,7 @@ stack de producción.
    ```
    The list starts with `--env-file .env --env-file .env.staging` (interpolation reads both, `.env.staging`
    last); the services load `.env` → `.env.backend` → `.env.staging`, so `.env.staging` wins.
-   `APP_ENV=staging` is set by `compose.staging.yml` through `environment:` (not env_file: see the
+   `APP_ENV=staging` is set by the staging level (`compose/<slot>/staging.yml`) through `environment:` (not env_file: see the
    precedence gotcha below).
 5. **Migrations:** automatic, by the `migrate` service, on the staging database (`.env.staging`
    loads last). To check:
@@ -636,19 +642,19 @@ Para bajar staging (preserva el volumen de la DB desechable): `./scripts/down-st
 y project name `<app>-staging`). Para purgar también el volumen:
 `docker compose -p <app>-staging $(./oliva compose-files staging) down -v`.
 
-> **env_file de staging:** `compose.staging.yml` usa `env_file: !override`
+> **env_file de staging:** each slot's `staging.yml` usa `env_file: !override`
 > (Compose >= 2.24; Oliva requires 2.26.0) para REEMPLAZAR (no concatenar)
 > la lista del base. Sin `!override`, Compose concatena listas → `.env`/`.env.backend`
 > aparecerían duplicados. Con él, la lista queda `[.env, .env.backend, .env.staging]`
 > y `.env.staging` carga último, pisando `DATABASE_URL`.
 
 > **Gotcha — precedencia de `APP_ENV` (la saga que costó 3 capas):** en Compose,
-> `environment:` > `env_file:` > `ENV` horneado en la imagen. `compose.prod.yml`
+> `environment:` > `env_file:` > `ENV` horneado en la imagen. `compose/backend/prod.yml` (and the scheduler's)
 > hardcodea `environment: APP_ENV=prod` en backend/scheduler — sin un
-> override explícito en `compose.staging.yml`, ese `environment:` pisaba
+> override explícito en el nivel staging, ese `environment:` pisaba
 > `.env.staging` (env_file) Y el `ENV` del Dockerfile, pese a apilarse encima.
 > Síntoma real: `fixtures:load` fallaba con "command not defined" porque
-> `prod` no está en `bundles.php`. Por eso `compose.staging.yml`
+> `prod` no está en `bundles.php`. Por eso `compose/<slot>/staging.yml`
 > fija `environment: [APP_ENV=staging]` explícito en backend/scheduler, y el
 > stage `staging` del Dockerfile borra el `.env.local.php` heredado
 > de prod (otra capa que pisaba el entorno). Regla general para diagnosticar

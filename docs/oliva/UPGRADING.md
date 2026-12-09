@@ -27,6 +27,44 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
+## 1.15.0
+
+> **Oliva's compose files are split by slot and level, and each app's list comes from its `.oliva-app`.**
+> `compose.prod.yml`, `compose.staging.yml` and `compose.shared-infra.yml` are gone: each slot has
+> `compose/<slot>/{base,dev,prod,shared,staging}.yml`, what two slots need from each other lives in
+> `compose/joints/<a>+<b>/`, and `compose.base.yml` keeps the gateway and the networks. `compose.yaml`
+> includes `compose.state.yml`, this app's list, rendered from `.oliva-app`. Every stack resolves exactly
+> what it resolved on 1.14.2. A bare `docker compose` still works.
+
+**Action required in the app**
+
+- [merge, guard: compose-layout] Sync to 1.14.2 first if you are on 1.14.0 or 1.14.1
+  (`scripts/oliva/sync.sh start v1.14.2`), then to 1.15.0: the 1.15.0 engine then renders
+  `compose.state.yml`, records `compose_layout=1.15.0` in `.oliva-app` and commits it after the merge
+  (`sync: the 1.15.0 compose layout…`); nothing else to do. An app that jumped straight from 1.14.0 or
+  1.14.1 is merged by its old engine, which does neither: `verify` (step `compose-layout`), `doctor` and
+  both deploys say so and stop; run `./oliva init --adopt` on the sync branch, before `sync.sh verify`.
+  It renders the state file and records the layout; nothing of yours moves.
+- [decision] A script or a document of your own that names `compose.prod.yml`, `compose.staging.yml` or
+  `compose.shared-infra.yml` stops working (Compose: "no such file"). Use `$(./oliva compose-files
+  <dev|prod|shared|staging>)` instead: the list, in its order, for this app's slots.
+
+**What changed**
+
+- The compose layout (scaffolding B1). `scripts/lib/compose-files.sh` builds every stack's list from the
+  marker: per level, the gateway's file, then each present slot's, then the joints whose two slots are
+  present, `compose.app.yml` last. `./oliva compose-files` keeps its interface.
+- `compose.state.yml` is rendered by birth, `init --adopt` and the sync; it is never edited by hand. The
+  `compose-layout` guard is red while it differs from what `.oliva-app` says, and while a file of a slot the
+  app left out is still there (none can be left out yet: that comes with the next steps of 1.15.0), and while a
+  `.yml` under `compose/` is one no stack loads (not Oliva's, nor a custom backend's `dev.<slot>.yml` for slots
+  that exist): before, such a file was ignored with nothing said.
+- **`backend=custom`:** only the backend's dev files are the app's now (`compose/backend/dev.yml`,
+  `dev.queue.yml`, `dev.scheduler.yml`, `dev.scheduler+database.yml`). `compose/backend/{base,prod,shared,staging}.yml`
+  are Oliva's (the contract every backend runs under) and arrive with the sync. An app born custom on 1.15.0
+  gets its dev setup in three files (backend services; the worker; the scheduler); an older custom app keeps
+  its one `compose/backend/dev.yml`, which still works.
+
 ## 1.14.2 — 2026-12-09
 
 > **The sync hands off to the destination's engine** (scaffolding epic, OS9), released alone so that
