@@ -42,7 +42,7 @@ _ss_lines() {
   tr -d '\r' < "$OLIVA_SLOT_MARKER" | awk 'NF && !/^[[:space:]]*#/'
 }
 
-_ss_kinds() { local d; for d in "$(_ss_data "$OLIVA_KINDS_DIR")/$1"/*/; do [[ -d "$d" ]] && basename "$d"; done; }
+_ss_kinds() { local d; for d in "$(_ss_data "$OLIVA_KINDS_DIR")/$1"/*/; do if [[ -d "$d" ]]; then basename "$d"; fi; done; }
 
 oliva_marker_check() {
   local slots lines key val st ok k bad=0
@@ -67,7 +67,7 @@ oliva_marker_check() {
     done
     if (( ! ok )) && [[ " $st " == *" kind "* && -n "$val" ]] && grep -qx -- "$val" <<< "$(_ss_kinds "$key")"; then ok=1; fi
     if (( ! ok )); then
-      local known; known="$(for k in $st; do [[ "$k" == kind ]] && _ss_kinds "$key" || echo "$k"; done | paste -sd' ')"
+      local known; known="$(for k in $st; do if [[ "$k" == kind ]]; then _ss_kinds "$key"; else echo "$k"; fi; done | paste -sd' ')"
       _ss_msg "$OLIVA_SLOT_MARKER: $key=$val is not a state of the $key slot. Valid: ${known// /, }."; bad=1
     fi
   done <<< "$lines"

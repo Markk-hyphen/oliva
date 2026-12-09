@@ -84,6 +84,9 @@ boom "frontend=fastapi (kinds only where the slot takes them)" "frontend=fastapi
 boom "an unknown key" '"colour" is neither a slot' name=app colour=blue
 boom "a line without =" '"backend custom" is not key=value' name=app "backend custom"
 boom "an empty value" "backend= is not a state of the backend slot" name=app "backend="
+marker name=app backend=fastapl
+r="$(OLIVA_KINDS_DIR="$W/nokinds" rc_of oliva_state backend)"
+[[ "$r" == 1 ]] && err_has "Valid: default, custom, absent." && ok "💥 no kind installed: the valid list names only real states (never the word 'kind')" || bad "no kinds: $(cat "$W/err")"
 marker name=app; chmod 000 .oliva-app
 [[ "$(rc_of oliva_state backend)" == 1 ]] && err_has "exists but cannot be read" && ok "💥 an unreadable marker → error" || bad "💥 unreadable: $(cat "$W/err")"
 chmod 644 .oliva-app; mv scripts/oliva/slot-states.txt scripts/oliva/x
