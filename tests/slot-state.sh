@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+#
+# The one reader of .oliva-app (scaffolding A1): scripts/lib/slot-state.sh. Every state of every slot read
+# back, the capabilities per state, the writer, and the 💥: every marker Oliva cannot read is an error with
+# its own message, never the default. No docker, ~2 s.
+#
+#   tests/slot-state.sh
+set -uo pipefail
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+W="$(mktemp -d)"; trap 'chmod -R u+rw "$W" 2>/dev/null; rm -rf "$W"' EXIT
+FAILS=0; ok() { echo "   PASS  $*"; }; bad() { echo "   FAIL  $*"; FAILS=$((FAILS+1)); }
+cd "$W" || exit 1
+mkdir -p scripts/oliva scripts/lib kinds/backend/testkind
+cp "$SRC/scripts/oliva/slot-states.txt" scripts/oliva/
+cp "$SRC/scripts/lib/slot-state.sh" "$SRC/scripts/lib/backend-slot.sh" scripts/lib/
+printf 'needs-database\nsupports-queue\n' > kinds/backend/testkind/kind.txt
+export OLIVA_KINDS_DIR="$W/kinds"
+run() { bash -c 'source scripts/lib/backend-slot.sh; "$@"' _ "$@" 2>"$W/err"; }
+rc_of() { run "$@" >/dev/null; echo $?; }
+err_has() { grep -qF -- "$1" "$W/err"; }
+marker() { printf '%s\n' "$@" > .oliva-app; }
+
+echo "── reading"
+rm -f .oliva-app
+[[ "$(run oliva_states | paste -sd' ')" == "backend=default frontend=default database=default queue=default realtime=default scheduler=default gateway=default" ]] \
+  && ok "no marker (Oliva's own repository): every slot default" || bad "no marker: $(run oliva_states | paste -sd' ')"
+marker name=app adopted_on=1.14.0 date=2026-12-05 compose_layout=1.14.0
+[[ "$(rc_of oliva_marker_check)" == 0 && "$(run oliva_state backend)" == default ]] && ok "a real app's marker (identity keys only): valid, default" || bad "real marker: $(cat "$W/err")"
+n=0; m=0
+while read -r _ slot states; do
+  for st in $states; do
+    [[ "$st" == kind ]] && { [[ "$slot" == backend ]] && st=testkind || continue; }
+    m=$((m+1)); marker name=app "$slot=$st"
+    [[ "$(run oliva_state "$slot")" == "$st" ]] && n=$((n+1)) || bad "$slot=$st read back as '$(run oliva_state "$slot")': $(cat "$W/err")"
+  done
+done < <(grep '^slot ' scripts/oliva/slot-states.txt)
+(( n == m && m >= 16 )) && ok "every state of every slot read back ($n)" || bad "states read back: $n of $m"
+printf 'name=app\r\nbackend=custom\r\n' > .oliva-app
+[[ "$(run oliva_state backend)" == custom ]] && ok "CRLF marker read" || bad "CRLF: $(cat "$W/err")"
+
+echo "── capabilities"
+cap() { local s="$1" c="$2"; run "$c" "$s"; echo $?; }
+row() { echo "$(cap "$1" slot_present)$(cap "$1" slot_is_oliva_default)$(cap "$1" slot_owned_by_app)$(cap "$1" slot_tested_from_outside)"; }
+marker name=app;                  [[ "$(row backend)" == 0011 ]] && ok "default: present, Oliva's, not the app's, not tested from outside" || bad "default row $(row backend)"
+marker name=app backend=custom;   [[ "$(row backend)" == 0100 ]] && ok "custom: present, not Oliva's, the app's, tested from outside" || bad "custom row $(row backend)"
+marker name=app backend=testkind; [[ "$(row backend)" == 0110 ]] && ok "a kind: present, not Oliva's, not the app's, tested from outside" || bad "kind row $(row backend)"
+marker name=app queue=absent;     [[ "$(row queue)" == 1111 ]] && ok "absent: nothing" || bad "absent row $(row queue)"
+marker name=app
+[[ "$(rc_of backend_can supports-queue)$(rc_of backend_can supports-scheduler)$(rc_of backend_can needs-database)" == 000 ]] && ok "default backend: needs a database, supports queue and scheduler (data)" || bad "default caps"
+marker name=app backend=testkind
+[[ "$(rc_of backend_can supports-queue)$(rc_of backend_can supports-realtime)" == 01 ]] && ok "a kind's capabilities from its kind.txt" || bad "kind caps"
+marker name=app backend=absent
+[[ "$(rc_of backend_can needs-database)" == 1 ]] && ok "absent backend: supports nothing" || bad "absent caps"
+marker name=app backend=custom
+sed 's/{{[A-Z_]*}}/x/g' "$SRC/scripts/oliva/templates/backend-custom/CONTRACT.md.tpl" > /dev/null 2>&1
+mkdir -p backend; cp "$SRC/scripts/oliva/templates/backend-custom/CONTRACT.md.tpl" backend/CONTRACT.md
+[[ "$(rc_of backend_can supports-queue)" == 2 ]] && ok "custom, card says pending: 2 (not declared), never a no" || bad "custom pending: $(rc_of backend_can supports-queue) $(cat "$W/err")"
+sed -i 's/^Uses queues:.*/Uses queues: yes/; s/^Publishes realtime:.*/Publishes realtime: no/' backend/CONTRACT.md
+[[ "$(rc_of backend_can supports-queue)$(rc_of backend_can supports-realtime)" == 01 ]] && ok "custom: the card's declarations (yes / no)" || bad "custom decl: $(cat "$W/err")"
+
+echo "── writer"
+marker name=app date=2026-12-05
+run oliva_marker_set backend custom && run oliva_marker_set backend custom && run oliva_marker_set compose_layout 1.15.0
+[[ "$(grep -c '^backend=' .oliva-app)" == 1 && "$(run oliva_state backend)" == custom && "$(run oliva_marker_get compose_layout)" == 1.15.0 && "$(run oliva_marker_get name)" == app ]] \
+  && ok "set twice: one line; other keys kept" || bad "writer: $(cat .oliva-app | paste -sd' ')"
+[[ "$(stat -c %a .oliva-app)" == 644 ]] && ok "the marker stays 644 (mktemp makes 0600)" || bad "mode $(stat -c %a .oliva-app)"
+run oliva_marker_set compose_layout 1.15.1; [[ "$(grep -c '^compose_layout=' .oliva-app)" == 1 ]] && ok "replacing a value: one line" || bad "replace"
+marker name=app backend=custom backend=default
+[[ "$(rc_of oliva_marker_set queue absent)" == 1 ]] && [[ "$(grep -c '^queue=' .oliva-app)" == 0 ]] && ok "never writes over a broken marker" || bad "set over a duplicate"
+[[ "$(rc_of oliva_marker_set "bad key" x)" == 1 ]] && ok "refuses a key that is not a key" || bad "bad key"
+marker name=app
+[[ "$(rc_of oliva_marker_set backend fastapl)" == 1 ]] && ! grep -q fastapl .oliva-app && ok "refuses to write a state the slot does not take (validated before it lands)" || bad "set invalid value: $(cat .oliva-app | paste -sd' ')"
+[[ -z "$(find . -maxdepth 1 -name '.oliva-app.*')" ]] && ok "no temporary file left behind" || bad "temp left: $(ls -a)"
+
+echo "── 💥 markers Oliva cannot read (each: an error naming it, rc 1, never the default)"
+boom() { local name="$1" want="$2"; shift 2; marker "$@"
+  local r; r="$(rc_of oliva_state backend)"
+  if [[ "$r" != 0 ]] && err_has "$want"; then ok "💥 $name → \"$want\""; else bad "💥 $name: rc $r, $(cat "$W/err")"; fi
+  local c; run slot_present backend >/dev/null; c=$?; (( c == 2 )) || bad "💥 $name: slot_present answered $c (must be 2, not a yes/no)"; }
+boom "backend=fastapl" "backend=fastapl is not a state of the backend slot. Valid: default, testkind, custom, absent" name=app backend=fastapl
+boom "a duplicate line" '"backend" appears twice' name=app backend=custom backend=custom
+boom "gateway=absent" "gateway=absent is not a state of the gateway slot. Valid: default" name=app gateway=absent
+boom "frontend=fastapi (kinds only where the slot takes them)" "frontend=fastapi is not a state of the frontend slot" name=app frontend=fastapi
+boom "an unknown key" '"colour" is neither a slot' name=app colour=blue
+boom "a line without =" '"backend custom" is not key=value' name=app "backend custom"
+boom "an empty value" "backend= is not a state of the backend slot" name=app "backend="
+marker name=app; chmod 000 .oliva-app
+[[ "$(rc_of oliva_state backend)" == 1 ]] && err_has "exists but cannot be read" && ok "💥 an unreadable marker → error" || bad "💥 unreadable: $(cat "$W/err")"
+chmod 644 .oliva-app; mv scripts/oliva/slot-states.txt scripts/oliva/x
+[[ "$(rc_of oliva_state backend)" == 1 ]] && err_has "slot-states.txt is missing" && ok "💥 the data file missing → error" || bad "💥 no data: $(cat "$W/err")"
+mv scripts/oliva/x scripts/oliva/slot-states.txt
+marker name=app frontend=nope colour=blue
+out="$(bash -ec 'source scripts/lib/slot-state.sh; oliva_marker_check; echo AFTER' 2>&1)"
+grep -q "frontend=nope" <<< "$out" && grep -q '"colour"' <<< "$out" && ! grep -q AFTER <<< "$out" && ok "under set -e: every error printed, then the caller stops" || bad "set -e: $out"
+
+echo "── oliva_slot (the transitional wrapper)"
+marker name=app backend=custom; [[ "$(run oliva_slot backend)" == custom ]] && ok "custom → custom" || bad "wrapper custom"
+marker name=app backend=absent; [[ "$(rc_of oliva_slot backend)" == 1 ]] && err_has "does not handle that state yet" && ok "💥 absent → refused out loud (old callers never take it for default)" || bad "wrapper absent: $(cat "$W/err")"
+marker name=app backend=fastapl; [[ "$(rc_of oliva_slot backend)" == 1 ]] && ok "💥 fastapl → refused" || bad "wrapper fastapl"
+
+echo; (( FAILS == 0 )) && { echo "slot-state: every assertion held"; exit 0; }; echo "slot-state: $FAILS failed"; exit 1

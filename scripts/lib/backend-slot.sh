@@ -56,13 +56,17 @@ oliva_service_blocks() {
     { if (keep) printf "%s", buf; buf = ""; if (keep) print }'
 }
 
+# The one reader of the marker (scaffolding A1). oliva_slot stays for the callers A2 has not moved yet: it
+# answers only default|custom, and refuses every other state out loud (absent and the kinds are not
+# handled by those callers), so no caller takes a state it does not know for the default.
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/slot-state.sh"
 oliva_slot() {
   local v
-  v="$(sed -n "s/^$1=//p" "$OLIVA_SLOT_MARKER" 2>/dev/null | sed -n '$p' | tr -d '\r')"
+  v="$(oliva_state "$1")" || return 1
   case "$v" in
-    ""|default) echo default ;;
-    custom)     echo custom ;;
-    *) echo "!! $OLIVA_SLOT_MARKER says $1=$v: Oliva only knows $1=custom (or no line, the default). Fix that line." >&2
+    default|custom) echo "$v" ;;
+    *) echo "!! $OLIVA_SLOT_MARKER says $1=$v: this tool does not handle that state yet (only default and custom)." >&2
        return 1 ;;
   esac
 }
