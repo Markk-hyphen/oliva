@@ -16,7 +16,7 @@ keeps honouring it on every sync.
 **State (2026-12-09):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
 after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-B, step B1 (phase A done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+B, step B2 (B1 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -159,7 +159,7 @@ and the scheduler's crontab are not Oliva's code but are the slot's.
 
 | Slot | States | The app's when custom | Removed when absent | Note |
 |---|---|---|---|---|
-| backend | default, fastapi, custom, absent | `backend/`, `docs/examples/`, `compose/backend/`, **`.env.backend`** (R4) | the same, plus every joint with the backend | absent takes its joints with it |
+| backend | default, fastapi, custom, absent | `backend/`, `docs/examples/`, `compose/backend/dev.yml` and `compose/backend/dev.*.yml` only (R23, R24), **`.env.backend`** (R4) | the same, plus every joint with the backend | absent takes its joints with it |
 | frontend | default, custom, absent | `frontend/`, `compose/frontend/`, `.env.frontend` (OM13) | the same | frontend kinds later (OS7) |
 | database | default, absent | — | `compose/database/`, joints with the database | "external" stays a topology (OS13) |
 | queue | default, absent | — | `compose/queue/`, `compose/joints/backend+queue/` | |
@@ -489,7 +489,7 @@ at runtime; the guards already detect real use (`queue-guard`, `realtime_guard`)
 secrets and directories of the absent slot do go, which is what S2 measured. Revisit when a backend kind
 makes the joints per state anyway.
 
-### Re-analysis after step 0 (R1–R22, 2026-12-09)
+### Re-analysis after step 0 (R1–R22, 2026-12-09; R23–R24 found in B1)
 
 Every point of the plan re-read against step 0's results and the code, each sensitive point doubted. **Measured**,
 **read** (in the code, with the place) or **inferred** is said for each. Confirmed suspicions changed the steps
@@ -519,6 +519,8 @@ below; dismissed ones keep their evidence so nobody re-opens them blind.
 | R20 | Every app carries every official kind's sources (`scripts/oliva/kinds/` is owned) | **accepted** (size, not correctness) | C1 states it; G measures the tree's growth |
 | R21 | A slot turned absent leaves containers (N15) and its volume | **measured (OM8)** | F stops them; doctor reports orphans |
 | R22 | A slot's routes answer 404 while a stray container still runs | **measured (OM7)**: 404 | nothing to do; B2's 💥 keeps it |
+| R23 | A custom backend's slot path `compose/backend/` would hand the app Oliva's `base`/`prod`/`shared`/`staging` backend files too: they carry the contract every backend runs under (migrate's one shot, the stop grace, the staging key pair), and the sync would stop updating them | **read** (B1, splitting) | the custom path narrows to the backend's dev files (`slot-paths.txt`, adopt-layout's `_cl_app_owned_c`); proven in `tests/compose-slots.sh`: a custom app synced 1.14.2 → 1.15.0 receives the four contract files, its `dev.yml` untouched, no Oliva dev file arrives |
+| R24 | The dev blocks of the services that run the backend image in another slot (worker, scheduler, the scheduler's wait for the database) are Symfony's mounts and options: in a joint or the scheduler's file a custom backend would inherit them | **measured**: `tests/compose-slots.sh` (first run) found a custom app with the default's `scheduler depends_on database`, absent on 1.14.2 | `compose/backend/dev.<slot>[+<slot>…].yml`, loaded while every slot named is present, the backend's (custom: the app's); birth writes three for a custom app and removes the default's extras; `init --adopt` splits a 1.13 custom override the same way; 💥 the default's extra left in a custom app → identity red |
 
 ### Phase A — the state model (no behaviour change)
 
@@ -921,3 +923,70 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   real apps' markers (copies): valid, silent. No compose file changed (`config` identical by construction).
   Not done: doctor/verify on synced copies of the three apps (they are on 1.14.x; deferred to B1, where
   compose changes and that proof matters). Battery green: slot-state (63), states-check (50), sync-slot-rule (48), sync-handoff (30), slot-ownership (29), init-custom (38), custom-guards (37), compose-layout (66), adopt-layout (59), deps-slot (23), layer-guard (77), env-secrets (90), verify-slot (72). Shellcheck: nothing new vs `main`. CI run 48379973996: 16 jobs green; slot-state and states-check held on both Compose ends (2.26.0 and the runner's).
+- **B1 — compose by slot and joints, from the marker** (`feat/scaffolding`, 2026-12-09). Oliva's compose files
+  split as OM8's `split.py` did, reviewed file by file against its output (headers rewritten: each says its
+  slot, level, when it loads, that an app never edits it): root `compose.base.yml` (gateway, networks),
+  `compose/<slot>/{base,dev,prod,shared,staging}.yml`, `compose/joints/{backend+database,backend+queue}/`; the
+  three overlays removed. `compose-files.sh` builds every list from the marker (`oliva_slot_files`: per level
+  the gateway, the present slots in marker order, the backend's dev extras, the joints with both ends,
+  `compose.app.yml` last); `compose.yaml` includes only `compose.state.yml`, rendered by `oliva_render_state`
+  (birth, `init --adopt`, the sync); `oliva_compose_views`' dev branch reads the same function, never
+  `compose.yaml` (R2). `compose-layout`: layout 1.15.0 (OS17), the state file equal to its rendering (R11),
+  absent slots' files must be missing (R13), the hash list = `compose.yaml` + `compose.base.yml` + every
+  file under `compose/`. The 1.15.0 engine records the layout and renders the state after its merge
+  (staged with a merge in progress, its own commit after a clean one); a 1.14.0/1.14.1 engine does not (N14),
+  and the guard names `init --adopt`, which gained the 1.14.0 → 1.15.0 path. **Found while measuring, fixed:**
+  R23 (a custom app would have owned Oliva's backend contract files: the slot path narrows to the backend's
+  dev files); R24 (the worker's, the scheduler's and the scheduler-waits-for-the-database dev blocks are the
+  backend's: `compose/backend/dev.<slot>[+<slot>].yml`, loaded while every slot named is present; birth writes
+  three for a custom app and removes the default's extras; `init --adopt` splits a 1.13 custom override the
+  same way) — the first run of the new test found a custom app with the default's `depends_on: database`; the
+  sync's post-merge step died under `pipefail` on a destination older than 1.14.0 (`git show` of a missing
+  file, rc 128 after the merge: `sync-slot-rule` red, 4 cases; fixed); adopt's prose said "1.15.0" where the
+  layout it meant is 1.14.0; with the list now read from the marker, verify and both deploys built it before
+  their `states`/slots check and stopped there on a broken marker, and `${a[-1]}` on the empty list is an
+  expansion error that ends the shell: doctor (stderr hidden) printed **nothing** (`states-check` red, 16;
+  fixed: no negative subscript, lists built after the check; 💥 each alone: the subscript back → doctor
+  silent in 4 cases, the deploy's order back → 4 deploys red); **the same surface, point by point** (every caller of a list builder,
+  every reader loop): a reader failing halfway (after the whole-marker check) left a partial view, because
+  `< <(oliva_states)` loses the status — `oliva_slot_files` built a 9-line list without the slot that failed,
+  and `oliva_states_check` (A3) returned 0 for a failure on any slot from `frontend` on; the scripts run under
+  `set -u`, which made it fail by accident, but CI's slot step calls it from `bash -c` without it (fixed: every
+  reader output captured whole with its status, in compose-files, slot-state, conformance; 💥 each alone: the
+  old loop in `oliva_slot_files` → 4 red, in `oliva_states_check` → red on 6 of 7 slots, the test runs with
+  `set +u` as CI does); `adopt`'s proof compared a stack it could not list against `config` with no `-f` (dev)
+  (now it stops, naming it); the layout guard went green when the state's rendering failed (now red); a file
+  under `compose/` no stack loads (a misspelt `dev.<slot>.yml`, a joint or a directory of the app's own) was
+  silent (now red, named; a custom backend's own `dev.<slot>[+<slot>].yml` for slots that exist is accepted,
+  and asks for the state to be rendered again); `down.sh` refuses a broken marker (loud, names the cause); a test harness picked the wrong sync branch (`chore/oliva-sync-1.9.0` sorts after
+  `1.14.2`): caught because two real-app copies did not cross, not a product fault. Proof: `tests/compose-slots.sh`
+  (new, ~4 min, no containers; replaces the OM8 probe in CI `compose-ends`, which now fetches tags): identity
+  of the four stacks with v1.14.2 (all profiles and default ones), dev also by a bare `docker compose` from the
+  root, `backend/` and `/`; a custom app's four stacks; the matrix, 33 combinations × 4 stacks + bare dev, phase
+  B simulated in the copy's data; the layout guard on a queue-absent app (control green in guard, doctor,
+  verify, deploy; then red in all four); the crossing by sync for a default and a custom app (layout recorded,
+  committed, guard green, stacks identical, the custom app's `dev.yml` untouched, Oliva's contract files
+  received); N14 (1.14.1 jumping: red naming `init --adopt`, green after); R9 (three byte-equal
+  `x-backend-build` copies). 💥 each alone, each red: `worker` moved into `compose/backend/base.yml` (16 of 33
+  combinations invalid); a file-relative path in a nested file (identity red); the state file hand-edited with
+  `queue=absent` and an absent slot's file left in place (guard, doctor, verify, deploy before its build); one
+  `x-backend-build` copy edited (R9 and identity); `oliva_compose_views` parsing `compose.yaml` again
+  (`layer-guard` red, 6 cases); the sync not rendering (6 assertions); the default's dev extra in a custom app
+  (identity). **The three real apps** (copies `cp -a` with `.git`, renamed: other project names, never their
+  volumes; their own 1.14.0 engine → `v1.14.2` → a test 1.15.0 cut over v1.14.2, handed off): all three clean,
+  rc 0, layout recorded and committed by the sync; the four stacks of each identical to its pre-sync commit
+  with the same env files; doctor "on the 1.15.0 compose layout", `slots:` all default, no new warning but the
+  `.env.staging` the copies needed (staging lives on the hosts) and the pending `[decision]`; verify
+  `compose-layout`, `layer` green. crypto-pulse merged by its old engine straight (N14, real): guard red naming
+  `init --adopt`, a bare `docker compose` fails loudly (no silent stack), `init --adopt` → green, stacks
+  identical. None of the three names a 1.14 overlay in its own files (their READMEs name the pre-1.14
+  `docker-compose*.yml`, stale since 1.14.0: their identity, not Oliva's). Not measured: each app's `env init
+  --staging` also rewrote the copy's `.env` (no volume under the renamed project: gotcha 64's signal; on the
+  real app the volume exists). Two live cases (`app-layer-live` L13, `gateway-upstreams-live` L2) failed on
+  this machine only because production publishes `80:80` (unchanged from 1.14.2) and crypto-pulse's real dev
+  stack holds :80; on a copy where only that port and the probe's URL changed, both green (43, 21).
+  Battery green on the final tree: slot-state (63), compose-layout (129), compose-slots (68), states-check (50),
+  init-custom (38), custom-guards (37), layer-guard (77), adopt-layout (60), sync-slot-rule (48), slot-ownership
+  (30), sync-handoff (30), env-secrets (90), bind-mounts (35), ci-helpers (28), deps-slot (23), gateway-upstreams
+  (50), verify-slot (72); image-gate (23), probes (13), image-identity (15), shared-names-live (22),
+  staging-secrets-live (22). shellcheck: nothing new against `main`; actionlint: the two SC2046 already there.
