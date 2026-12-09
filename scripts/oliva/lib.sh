@@ -72,7 +72,13 @@ local_oliva_version() { cat OLIVA_VERSION 2>/dev/null || echo "0.0.0"; }
 version_lt() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | sed -n 1p)" == "$1" ]]; }
 
 # Imagen base del backend tal como la fija backend/Dockerfile (PHP exacto del proyecto).
-backend_base_image() { awk '/^FROM / && /frankenphp_upstream/ {print $2; exit}' backend/Dockerfile; }
+# The stage NAMED frankenphp_upstream (`FROM <image> AS frankenphp_upstream`), never a line that only mentions
+# it: `FROM frankenphp_upstream AS frankenphp_base` used to be taken when the stage was renamed, and its first
+# word ("frankenphp_upstream") became an image to build from (P2, measured). Flags (--platform) are skipped.
+backend_base_image() {
+  awk 'toupper($1) == "FROM" && toupper($(NF-1)) == "AS" && $NF == "frankenphp_upstream" {
+         i = 2; while (i < NF && $i ~ /^--/) i++; print $i; exit }' backend/Dockerfile 2>/dev/null
+}
 frontend_base_image() { awk '/^FROM / {print $2; exit}' frontend/Dockerfile; }
 
 # Imagen de herramientas: el PHP EXACTO del proyecto + composer. Se usa para tocar
@@ -88,15 +94,19 @@ composer_tool_image() {
   if ! docker image inspect "$tag" >/dev/null 2>&1; then
     info "construyendo imagen de herramientas $tag (una sola vez)" >&2
     printf 'FROM %s\nCOPY --from=composer/composer:2-bin /composer /usr/bin/composer\n' "$base" \
-      | docker build -q -t "$tag" - >/dev/null
+      | docker build -q -t "$tag" - >/dev/null \
+      || die "could not build the tools image $tag from $base (docker's error above)"
   fi
   echo "$tag"
 }
 
 # composer <args...> sobre ./backend, como el usuario del host (los archivos no quedan de root).
+# `|| return 1` / `|| exit 1` after composer_tool_image: it dies inside $(…), which ends only that subshell,
+# and under a `… || warn` caller set -e is off, so `docker run ""` used to follow ("invalid reference
+# format"), reported as a composer failure (P2, measured in a custom app's `deps.sh audit`).
 run_composer() {
   local img
-  img="$(composer_tool_image)"
+  img="$(composer_tool_image)" || return 1
   docker run --rm -u "$(id -u):$(id -g)" -e COMPOSER_HOME=/tmp/composer \
     -v "$PWD/backend:/app" -w /app --entrypoint composer "$img" \
     --no-interaction "$@"
@@ -124,7 +134,7 @@ composer_lock_versions() {
 # Va ANTES de cada `composer update` que corren los scripts: después, el major ya entró.
 require_bounded_constraints() {
   local img out
-  img="$(composer_tool_image)"
+  img="$(composer_tool_image)" || exit 1
   out="$(docker run --rm \
     -v "$PWD/backend/composer.json:/c/composer.json:ro" \
     -v "$(cd "$OLIVA_DATA_ROOT" && pwd)/scripts/oliva/unbound-constraints.php:/c/check.php:ro" \

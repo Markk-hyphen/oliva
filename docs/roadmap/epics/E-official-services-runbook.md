@@ -439,3 +439,28 @@ Docs: agent guide, README, roadmap item 3 corrected (absent, the shared-infra fl
   init-custom, custom-guards, verify-slot. Seen, pre-existing, not acted on: `upgrade_notes` prints the whole
   history when the app's version has no section (only possible on an unreleased version: `release.sh`
   requires the section).
+- **P2 — deps by slot state, and the die-in-`$(…)` class** (`feat/sync-handoff`, 2026-12-09). H3 reproduced
+  on a custom app born from a release cut, **worse than recorded**: `report` died silently after its first
+  header (a `grep` with no match under `pipefail` ended an assignment under `set -e`); `audit` ran
+  `docker run ""` ("invalid reference format"), then said "composer: failed, rerun" and **"runtime (PHP):
+  ok"** for a layer that never ran; `update` died on a missing FROM. Fixed: the composer, PHP-runtime,
+  FrankenPHP and PHP/Symfony EOL layers run for `backend=default` only, `SKIP (backend=custom: outside
+  Oliva's net)` once per layer, rc only from what ran; `update` adds only files that exist. 🔍 the class, by
+  grep of every function that dies against every `$(…)`: `composer_tool_image` (2 callers) and `generate`
+  (5). **`generate` was reachable**: a manifest row `gen:hexzz` made `env init` print the error, write the
+  secret EMPTY, report it "generated" and exit 0 (and `handle_jwt_passphrase`, run under `|| failed=1`,
+  would have re-encrypted the key with an empty passphrase). Fixed twice: the manifest reader refuses a
+  `gen:` that is not `gen:hexN` with N >= 16 and a `same:` that names no variable (every `env check`:
+  verify, doctor, deploys), and every caller stops (`|| exit 1`). Found on the way and fixed:
+  `backend_base_image` (and env-check's copy) took any FROM line that mentioned `frankenphp_upstream`, so a
+  renamed stage became the image "frankenphp_upstream"; `composer_tool_image` ignored a failed
+  `docker build` and ran the tag anyway; the audit's runtime row said "ok" for a check that could not
+  verify in a default app too (now "not checked, see above"); `audit_summary` died silently when yarn's
+  output had no "vulnerabilities found" line. Proof: the three commands in a custom app (report rc 0 with
+  three SKIPs; audit rc only from yarn and Trivy; update rc 0, the commit holds only `yarn.lock`), a default
+  app as control (composer, EOL, runtime as before), and `tests/deps-slot.sh` (D1–D5, ~8 s). 💥 each alone,
+  red for its reason: callers without `|| exit 1`/`|| return 1` → empty secret "generated" rc 0 /
+  `docker run ""`; no build check → "Unable to find image"; old `git add` → `pathspec` rc 128 after verify;
+  old yarn line → summary cut; custom runtime row → "ok" again. Inferred, not measured: `frontend_base_image`
+  returning empty would give a noisy (not silent) "invalid reference" in `run_yarn`; the frontend is
+  Oliva's in every app until 1.15.0.

@@ -84,6 +84,9 @@ write_env() {
 # ── Values ───────────────────────────────────────────────────────────────────────
 unhealthy() { oliva_unhealthy "$1" was; }
 
+# generate <rule> → a fresh value. Called inside $(…): a die here only ends that subshell, so every caller
+# writes `v="$(generate …)" || exit 1` (P2: `env_set NAME "$(generate bad)"` wrote an empty secret and
+# reported it "generated", rc 0). The manifest reader refuses a bad rule first (oliva_manifest_rows).
 generate() {   # gen:hexN
   [[ "$1" =~ ^gen:hex([0-9]+)$ ]] || die "manifest: unknown generator '$1' (use gen:hexN)"
   openssl rand -hex "${BASH_REMATCH[1]}"
@@ -129,10 +132,12 @@ handle_jwt_passphrase() {
   local rule="$1" current="${ENVV[JWT_PASSPHRASE]:-}" desired why="" key cand old
   local -a keys=() plan=() blocked=()
 
-  if why="$(unhealthy "$current")"; then desired="$(generate "$rule")"; else desired="$current"; fi
+  # `|| exit 1` on every generate: this function runs under `… || failed=1`, where set -e is off, so a
+  # generator that dies would leave an EMPTY passphrase to re-encrypt the key with (P2, measured shape).
+  if why="$(unhealthy "$current")"; then desired="$(generate "$rule")" || exit 1; else desired="$current"; fi
   # Staging: production's passphrase is not staging's (C7), whatever the file says.
   if [[ -n "${PRODV[JWT_PASSPHRASE]:-}" && "$current" == "${PRODV[JWT_PASSPHRASE]}" ]]; then
-    desired="$(generate "$rule")"; why="was production's"
+    desired="$(generate "$rule")" || exit 1; why="was production's"
   fi
   for key in "${JWT_KEYS[@]}"; do [[ -e "$key" ]] && keys+=("$key"); done
 
@@ -235,7 +240,7 @@ volume_of() { case "$1" in database) echo db_data ;; queue) echo rabbitmq_data ;
 
 # ── init ─────────────────────────────────────────────────────────────────────────
 cmd_init() {
-  local rows name slot kind rule why vol volrc target computed failed=0 bslot
+  local rows name slot kind rule why vol volrc target computed failed=0 bslot val
   command -v openssl >/dev/null || die "openssl is required."
   command -v sha256sum >/dev/null || die "sha256sum is required."
   # A custom backend (phase C): the default backend's variables (APP_SECRET, JWT_PASSPHRASE,
@@ -262,7 +267,7 @@ cmd_init() {
         if [[ "$name" == JWT_PASSPHRASE ]]; then handle_jwt_passphrase "$rule" || failed=1; continue; fi
         why="$(unhealthy "${ENVV[$name]:-}")" || continue
         case "$rule" in
-          gen:*)  env_set "$name" "$(generate "$rule")"; note "$name" "generated ($why)" ;;
+          gen:*)  val="$(generate "$rule")" || exit 1; env_set "$name" "$val"; note "$name" "generated ($why)" ;;
           same:*) : ;;   # second pass: its source may not be set yet
           *)      note "$name" "NEEDS A VALUE from you ($why): set it in $ENV_FILE" ;;
         esac ;;
@@ -271,7 +276,7 @@ cmd_init() {
         volrc=0; vol="$(existing_volume "$(volume_of "$slot")")" || volrc=$?
         if [[ "$FRESH" == 1 || -z "${ENVV[$name]:-}" || "$volrc" == 1 ]]; then
           # Nothing has stored this value yet (or there is no value to keep).
-          env_set "$name" "$(generate "$rule")"; note "$name" "generated ($why)"
+          val="$(generate "$rule")" || exit 1; env_set "$name" "$val"; note "$name" "generated ($why)"
           [[ "$volrc" == 0 ]] && warn_later "$name was generated, but the volume $vol already exists:
 !!   the $slot service keeps the password it was first started with, not this one.
 !!   Either set $name to that password, or (disposable data only) remove the volume:
@@ -361,7 +366,7 @@ cmd_init() {
 _in_app_manifest() { awk -v n="$1" '!/^[[:space:]]*#/ && $1 == n && $3 != "share" { f = 1 } END { exit !f }' env.manifest 2>/dev/null; }
 
 cmd_init_staging() {
-  local create="${1:-0}" rows name slot kind rule why failed=0 bslot f
+  local create="${1:-0}" rows name slot kind rule why failed=0 bslot f val
   if [[ ! -f .env.staging ]]; then
     if [[ "$create" != 1 ]]; then
       echo "   staging: not set up here (.env.staging absent): left alone. To set it up: ./oliva env init --staging"
@@ -415,7 +420,7 @@ cmd_init_staging() {
         if why="$(unhealthy "${ENVV[$name]:-}")"; then :
         elif [[ "${ENVV[$name]}" == "${PRODV[$name]:-}" ]]; then why="was production's"
         else continue; fi
-        env_set "$name" "$(generate "$rule")"; note "$name" "generated for staging ($why)" ;;
+        val="$(generate "$rule")" || exit 1; env_set "$name" "$val"; note "$name" "generated for staging ($why)" ;;
       plain|derived|stateful)
         # The app's other variables: staging sets its own (OD8-C); never copied from production.
         if _in_app_manifest "$name" && [[ -z "${ENVV[$name]+x}" ]]; then
