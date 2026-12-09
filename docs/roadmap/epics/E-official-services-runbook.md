@@ -1009,3 +1009,13 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   logs removed; the swept files byte-equal to what had been committed). Every test that takes a work
   directory now refuses a used or in-repo one and fails when it changed the checkout (`tests/lib/workdir.sh`);
   reproduced on a copy before and after.
+  **CI's second run (48429961649) was red on N14 only:** 1.14.1's own engine syncing to 1.15.0 died the same
+  way, before merging (the N14 control only checked that nothing rendered, true also with no merge: it now
+  asserts the merge). Measured: git decides it, not the machine's speed or awk (git 2.56: 40/40 deaths past
+  64 KB, 0/40 under 48 KB; git 2.43 here: never). Every released engine has the pattern and UPGRADING.md is
+  past 64 KB since v1.12.0. Fixed for every engine that crosses to 1.15.0 or later: sections before 1.12.0
+  moved unchanged to `UPGRADING-archive.md` (32 KB left), read by the new `upgrade_notes` and
+  `pending_upgrade_actions` (same notes for 8 versions, same pending actions for 4 acked versions × 2 place
+  sets; 💥 without the archive the pending list drops 47 → 22 lines), `release.sh` refuses past 48 KB (💥 51 KB
+  → refused), the 1.15.0 note no longer sends 1.14.0/1.14.1 through 1.14.2 (whose 87 KB notes kill their
+  engines with a recent git; a tag cannot change).
