@@ -13,7 +13,7 @@ official kind (FastAPI first), its own (`custom`) or nothing (`absent`) — and 
 gateway, guards, env, deps, sync, CI) honours that choice, refuses the combinations that cannot work, and
 keeps honouring it on every sync.
 
-**State (2026-12-05):** planned, nothing built. Decisions OS8–OS11 taken (below). Measurements OM1–OM6 taken
+**State (2026-12-09):** planned, nothing built. Decisions OS8–OS17 taken (below; Q1–Q6 answered 2026-12-09). Measurements OM1–OM6 taken
 while writing this runbook (below, with results). Next: release **1.14.2** (steps P1–P3), then step 0 of
 1.15.0. Branches: `feat/sync-handoff` for 1.14.2, `feat/scaffolding` for 1.15.0, both from `main`.
 **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
@@ -57,12 +57,19 @@ if `generate` dies inside the substitution, `env_set` writes an empty value (�
 | OS9 | **The sync hands off to the destination's engine** (`sync.sh start` only, N13), released alone as **1.14.2** before anything else: from then on every hop runs the code of the version it goes to. |
 | OS10 | **Four states per slot, designed together:** `default`, an official kind (by its name, e.g. `fastapi`), `custom`, `absent`. **The gateway is not absentable** (the maintainer, 2026-12-05): it is the only published port and what makes one origin. |
 | OS11 | **Build order:** the state model first, then absent for every slot, then kinds (FastAPI). Whether 1.15.0 ships all three or splits is decided by size at the end of phase B, never by cutting the design. |
+| OS12 (Q1) | **The scheduler is a slot of its own**, states `default`/`absent`, backend-tied (C3, C7); N11 settles its overlap with `backend/`. Maintainer, 2026-12-09. |
+| OS13 (Q2) | **Shared infra is not a birth flag.** It stays a property of the host (its `.env` and the script it runs); "external database/broker" is not a slot state; the roadmap's `--shared-infra` is corrected in phase G. The crossing onto shared infra moves no data today: recorded as T10, owed to the future `oliva-shared-infra` kit, which automates it for an Oliva-based app. Maintainer, 2026-12-09. |
+| OS14 (Q3) | **FastAPI v1 supports no joint** (no queue, no realtime publishing, no scheduler); birth refuses those combinations naming the reason and that they are planned. Official kinds are not being polished now. Maintainer, 2026-12-09. |
+| OS15 (Q4) | **`./oliva slot` is in scope, restricted, and must read clearly for the user**: `./oliva slot` alone prints every slot, its state, one line of what it means and the states it can move to; a transition first says what it will do (files, variables, services, profile to switch on) and asks; a refusal names the concrete evidence (`src/Message/Foo.php` is routed async in `messenger.yaml`), not the rule number. absent ↔ default for queue, realtime, scheduler and frontend; backend, database and kind changes refused. Maintainer, 2026-12-09. |
+| OS16 (Q5) | **FastAPI's docs live at `/api/docs` (schema `/api/openapi.json`), Swagger UI's assets served from the kind's image in dev and staging, docs off in prod (`docs_url=None`); the gateway's CSP is never loosened.** Measured 2026-12-09: FastAPI 0.115 loads `swagger-ui-bundle.js`/`.css` from `cdn.jsdelivr.net` and its favicon from `fastapi.tiangolo.com` (both outside `'self'`); the three files of `swagger-ui-dist@5` weigh 1.9 MB against 118 MB for `python:3.13-slim` (≈1.6 %, the maintainer's threshold for "relatively little"). Staging cannot end up calling production through the docs: the served schema has no `servers` (or a relative one, `[{"url": "/api"}]` with `root_path`, measured from a staging host), so "Try it out" calls the page's own origin. Rule for the kind: never an absolute URL in `servers`, never one read from a variable staging could inherit from `.env`. 🔍 OM12 still measures the blank page in a browser behind the gateway. |
+| OS17 (Q6) | **1.15.0 bumps `compose_layout`, written by the 1.15.0 engine during the sync** (reached through OS9), which also renders `state.yml`. Not bumping would leave the guard saying "adopted" on an app that never crossed (a silent green) and lose the only signal that tells crossed apps from the rest. Plus N14. Maintainer, 2026-12-09. |
 
-## Open for the maintainer (decide during step 0; recommendations given)
+## The questions behind OS12–OS17 (answered 2026-12-09; kept for their origin)
 
-Asked on 2026-12-05 while this runbook was written, not answered yet. Each one says **where it came from**
+Asked on 2026-12-05 while this runbook was written; answered by the maintainer on 2026-12-09 (see
+"Decisions"). Kept because each one says **where it came from**
 (what in the code or in the discussion raised it), **what it blocks**, and the recommendation with its
-reason. Answer them before step 0 ends; the answers go to the epic's "Decisions" with the reason given.
+reason.
 
 **Q1 — Is the scheduler a slot of its own (states `default`/`absent`)?**
 - *Where it came from:* the maintainer's definition of scaffolding ("several services, all replaceable, all
@@ -232,6 +239,7 @@ realtime-relay → migrate`, `worker, realtime-relay → backend`. Gateway and f
 | N11 | Overlapping slot paths: the scheduler's `backend/scheduler/` lies inside the backend's `backend/`. Which rule wins when the backend is default and the scheduler absent (or the backend custom and the scheduler default)? | A: the longest path wins, written in the reader and tested both ways; step 0 checks no other overlap exists |
 | N12 | `init` without `--demo` renders `frontend/index.html`, `main.js`, `style.css` from templates: with the frontend absent it would recreate the slot it just removed | B6: the demo removal and the templates are the frontend-default branch only; 💥 a birth with the frontend absent has no `frontend/` path |
 | N13 | Hand-off on `check` would run upstream code from a read-only command that `doctor` calls at every session start | P1: hand-off on `start` only; `check` stays the app's own (a mis-parsed note there is cosmetic, a merge is not) |
+| N14 | **An app that jumps past 1.14.2 never hands off.** `sync.sh start` merges `oliva-upstream/main` by default, and the engine that runs is the app's own: an app still on 1.14.0/1.14.1 (the three real apps today) syncing once `main` is 1.15.0 is merged by its old engine; nothing renders `state.yml` or writes the layout line, the 1.14.0 `init --adopt` story again. Found 2026-12-09 reading `cmd_start` (`ref="${1:-$UP}"`) | 1.15.0: the `compose-layout` guard detects "1.15.0 files, no rendered `state.yml`/old layout line" and names the fix (one command that renders and writes, run by the new code already in the tree); `UPGRADING.md` 1.15.0 says to sync to `v1.14.2` first (`sync.sh start v1.14.2`); 💥 in OM11: an app copy on 1.14.1 synced straight to 1.15.0 → red with that fix, then green after it |
 
 ## Method (every step)
 

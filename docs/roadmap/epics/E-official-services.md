@@ -157,8 +157,12 @@ read (the marker's readers, the sync's slot rule, the compose assembly, every gu
 | OS11 | **Build order:** the state model, then absent for every slot, then kinds (FastAPI). Release split decided by size, never by cutting the design |
 
 Findings H1–H6, the combination rules C1–C10, measurements OM1–OM6 (Compose `include` and
-`depends_on` semantics on 2.26.0, `git merge-file` and seeded conflicts) and the open questions Q1–Q6
-are in the runbook.
+`depends_on` semantics on 2.26.0, `git merge-file` and seeded conflicts) and the questions Q1–Q6
+are in the runbook. Q1–Q6 were answered on 2026-12-09 and are the runbook's OS12–OS17: the scheduler is a
+slot (default/absent); shared infra is not a birth flag (the data-moving gap is T10, owed to the
+`oliva-shared-infra` kit); FastAPI v1 has no joint; `./oliva slot` is in scope, restricted, written for the
+user; FastAPI's docs under `/api/docs` with Swagger UI's assets from the image, off in prod, the CSP
+untouched; 1.15.0 bumps `compose_layout` through the hand-off (plus N14: an app jumping past 1.14.2).
 
 ## Open questions (next session)
 
