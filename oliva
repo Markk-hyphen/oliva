@@ -126,7 +126,12 @@ case "$cmd" in
         echo "   $(oliva_marker_get name 2>/dev/null) (${born:+born on Oliva $born}${adopted:+adopted on Oliva $adopted})"   # reader-error-shown: the check below
         # The marker is read by one reader (scaffolding A1): what it cannot read is said here, and the
         # checks below that depend on the backend's state are skipped instead of assuming the default.
-        oliva_marker_check 2>&1 | sed 's/^!!/   !!/'
+        # The slots' combination too (scaffolding A3): a state this version does not run, a backend that
+        # cannot serve a slot left present. Refusals (!!) stop verify and the deploys; notices (!) do not.
+        local sout src=0
+        sout="$(oliva_states_check 2>&1)" || src=$?
+        (( src )) || echo "   slots: $(oliva_states 2>/dev/null | paste -sd' ')"   # reader-error-shown: sout below
+        [[ -n "$sout" ]] && sed 's/^!/   !/' <<< "$sout"
         [[ "$DOCTOR_BACKEND" == unreadable ]] && echo "   !! the checks that depend on the backend's state are skipped until .oliva-app is fixed"
         local f
         for f in AGENTS.pre-oliva-1.7.md README.pre-oliva-1.7.md; do

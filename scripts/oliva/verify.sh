@@ -10,6 +10,9 @@
 #                                                       # the others are not run and not listed
 #
 # Pasos (nombre entre corchetes = lo que acepta OLIVA_VERIFY_SKIP):
+#   [states]      static, first: the slots in .oliva-app form a combination this version of Oliva runs
+#                 (scripts/lib/slot-state.sh, oliva_states_check). Red stops verify: every later step would
+#                 check a stack the marker does not describe.
 #   [compose]     Docker Compose is at least the minimum Oliva supports (2.26.0 since 1.14.0, OD11).
 #                 Every stack verify checks comes from scripts/lib/compose-files.sh (dev: compose.yaml
 #                 plus the app's compose.override.yml; prod: compose.base.yml + compose.prod.yml + the layer)
@@ -97,10 +100,7 @@ ONLY="${OLIVA_VERIFY_ONLY:-}"; ONLY=" ${ONLY//,/ } "
 only_off() { [[ "$ONLY" != "  " && "$ONLY" != *" $1 "* ]]; }
 RESULTS=()
 FAILED=0
-# The backend's state, read once by the one reader (scaffolding A1); verify stops on a marker it cannot read.
-BACKEND_STATE="$(oliva_state backend)" || die "fix .oliva-app first."
-slot_is_oliva_default backend && BACKEND_PHP=1 || BACKEND_PHP=0
-slot_tested_from_outside backend && BACKEND_OUTSIDE=1 || BACKEND_OUTSIDE=0
+# BACKEND_STATE, BACKEND_PHP, BACKEND_OUTSIDE: read once the `states` step has passed (below).
 CUSTOM_OWN=()
 
 # step <name> <function>: PASS, FAIL, or WARN when the function set STEP_WARN (an exit code cannot
@@ -403,6 +403,19 @@ do_mercure() {
   echo "publish al hub OK; privado entregado solo al suscriptor con token, por el gateway"
 }
 
+do_states() { oliva_states_check || return 1; echo "slots: $(oliva_states | paste -sd' ')"; }
+# Every run checks the slots, even when OLIVA_VERIFY_ONLY leaves the step out: each step after it depends on it.
+if only_off states; then oliva_states_check || die "fix .oliva-app first (above): every step of verify depends on it."
+else step states do_states; fi
+if (( FAILED )); then
+  echo; echo "── verify: $(basename "$PWD") ──"; printf '   %s\n' "${RESULTS[@]}"
+  echo "   stopped: fix .oliva-app first (the lines above); every other step depends on it."
+  exit 1
+fi
+# The backend's state, read once by the one reader (scaffolding A1), from a marker the step above validated.
+BACKEND_STATE="$(oliva_state backend)" || die "fix .oliva-app first."
+slot_is_oliva_default backend && BACKEND_PHP=1 || BACKEND_PHP=0
+slot_tested_from_outside backend && BACKEND_OUTSIDE=1 || BACKEND_OUTSIDE=0
 step compose oliva_compose_version_guard
 step compose-layout do_compose_layout
 step env         do_env

@@ -19,6 +19,7 @@ APP_NAME="${1:-$(basename "$PWD")}"
 STAGING_PROJECT="${APP_NAME}-staging"
 
 source "$(dirname "$0")/lib/project-guard.sh"
+source "$(dirname "$0")/lib/slot-state.sh"   # the marker's one reader (scaffolding A1)
 source "$(dirname "$0")/lib/compose-files.sh"
 source "$(dirname "$0")/lib/docker-prune.sh"
 source "$(dirname "$0")/lib/upgrade-guards.sh"
@@ -66,6 +67,25 @@ fi
 # files. An app that merged 1.14.0 without ./oliva init --adopt runs without the dev edits it had (and a
 # leftover docker-compose.override.yml would be loaded by a bare `docker compose` on this host, never by
 # this script); an Oliva compose file edited here deploys an edit no tool sees.
+# The slots (scaffolding A3): .oliva-app must describe a combination this version runs. First of all: the
+# compose files and every check after them follow the marker. A refusal stops here, before `down`.
+echo ">> slots"
+if ! oliva_states_check; then
+  cat >&2 <<EOF
+
+!! ================================================================
+!! DEPLOY ABORTED: the slots in .oliva-app of '$APP_NAME' are not a
+!! combination this version of Oliva runs (see above). Nothing was
+!! stopped: the current stack is still running.
+!!
+!! Fix: what the lines above name, in the app's repository (commit,
+!!      push), not on this host. Then: ./scripts/deploy-staging.sh
+!! ================================================================
+
+EOF
+  exit 1
+fi
+
 echo ">> compose layout"
 if ! compose_layout_print; then
   cat >&2 <<EOF
