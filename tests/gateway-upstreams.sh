@@ -40,9 +40,9 @@ gw() { ( cd "$1" && source scripts/lib/env-check.sh && eval "$(stack "$2")" conf
 stack() {
   case "$1" in
     dev) echo "docker compose" ;;
-    prod) echo "docker compose -f compose.base.yml -f compose.prod.yml -f compose.app.yml" ;;
-    shared) echo "docker compose -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.app.yml" ;;
-    staging) echo "docker compose -p gwapp-staging --env-file .env --env-file .env.staging -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.staging.yml -f compose.app.yml" ;;
+    prod) echo "docker compose \$(./oliva compose-files prod)" ;;          # evaluated in the app, by eval
+    shared) echo "docker compose \$(./oliva compose-files shared)" ;;
+    staging) echo "docker compose -p gwapp-staging \$(./oliva compose-files staging)" ;;
   esac
 }
 ec() { run "$1" "$2" "env_check full $(stack "$3")"; }

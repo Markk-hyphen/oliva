@@ -76,7 +76,7 @@ profiles "$c" queues
 run "$c" "$WORK/q3" 'queue_guard docker compose'; rc=$?
 check "yes, queues profile on: passes (rc $rc)" '(( rc == 0 ))'
 echo 'RABBITMQ_DSN=amqp://u:p@rabbit-ext:5672/%2f' >> "$c/.env"
-run "$c" "$WORK/q5" 'queue_guard docker compose -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.app.yml'; rc=$?
+run "$c" "$WORK/q5" 'queue_guard docker compose $(./oliva compose-files shared)'; rc=$?
 check "💥 yes, shared infra on the external broker's default vhost: SHARED VHOST (rc $rc)" '(( rc != 0 )) && grep -q "SHARED VHOST" "$WORK/q5"'
 sed -i '/^RABBITMQ_DSN=amqp:\/\/u:p@rabbit-ext/d' "$c/.env"
 decl "$c" "Uses queues" no

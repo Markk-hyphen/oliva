@@ -378,6 +378,8 @@ jobs:
       -
         name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tests/compose-slots.sh births apps at v1.14.1 and v1.14.2 (tags)
       -
         name: Oliva's own repository?
         id: own
@@ -427,8 +429,8 @@ jobs:
         run: tests/scaffolding/compose-probe.sh "$RUNNER_TEMP/compose-probe"
       -
         if: steps.own.outputs.yes == 'true'
-        name: Compose split by slot, identity and absent combinations (scaffolding OM8)
-        run: tests/scaffolding/om8/run.sh "$RUNNER_TEMP/om8"
+        name: Compose by slot from the marker, identity with 1.14.2, absent combinations, the crossing (tests/compose-slots.sh)
+        run: tests/compose-slots.sh "$RUNNER_TEMP/compose-slots"
 
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía
@@ -474,9 +476,9 @@ jobs:
           docker compose $(./oliva compose-files prod) \
             --profile cron --profile queues --profile realtime --profile realtime-relay config --format json > prod-config.json
           jq -e '.services.backend.environment.APP_ENV == "prod"' prod-config.json > /dev/null \
-            || { echo "::error::backend APP_ENV != 'prod' en compose.prod.yml — los bloques when@prod de Symfony NO se aplicarían"; exit 1; }
+            || { echo "::error::backend APP_ENV != 'prod' en compose/backend/prod.yml — los bloques when@prod de Symfony NO se aplicarían"; exit 1; }
           jq -e '.services.scheduler.environment.APP_ENV == "prod"' prod-config.json > /dev/null \
-            || { echo "::error::scheduler APP_ENV != 'prod' en compose.prod.yml"; exit 1; }
+            || { echo "::error::scheduler APP_ENV != 'prod' en compose/scheduler/prod.yml"; exit 1; }
           echo "✓ backend y scheduler resuelven APP_ENV=prod"
 
       -

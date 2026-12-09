@@ -26,7 +26,7 @@ check "CONFORMANT (rc $rc)" '(( rc == 0 ))'
 check "D1 PASS: gateway trusted, public forgery dropped" 'dline "$WORK/p1.log" D1 | grep -q "^   PASS"'
 check "D2 PASS: the 5 s request completed across SIGTERM" 'dline "$WORK/p1.log" D2 | grep -q "^   PASS"'
 check "no D1x/D2x warning on the default" '! grep -qE " D[12]x " "$WORK/p1.log"'
-PROD="$(docker compose -f compose.base.yml -f compose.prod.yml -f compose.app.yml config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
+PROD="$(docker compose $(./oliva compose-files prod) config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
 STG="oliva-conformance-backend:staging"
 check "the verdict state carries D1=PASS and D2=PASS" 'grep -qx "D1=PASS" .oliva/conformance-state && grep -qx "D2=PASS" .oliva/conformance-state'
 

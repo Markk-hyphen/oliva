@@ -116,7 +116,8 @@ echo "── O5 the 1.13.2 sync.sh honours the new slot line from the ref"
 d="$(born_or_die o5custom v1.13.2 custom)" || exit 1; pre="$(git -C "$d" rev-parse HEAD)"
 check "control: the app's sync.sh is 1.13.2's (no compose/ line in its own slot-paths.txt)" '! grep -q "compose/backend/" "$d/scripts/oliva/slot-paths.txt" && cmp -s "$d/scripts/oliva/sync.sh" <(git -C "$UP" show v1.13.2:scripts/oliva/sync.sh)'
 sync_to "$d" oliva-wt
-check "custom: compose/backend/dev.yml not received (not in the tree, not in the index)" '[[ ! -e "$d/compose/backend/dev.yml" ]] && [[ -z "$(git -C "$d" ls-files -- compose/backend)" ]]'
+check "custom: the backend's dev files not received (not in the tree, not in the index)" '[[ ! -e "$d/compose/backend/dev.yml" ]] && [[ -z "$(git -C "$d" ls-files -- compose/backend/dev.yml "compose/backend/dev.*.yml")" ]]'
+check "custom: the backend's contract files received (R23: base, prod, shared, staging stay Oliva's)" '[[ -f "$d/compose/backend/base.yml" && -f "$d/compose/backend/prod.yml" && -f "$d/compose/backend/shared.yml" && -f "$d/compose/backend/staging.yml" ]]'
 check "custom: backend/ as it was" 'git -C "$d" diff --quiet "$pre" -- backend'
 check "custom: the other slots' dev files received" '[[ -f "$d/compose/gateway/dev.yml" && -f "$d/compose/frontend/dev.yml" ]]'
 check "custom: the replaced-slot block names compose/backend/" 'grep -q "compose/backend/" "$d.sync.log"'

@@ -63,9 +63,9 @@ check "F1 💥 control: the old loop exits 1 (so the fix is what makes F1 green)
 gho dev
 check "F2 dev: files, one target per image, stack=dev" '(( RC == 0 )) && [[ "$(block files)" == "compose.yaml " && "$(block targets)" == "backend frontend gateway realtime " ]] && grep -qx "stack=dev" "$GO"'
 check "F2 the backend's image is built once (worker, migrate, scheduler, realtime-relay share it)" '[[ "$(block targets)" != *worker* && "$(block targets)" != *migrate* ]]'
-gho prod;   check "F3 prod: stack=prod" '(( RC == 0 )) && grep -qx "stack=prod" "$GO" && [[ "$(block files)" == "compose.base.yml compose.prod.yml compose.app.yml " ]]'
+gho prod;   check "F3 prod: stack=prod" '(( RC == 0 )) && grep -qx "stack=prod" "$GO" && [[ "$(block files)" == "compose.base.yml "*" compose/backend/prod.yml "*" compose.app.yml " ]]'
 gho shared; check "F3 shared: stack=prod (it builds production images)" '(( RC == 0 )) && grep -qx "stack=prod" "$GO"'
-gho staging; check "F3 staging: stack=staging, its five files" '(( RC == 0 )) && grep -qx "stack=staging" "$GO" && [[ "$(block files)" == *"compose.staging.yml compose.app.yml "* ]]'
+gho staging; check "F3 staging: stack=staging, the four levels' files" '(( RC == 0 )) && grep -qx "stack=staging" "$GO" && [[ "$(block files)" == "compose.base.yml "*" compose/gateway/shared.yml "*" compose/gateway/staging.yml "*" compose.app.yml " ]]'
 layer "$d" 'services:
   pdf:
     build: { context: ./pdf }

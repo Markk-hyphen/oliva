@@ -91,7 +91,7 @@ check "L1 negative control: the 1.12.1 compose files ignore the same .env line (
 ( cd "$A" && "${SAC[@]}" -f dc.old.yml -f dco.old.yml down >/dev/null 2>&1; rm -f dc.old.yml dco.old.yml )
 
 echo "── L2 standalone production: the same knob, the prod overlay"
-SAP=(docker compose -p "$SA" -f compose.base.yml -f compose.prod.yml -f compose.app.yml)
+SAP=(docker compose -p "$SA" $(cd "$A" && ./oliva compose-files prod))
 ( cd "$A" && "${SAP[@]}" up -d --no-deps gateway >/dev/null 2>&1 )
 docker network connect --alias probe.gwtest.internal "${SA}_app_network" gwprobe 2>/dev/null || true
 sleep 2
@@ -133,8 +133,7 @@ check "L4 it announces that staging does not mirror production's frontend" 'grep
 r="$(get proxy_net http://gwlive-staging-gateway/)"
 check "L4 staging's / is its own frontend, not the probe" '[[ -n "$r" && "$r" != "probe host="* ]]'
 knob STAGING_GATEWAY_FRONTEND_UPSTREAM gwother-gateway:80
-( cd "$A" && docker compose -p gwlive-staging --env-file .env --env-file .env.staging -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml \
-    -f compose.staging.yml -f compose.app.yml up -d --no-deps --no-build gateway >/dev/null 2>&1 ); sleep 2
+( cd "$A" && docker compose -p gwlive-staging $(./oliva compose-files staging) up -d --no-deps --no-build gateway >/dev/null 2>&1 ); sleep 2
 r="$(get proxy_net http://gwlive-staging-gateway/)"
 check "L4 with STAGING_GATEWAY_FRONTEND_UPSTREAM set, staging mirrors it (\"$r\")" '[[ "$r" == "probe host=gwlive-staging-gateway" ]]'
 knob STAGING_GATEWAY_FRONTEND_UPSTREAM
