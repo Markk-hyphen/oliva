@@ -41,9 +41,11 @@ jobs:
         id: slot
         run: |
           # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
-          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+          # The slots' combination too (scaffolding A3): what this version does not run stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_states_check && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
             echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
           fi
+          if [ -s "$RUNNER_TEMP/slot.err" ]; then echo "::notice file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; fi
           # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
           if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
             echo "custom=false" >> "$GITHUB_OUTPUT"
@@ -413,6 +415,14 @@ jobs:
         run: tests/env-secrets.sh "$RUNNER_TEMP/env-secrets"
       -
         if: steps.own.outputs.yes == 'true'
+        name: The marker's one reader and the slots' rules (tests/slot-state.sh)
+        run: tests/slot-state.sh
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The slots' rules in doctor, verify and both deploys (tests/states-check.sh)
+        run: tests/states-check.sh "$RUNNER_TEMP/states-check"
+      -
+        if: steps.own.outputs.yes == 'true'
         name: The slot assembly's Compose behaviours (scaffolding OM1–OM4)
         run: tests/scaffolding/compose-probe.sh "$RUNNER_TEMP/compose-probe"
       -
@@ -439,9 +449,11 @@ jobs:
         id: slot
         run: |
           # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
-          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+          # The slots' combination too (scaffolding A3): what this version does not run stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_states_check && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
             echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
           fi
+          if [ -s "$RUNNER_TEMP/slot.err" ]; then echo "::notice file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; fi
           # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
           if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
             echo "custom=false" >> "$GITHUB_OUTPUT"
@@ -568,9 +580,11 @@ jobs:
         id: slot
         run: |
           # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
-          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+          # The slots' combination too (scaffolding A3): what this version does not run stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_states_check && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
             echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
           fi
+          if [ -s "$RUNNER_TEMP/slot.err" ]; then echo "::notice file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; fi
           # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
           if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
             echo "custom=false" >> "$GITHUB_OUTPUT"
@@ -664,9 +678,11 @@ jobs:
         id: slot
         run: |
           # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
-          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+          # The slots' combination too (scaffolding A3): what this version does not run stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_states_check && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
             echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
           fi
+          if [ -s "$RUNNER_TEMP/slot.err" ]; then echo "::notice file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; fi
           # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
           if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
             echo "custom=false" >> "$GITHUB_OUTPUT"
