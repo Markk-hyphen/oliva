@@ -241,6 +241,7 @@ realtime-relay → migrate`, `worker, realtime-relay → backend`. Gateway and f
 | N12 | `init` without `--demo` renders `frontend/index.html`, `main.js`, `style.css` from templates: with the frontend absent it would recreate the slot it just removed | B6: the demo removal and the templates are the frontend-default branch only; 💥 a birth with the frontend absent has no `frontend/` path |
 | N13 | Hand-off on `check` would run upstream code from a read-only command that `doctor` calls at every session start | P1: hand-off on `start` only; `check` stays the app's own (a mis-parsed note there is cosmetic, a merge is not) |
 | N14 | **An app that jumps past 1.14.2 never hands off.** `sync.sh start` merges `oliva-upstream/release` by default (the tip, whatever version it is), and the engine that runs is the app's own: an app still on 1.14.0/1.14.1 (the three real apps today) syncing once `release` is 1.15.0 is merged by its old engine; nothing renders `state.yml` or writes the layout line, the 1.14.0 `init --adopt` story again. Found 2026-12-09 reading `cmd_start` (`ref="${1:-$UP}"`) | 1.15.0: the `compose-layout` guard detects "1.15.0 files, no rendered `state.yml`/old layout line" and names the fix (one command that renders and writes, run by the new code already in the tree); `UPGRADING.md` 1.15.0 says to sync to `v1.14.2` first (`sync.sh start v1.14.2`); 💥 in OM11: an app copy on 1.14.1 synced straight to 1.15.0 → red with that fix, then green after it |
+| N15 | **A slot turned absent leaves its containers running under a plain `docker compose up -d`** (only a warning: "Found orphan containers"), and its named volume behind. Measured in OM8 with the queue. The deploys and `down*.sh` already run `down --profile '*' --remove-orphans` (measured: removes it) | F: `./oliva slot <slot> absent` stops and removes the slot's containers itself and says what volume it leaves and how to delete it; `doctor` reports running orphan containers of the project, naming the fix; 💥 a transition then a plain `up -d`: doctor red |
 
 ## Method (every step)
 
@@ -367,6 +368,36 @@ handed off.
     by nothing since the first commit; six `CADDY_MERCURE_*`/`MERCURE_*` variables of `.env.example` are read
     by no service (only that dead directory, docs, and `layer-data.txt`'s reserved names): leftovers of the
     hub inside the backend before 1.10.0.
+
+- **OM8 (2026-12-09)**, probe `tests/scaffolding/om8/run.sh` (no containers; reruns everything below).
+  `split.py` splits Oliva's files by text (comments and the anchor kept) into `compose/<slot>/<level>.yml`,
+  `compose/joints/<a>+<b>/<level>.yml` and a **root `compose.base.yml` holding the gateway and the networks**
+  (37 files from 10). Owners: backend = migrate, backend, realtime-relay (the relay has no edge to `realtime`
+  and also serves an external hub); scheduler = scheduler (OS12); worker = joint backend+queue; the edges
+  `migrate→database` and `scheduler→database` (dev) = joints backend+database and scheduler+database.
+  - **Identity:** for an all-default app, `config` (JSON, sorted, normalized for the directory) is identical
+    to 1.14.2's on prod, shared and staging, with every profile and with the default ones; dev through a
+    rendered `compose/state.yml` included by `compose.yaml` is identical too, from the root, from `backend/`
+    and from `/` with `--project-directory`. (Dev loaded with `-f` instead shows the top-level
+    `x-backend-build` extension the include hides: no service differs.) A joint's `depends_on` merges into
+    the service additively, condition kept (the `migrate→database` edge reappears identical).
+  - **Matrix:** 33 combinations (backend present: database, queue, realtime, scheduler, frontend each present
+    or absent; and backend absent with frontend only) × 4 stacks: every one resolves with `--profile '*'`,
+    no service of an absent slot is defined, `worker` goes with the queue or the backend.
+  - 💥 `worker` in the backend slot with the queue absent → `service "worker" depends on undefined service
+    "rabbitmq"` (OM4); the `migrate→database` edge left in `migrate` with the database absent → `depends on
+    undefined service "database"` (OM2). Both red for their reason.
+  - **Orphans, with containers** (project of its own, pulled images only): queue present, then absent:
+    a plain `docker compose up -d` **leaves the rabbitmq container running** with only a warning ("Found
+    orphan containers"); the deploys' and `down.sh`'s `down --profile '*' --remove-orphans` removes it; the
+    slot's named volume survives (`rabbitmq_data`, as `db_data` would) → **N15**.
+  - Design facts for phase B: (1) the first file of every stack must sit at the root (with `-f` the project
+    directory, hence relative paths and the project name, come from it; with `include` the paths resolve
+    against the first file of the list) — the gateway, never absent, is that file; (2) the `x-backend-build`
+    anchor is file-local, so it is copied into backend, scheduler and backend+queue's base files: three
+    copies that must stay equal (a check, or compose's `extends`, decided in B1); (3) shared and staging need
+    no `!override` for the database edge any more: the joint is simply not loaded where the topology says so
+    — but in 1.15.0 keep today's overlay semantics and only move the blocks, to keep the identity proof.
 
 **Q7 (from OM13; answered 2026-12-09: OS18, keep it):** with queue (or realtime, or scheduler) absent, the **default** backend
 keeps its inert joint code (AMQP transports, Mercure bundle, supercronic). *Where it came from:* OM13 found
