@@ -245,7 +245,7 @@ _ec_realtime_hub() {
 
 # ── Staging against production (phase D step 6: OD8-C, OD8-D/X36, C2–C6) ─────────────
 # Called by env_check on the staging stack; reads env_check's locals (RES, AENV, APPSVC, STGV, rows, services,
-# jdir, bslot, global_err, errors). Production's configuration is resolved to compare (no container is
+# jdir, bslot, bphp, global_err, errors). Production's configuration is resolved to compare (no container is
 # touched): on the shared stack, project NAME without "-staging". FAIL CLOSED: a production that does not
 # resolve stops staging, since nothing below could be compared (until 1.14.0 deploy-staging.sh skipped the
 # vhost check in that case).
@@ -336,7 +336,7 @@ _ec_staging_checks() {
     errors=1
   done
   # C3: staging's pair is not production's (public keys compared: they are not secret, and never printed).
-  if [[ "$bslot" == default && -f secrets/jwt-staging/public.pem && -f secrets/jwt/public.pem ]] \
+  if [[ "$bphp" == yes && -f secrets/jwt-staging/public.pem && -f secrets/jwt/public.pem ]] \
      && cmp -s secrets/jwt-staging/public.pem secrets/jwt/public.pem; then
     global_err+=("staging: secrets/jwt-staging holds production's key pair (a copy of secrets/jwt): staging's tokens would be valid in production → delete secrets/jwt-staging and run ./oliva env init --staging (staging's users log in again)")
     errors=1
@@ -375,8 +375,11 @@ env_check() {
   # A custom backend (phase C): Oliva's `backend` rows (APP_SECRET, JWT_PASSPHRASE,
   # SYMFONY_TRUSTED_HOSTS) are the default backend's, not the replacement's. The app's own
   # env.manifest is read whole: its backend variables are its replacement's.
-  bslot="$(oliva_slot backend)" || { echo "!! env: fix .oliva-app first." >&2; return 1; }
-  if [[ "$bslot" == custom ]]; then
+  bslot="$(oliva_state backend)" || { echo "!! env: fix .oliva-app first." >&2; return 1; }
+  # Whether the backend is Oliva's PHP (its variables, JWT keys, Symfony's rules apply): a capability of
+  # the state, read once (scaffolding A2), never a comparison with a state's name.
+  local bphp=no; slot_is_oliva_default backend && bphp=yes
+  if [[ "$bphp" == no ]]; then
     rows="$(OLIVA_MANIFEST_SKIP_SLOTS=backend oliva_manifest_rows)" || { echo "!! env: fix the manifest errors above and run again." >&2; return 1; }
   else
     rows="$(oliva_manifest_rows)" || { echo "!! env: fix the manifest errors above and run again." >&2; return 1; }
@@ -479,7 +482,7 @@ env_check() {
   local -a SEC_N=() SEC_V=()
   local -A OLIVA_SECRET=()
   local orows
-  orows="$(OLIVA_MANIFESTS=("${OLIVA_MANIFESTS[0]}"); [[ "$bslot" == custom ]] && export OLIVA_MANIFEST_SKIP_SLOTS=backend; oliva_manifest_rows 2>/dev/null)"
+  orows="$(OLIVA_MANIFESTS=("${OLIVA_MANIFESTS[0]}"); [[ "$bphp" == no ]] && export OLIVA_MANIFEST_SKIP_SLOTS=backend; oliva_manifest_rows 2>/dev/null)"
   while IFS=$'\t' read -r name slot kind rule; do
     case "$kind" in secret|stateful|derived) ;; *) continue ;; esac
     OLIVA_SECRET[$name]=1
@@ -519,7 +522,7 @@ env_check() {
   # this stack still runs Oliva's own backend. It starts, and its one-shot `migrate` still applies
   # migrations to DATABASE_URL, which nothing announces. No profile can switch it off yet (that is
   # the `absent` state, later work), so a warning on every run, never an error.
-  if [[ -n "${REPLACED[backend]:-}" && "$services" == *" backend "* && "$bslot" == default ]]; then
+  if [[ -n "${REPLACED[backend]:-}" && "$services" == *" backend "* && "$bphp" == yes ]]; then
     global_warn+=("the gateway routes the backend to \"${REPLACED[backend]}\", but this stack still runs Oliva's default backend: it starts, and its migrate still applies migrations to DATABASE_URL → intended only during a move; otherwise set ${knob_prefix}GATEWAY_BACKEND_UPSTREAM back to backend:80 (or remove it)")
   fi
 
@@ -599,7 +602,7 @@ env_check() {
   # Doctrine's URL parameters under a custom backend (E5, 1.13.0): libpq and most non-PHP drivers
   # refuse `?serverVersion=…`/`charset=…`, so `migrate` fails, and in a deploy that is after
   # `down`. ~/infra's provision-postgres.sh still prints that form, so it is easy to paste.
-  if [[ "$bslot" == custom && "${RES[DATABASE_URL]:-}" =~ [?\&](serverVersion|charset)= ]]; then
+  if [[ "$bphp" == no && "${RES[DATABASE_URL]:-}" =~ [?\&](serverVersion|charset)= ]]; then
     global_err+=("DATABASE_URL carries Doctrine's ?${BASH_REMATCH[1]}=… parameter, which libpq and most non-PHP drivers refuse (your migrate would fail) → drop everything after the database name (postgresql://user:pass@host:5432/db)")
     errors=1
   fi
@@ -818,7 +821,7 @@ env_check() {
     # must publish there too. Left at Oliva's hub (or the backend itself), every update goes to a
     # hub nobody listens to, with nothing failing. Only the default backend: a custom one names its
     # own publish URL.
-    if [[ "$bslot" == default && "$services" == *" backend "* ]]; then
+    if [[ "$bphp" == yes && "$services" == *" backend "* ]]; then
       case "$murl" in
         realtime|localhost|127.0.0.1|backend)
           global_err+=("the gateway sends /.well-known/mercure to \"${REPLACED[realtime]}\", but MERCURE_URL still points at \"$murl\": subscribers would listen to one hub while the backend publishes to another → set MERCURE_URL to that hub's publish URL in .env.backend$([[ "$stackenv" == staging ]] && echo " (or .env.staging, which loads last)")")
@@ -836,7 +839,7 @@ env_check() {
   # SYMFONY_TRUSTED_PROXIES=PRIVATE_SUBNETS is baked into the backend image.
   # SYMFONY_TRUSTED_HEADERS is left unset on purpose (= `for, port, proto`); an
   # EMPTY value makes Symfony throw at boot with no useful message. Flag it.
-  if [[ "$bslot" == default && -n "${RES[SYMFONY_TRUSTED_HEADERS]+x}" && -z "${RES[SYMFONY_TRUSTED_HEADERS]:-}" ]]; then
+  if [[ "$bphp" == yes && -n "${RES[SYMFONY_TRUSTED_HEADERS]+x}" && -z "${RES[SYMFONY_TRUSTED_HEADERS]:-}" ]]; then
     global_err+=("SYMFONY_TRUSTED_HEADERS is set to an empty value: Symfony throws at boot → remove the line (unset = the default: for, port, proto)")
     errors=1
   fi
@@ -846,7 +849,7 @@ env_check() {
   # production absolute URLs (password-reset links, redirects) are built from that header, so
   # a forged Host ends up in them. A warning, never an error: setting it wrong answers 400 to
   # every request, and only the app knows its domain.
-  if [[ "$bslot" == default && "${RES[APP_ENV]:-}" == prod && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" \
+  if [[ "$bphp" == yes && "${RES[APP_ENV]:-}" == prod && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" \
         && -z "${RES[SYMFONY_TRUSTED_HOSTS]:-}" ]]; then
     global_warn+=("SYMFONY_TRUSTED_HOSTS is empty in production: any Host header is accepted, and absolute URLs are built from it → set it in .env to your domain as a regex that also accepts localhost, e.g. SYMFONY_TRUSTED_HOSTS='^(localhost|example\\.org)\$'")
   fi
@@ -855,7 +858,7 @@ env_check() {
   # healthy, and a deploy (`up --wait`) fails AFTER `down`. An error, so the deploys stop first.
   # Bash ERE, case-insensitive, per comma-separated pattern (Symfony anchors each as {…}i);
   # a pattern bash cannot parse (PCRE-only syntax) is reported, not guessed.
-  if [[ "$bslot" == default && -n "${RES[SYMFONY_TRUSTED_HOSTS]:-}" && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" ]]; then
+  if [[ "$bphp" == yes && -n "${RES[SYMFONY_TRUSTED_HOSTS]:-}" && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" ]]; then
     local th_ok=0 th_unparsed=0 th_pat th_rc
     local -a th_pats=()
     IFS=',' read -ra th_pats <<< "${RES[SYMFONY_TRUSTED_HOSTS]}"
@@ -927,7 +930,7 @@ env_check() {
 
   # The key pair must exist: since 1.11.0 nothing generates it at boot, and without it the
   # backend starts fine and every login fails. Only where the default backend runs.
-  if [[ "$bslot" == default && -n "${RES[JWT_PASSPHRASE]:-}" && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" \
+  if [[ "$bphp" == yes && -n "${RES[JWT_PASSPHRASE]:-}" && "$services" == *" backend "* && -z "${REPLACED[backend]:-}" \
         && ! -e "$jk" ]]; then
     if [[ ${#jkeys[@]} -gt 1 && -e "${jkeys[1]}" ]]; then
       global_err+=("the JWT key pair is still in ${jkeys[1]%/*}, where the backend no longer reads it (since Oliva 1.11.0) → ./oliva env init (it moves it, same keys)")
@@ -941,7 +944,7 @@ env_check() {
   # (`user:` in the override), and a root-owned 0600 key, left by a production stack before
   # 1.11.0, cannot be read: the backend starts and every login fails. The passphrase check
   # below would still pass, since it reaches a root-owned key through a root container.
-  if [[ "$bslot" == default && -e "$jk" && ! -r "$jk" && "$services" == *" backend "* ]]; then
+  if [[ "$bphp" == yes && -e "$jk" && ! -r "$jk" && "$services" == *" backend "* ]]; then
     if grep -qE '^    user: "?[1-9]' <<< "$(_ec_service_block backend <<< "$cfg")"; then
       global_err+=("$jk is not readable by you, and this stack's backend runs as you: every login would fail → $jinit (it gives the directory back to you)")
       errors=1
@@ -955,7 +958,7 @@ env_check() {
   fi
 
   # The JWT private key must open with the passphrase the backend will get (staging's own, in staging).
-  if [[ "$bslot" == default && -n "${RES[JWT_PASSPHRASE]:-}" ]]; then
+  if [[ "$bphp" == yes && -n "${RES[JWT_PASSPHRASE]:-}" ]]; then
     for f in "${jkeys[@]}"; do
       [[ -e "$f" ]] || continue
       if [[ ! -r "$f" ]] && ! docker version >/dev/null 2>&1; then
@@ -984,7 +987,7 @@ env_check() {
     [[ -n "${SLOT_SEEN[$slot]:-}" ]] || { SLOT_SEEN[$slot]=1; slot_order+=("$slot"); }
   done
   # A custom backend is announced even with no variables of its own: replaced must be loud.
-  if [[ "$bslot" == custom && "$services" == *" backend "* && -z "${SLOT_SEEN[backend]:-}" ]]; then
+  if [[ "$bphp" == no && "$services" == *" backend "* && -z "${SLOT_SEEN[backend]:-}" ]]; then
     SLOT_SEEN[backend]=1; slot_order=(backend "${slot_order[@]}")
   fi
 
@@ -995,8 +998,8 @@ env_check() {
       # A row whose SLOT is one of the app's services (M16): read on that service.
       if [[ -n "${SLOT_ERR[$slot]:-}${SLOT_WARN[$slot]:-}" ]]; then state="the app's service"
       else [[ "$mode" == full ]] || continue; state="the app's service  ok"; fi
-    elif [[ "$slot" == backend && "$bslot" == custom ]]; then
-      state="custom (your own backend): Oliva's backend variables (APP_SECRET, JWT_PASSPHRASE, SYMFONY_TRUSTED_HOSTS) and JWT keys are the default backend's, not checked; your backend's own come from env.manifest"
+    elif [[ "$slot" == backend && "$bphp" == no ]]; then
+      state="$bslot ($(if slot_owned_by_app backend; then echo "your own backend"; else echo "not Oliva's default backend"; fi)): Oliva's backend variables (APP_SECRET, JWT_PASSPHRASE, SYMFONY_TRUSTED_HOSTS) and JWT keys are the default backend's, not checked; your backend's own come from env.manifest"
     elif [[ -n "${REPLACED[$slot]:-}" ]]; then
       state="REPLACED (points at \"${REPLACED[$slot]}\", not Oliva's $(_ec_slot_service "$slot") service): its credentials and data are not checked by Oliva"
     elif [[ -n "${SLOT_ERR[$slot]:-}${SLOT_WARN[$slot]:-}" ]]; then state="default"

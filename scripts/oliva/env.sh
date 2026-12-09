@@ -26,6 +26,7 @@
 # reach a JWT key that the container created as root.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+source "$(dirname "$0")/../lib/slot-state.sh"   # the marker's one reader (scaffolding A1)
 source "$(dirname "$0")/../lib/env-check.sh"
 source "$(dirname "$0")/../lib/compose-files.sh"
 require_repo_root
@@ -246,8 +247,8 @@ cmd_init() {
   # A custom backend (phase C): the default backend's variables (APP_SECRET, JWT_PASSPHRASE,
   # SYMFONY_TRUSTED_HOSTS) and its JWT key pair are not the replacement's. Its own variables are
   # declared in the app's env.manifest, and those are generated as usual.
-  bslot="$(oliva_slot backend)" || die "fix .oliva-app first."
-  [[ "$bslot" == custom ]] && export OLIVA_MANIFEST_SKIP_SLOTS="backend"
+  bslot="$(oliva_state backend)" || die "fix .oliva-app first."
+  slot_is_oliva_default backend || export OLIVA_MANIFEST_SKIP_SLOTS="backend"
   rows="$(oliva_manifest_rows)" || die "fix the manifest and run again."
 
   FRESH=0
@@ -330,8 +331,8 @@ cmd_init() {
   # 4. The JWT key pair, once the passphrase is final (it encrypts the private key). A custom
   #    backend gets the directory only, empty: the prod and staging overlays mount it read-only
   #    into every backend-image service, and a missing source makes `up` fail (E-backend-slot PF2).
-  if [[ "$bslot" == custom ]]; then
-    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=custom: the default's JWT keys are not yours; the overlays mount this directory)"; fi
+  if ! slot_is_oliva_default backend; then
+    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=$bslot: the default's JWT keys are not yours; the overlays mount this directory)"; fi
   else
     (( failed )) || provision_jwt_keys
   fi
@@ -387,8 +388,8 @@ cmd_init_staging() {
     die "secrets/jwt-staging holds production's key pair (a copy of secrets/jwt): staging's tokens would be valid in production. Delete it (rm -r secrets/jwt-staging; staging's users log in again) and run this again. Nothing was written."
   fi
 
-  bslot="$(oliva_slot backend)" || die "fix .oliva-app first."
-  [[ "$bslot" == custom ]] && export OLIVA_MANIFEST_SKIP_SLOTS="backend"
+  bslot="$(oliva_state backend)" || die "fix .oliva-app first."
+  slot_is_oliva_default backend || export OLIVA_MANIFEST_SKIP_SLOTS="backend"
   rows="$(oliva_manifest_rows)" || die "fix the manifest and run again."
 
   # Production's values, to compare (never written). Then the same machinery on staging's files.
@@ -444,8 +445,8 @@ cmd_init_staging() {
   if (( ${#CHANGED[@]} )); then write_env; fi
 
   # 4. Staging's key pair, once its passphrase is final.
-  if [[ "$bslot" == custom ]]; then
-    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=custom: compose.staging.yml mounts this directory)"; fi
+  if ! slot_is_oliva_default backend; then
+    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=$bslot: compose.staging.yml mounts this directory)"; fi
   else
     (( failed )) || provision_jwt_keys
   fi
