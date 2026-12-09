@@ -63,6 +63,7 @@ if `generate` dies inside the substitution, `env_set` writes an empty value (�
 | OS15 (Q4) | **`./oliva slot` is in scope, restricted, and must read clearly for the user**: `./oliva slot` alone prints every slot, its state, one line of what it means and the states it can move to; a transition first says what it will do (files, variables, services, profile to switch on) and asks; a refusal names the concrete evidence (`src/Message/Foo.php` is routed async in `messenger.yaml`), not the rule number. absent ↔ default for queue, realtime, scheduler and frontend; backend, database and kind changes refused. Maintainer, 2026-12-09. |
 | OS16 (Q5) | **FastAPI's docs live at `/api/docs` (schema `/api/openapi.json`), Swagger UI's assets served from the kind's image in dev and staging, docs off in prod (`docs_url=None`); the gateway's CSP is never loosened.** Measured 2026-12-09: FastAPI 0.115 loads `swagger-ui-bundle.js`/`.css` from `cdn.jsdelivr.net` and its favicon from `fastapi.tiangolo.com` (both outside `'self'`); the three files of `swagger-ui-dist@5` weigh 1.9 MB against 118 MB for `python:3.13-slim` (≈1.6 %, the maintainer's threshold for "relatively little"). Staging cannot end up calling production through the docs: the served schema has no `servers` (or a relative one, `[{"url": "/api"}]` with `root_path`, measured from a staging host), so "Try it out" calls the page's own origin. Rule for the kind: never an absolute URL in `servers`, never one read from a variable staging could inherit from `.env`. 🔍 OM12 still measures the blank page in a browser behind the gateway. |
 | OS17 (Q6) | **1.15.0 bumps `compose_layout`, written by the 1.15.0 engine during the sync** (reached through OS9), which also renders `state.yml`. Not bumping would leave the guard saying "adopted" on an app that never crossed (a silent green) and lose the only signal that tells crossed apps from the rest. Plus N14. Maintainer, 2026-12-09. |
+| OS18 (Q7) | **With queue, realtime or scheduler absent, the default backend keeps its joint code** (AMQP transports, Mercure bundle, supercronic), inert: its files stay identical in every default app (owned hash, 3-way, drift); the absent slot's services, images, ports, secrets and directories go. Revisit when a backend kind makes the joints per state. Maintainer, 2026-12-09. |
 
 ## The questions behind OS12–OS17 (answered 2026-12-09; kept for their origin)
 
@@ -367,7 +368,7 @@ handed off.
     by no service (only that dead directory, docs, and `layer-data.txt`'s reserved names): leftovers of the
     hub inside the backend before 1.10.0.
 
-**Q7 (for the maintainer, from OM13):** with queue (or realtime, or scheduler) absent, the **default** backend
+**Q7 (from OM13; answered 2026-12-09: OS18, keep it):** with queue (or realtime, or scheduler) absent, the **default** backend
 keeps its inert joint code (AMQP transports, Mercure bundle, supercronic). *Where it came from:* OM13 found
 it in the backend's own files. *What it blocks:* B1/B6 (what a birth removes) and the S2 promise ("unused
 services ship to every app"). *Recommendation:* keep it in 1.15.0. Removing it would make the default
