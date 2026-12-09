@@ -424,6 +424,34 @@ handed off.
     staging reads `STAGING_GATEWAY_*`, so staging's base line uses that name (X26 kept); the `@backend`
     matcher stays duplicated in `handle_errors` (absent never reaches it: 404 is not an error status).
 
+- **OM10 (2026-12-09)**, probe `tests/scaffolding/om10/run.sh` (no containers): a prototype of the kind rule
+  (`kindrule.py`, ~140 lines, not the product) over two syncs of a test kind, v1 → v2 → v3, on an app that
+  edited, deleted and re-encoded its copy; git 2.43.
+  - Held: owned untouched → updated; mode 644 → 755 applied and in the index (OM5); shared with edits apart →
+    merged; shared on the same line → `UU` with markers; app class untouched although the kind changed it;
+    rename by manifest → `git mv` plus the 3-way, **the app's edit carried to the new path**; delete by
+    manifest → deleted, or `UD` when the app edited it; a shared file the app deleted → `DU` if the kind
+    changed it, silent if not; lock → left to `sync.sh locks`; owned binary → replaced; shared binary edited by
+    both → conflict, the app's bytes in the tree; new owned and new app files → materialized; git refuses the
+    commit while any remains. Second sync on top of the resolution: no conflict again, the resolution kept,
+    deleted and renamed files not resurrected.
+  - **rerere replays**: the same sync redone from the app's pre-sync commit gets both text resolutions back,
+    still `UU` until `git add` (shown, never committed for you). rerere records **only conflicts with
+    markers**: binary, delete/modify and a clean-but-seeded merge are not recorded (2 of 6 here); the engine
+    must not promise more.
+  - **Three rules the prototype had wrong, found by running it** (each kept as a 💥 that turns red without it):
+    (1) **EOL**: a copy the app re-encoded CRLF against an LF change in the kind is one whole-file conflict;
+    merging on LF and restoring CRLF merges it, every line kept CRLF. (2) **A `renamed` line applies to one
+    hop**: left in the next version's manifest (the natural thing), it made the next sync overwrite the app's
+    file with the kind's and fail on `git rm`; the rule: only when the old path is in the previous manifest
+    and the new one is not (C1 also lints stale lines). (3) **Owned edited by the app, unchanged in the kind**:
+    left alone (drift for C4 to report), never a conflict on every sync.
+  - Decided by C3's text and kept: owned edited by the app is **always** seeded, even when `merge-file` is
+    clean (the merged result in the tree, `UU` until reviewed): an owned file the app edits is a fork of
+    Oliva's code, and a sync must say so.
+  - 💥 also: without the explicit `chmod` the 755 is lost; without seeding, an app's edit to a file the kind
+    deletes passes silently; without the manifest's rename the edit stays behind in a `UD` on the old path.
+
 **Q7 (from OM13; answered 2026-12-09: OS18, keep it):** with queue (or realtime, or scheduler) absent, the **default** backend
 keeps its inert joint code (AMQP transports, Mercure bundle, supercronic). *Where it came from:* OM13 found
 it in the backend's own files. *What it blocks:* B1/B6 (what a birth removes) and the S2 promise ("unused
