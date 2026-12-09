@@ -16,11 +16,17 @@ OLIVA_SLOT_PATHS="${OLIVA_SLOT_PATHS:-scripts/oliva/slot-paths.txt}"
 
 OLIVA_SLOT_SERVICES="${OLIVA_SLOT_SERVICES:-scripts/oliva/slot-services.txt}"
 
+# Where Oliva's data files are read from disk. The two names above are repository paths (sync.sh also
+# reads them from a ref with `git show <ref>:<path>`); on disk they resolve against OLIVA_DATA_ROOT: the
+# checkout (`.`) for every tool, the extracted destination under a sync hand-off (1.14.2, OS9), where the
+# app's tree is still the previous version until the merge (runbook N1).
+oliva_data_file() { case "$1" in /*) echo "$1" ;; *) echo "${OLIVA_DATA_ROOT:-.}/$1" ;; esac; }
+
 # oliva_slot_services <slot> [file] → the slot's services, space-separated with a space at each end
 # (" migrate backend … "), from scripts/oliva/slot-services.txt (or the file given: sync.sh reads the
 # ref's copy). Empty when the slot has no line.
 oliva_slot_services() {
-  local f="${2:-$OLIVA_SLOT_SERVICES}"
+  local f="${2:-$(oliva_data_file "$OLIVA_SLOT_SERVICES")}"
   # Never fails: a script sourcing this under `set -e` must not die silently on a checkout without the
   # file (a tree older than 1.14.0, or a test copying only part of the machinery). No file: empty.
   [[ -r "$f" ]] || { echo " "; return 0; }
@@ -62,7 +68,7 @@ oliva_slot() {
 }
 
 oliva_slot_names() {
-  { echo backend; awk '!/^[[:space:]]*(#|$)/ { print $1 }' "$OLIVA_SLOT_PATHS" 2>/dev/null; } | sort -u
+  { echo backend; awk '!/^[[:space:]]*(#|$)/ { print $1 }' "$(oliva_data_file "$OLIVA_SLOT_PATHS")" 2>/dev/null; } | sort -u
 }
 
 oliva_slot_states() {

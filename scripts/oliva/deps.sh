@@ -27,7 +27,20 @@ _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$_here/lib.sh"
 source "$_here/../lib/docker-prune.sh"
 source "$_here/../lib/compose-files.sh"
+source "$_here/../lib/backend-slot.sh"
 require_repo_root
+
+# The layers that read Oliva's PHP backend (composer, the PHP runtime, FrankenPHP, Symfony's EOL) run for
+# backend=default only (P2, H3). In a custom app they used to run on nothing: `report` died silently after
+# its first header, `audit` ran `docker run ""` and then printed "composer: failed, rerun" and "runtime
+# (PHP): ok" (a green for a layer that never ran), `update` died on a missing FROM. The images (Trivy), the
+# frontend and the actions are every app's. Asked lazily: `due` (doctor, every session) needs no slot.
+php_backend() {
+  local st
+  st="$(oliva_slot backend)" || die "fix .oliva-app first: deps cannot tell whose backend this is."
+  [[ "$st" == default ]]
+}
+SKIP_PHP="SKIP (backend=custom: outside Oliva's net)"
 
 DUE_DAYS="${OLIVA_DEPS_DUE_DAYS:-45}"
 AUDIT_DUE_DAYS="${OLIVA_AUDIT_DUE_DAYS:-7}"   # CVEs se mueven más rápido que el ciclo de frescura
@@ -199,20 +212,27 @@ report_images() {
 report_eol() {
   echo "## Ciclos de vida (EOL)"
   local php node pg rabbit sf
-  php="$(backend_base_image | grep -oE 'php[0-9]+\.[0-9]+' | sed -n 1p | sed 's/php//')"
-  node="$(frontend_base_image | grep -oE ':[0-9]+' | tr -d ':')"
-  pg="$(grep -oE '^POSTGRES_VERSION=[0-9]+' .env.example | cut -d= -f2)"
-  rabbit="$(grep -hoE 'rabbitmq:[0-9]+' compose.base.yml | cut -d: -f2 | sed -n 1p)"
-  sf="$(jq -r '.extra.symfony.require // empty' backend/composer.json | grep -oE '[0-9]+\.[0-9]+')"
-  [[ -n "$php" ]]    && eol_line php "$php"
+  # `|| true` on each: a parse that finds nothing must not end the report silently under set -e (it did,
+  # right after this header, in a custom app); what Oliva should have read and could not is said.
+  node="$(frontend_base_image | grep -oE ':[0-9]+' | tr -d ':' || true)"
+  pg="$(grep -oE '^POSTGRES_VERSION=[0-9]+' .env.example | cut -d= -f2 || true)"
+  rabbit="$(grep -hoE 'rabbitmq:[0-9]+' compose.base.yml | cut -d: -f2 | sed -n 1p || true)"
+  if php_backend; then
+    php="$(backend_base_image | grep -oE 'php[0-9]+\.[0-9]+' | sed -n 1p | sed 's/php//' || true)"
+    sf="$(jq -r '.extra.symfony.require // empty' backend/composer.json 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' || true)"
+    if [[ -n "$php" ]]; then eol_line php "$php"; else warn "EOL: could not read PHP's version from backend/Dockerfile's FROM"; fi
+    if [[ -n "$sf" ]]; then eol_line symfony "$sf"; else warn "EOL: could not read extra.symfony.require from backend/composer.json"; fi
+  else
+    echo "   php, symfony: $SKIP_PHP"
+  fi
   [[ -n "$node" ]]   && eol_line nodejs "$node"
   [[ -n "$pg" ]]     && eol_line postgresql "$pg"
   [[ -n "$rabbit" ]] && eol_line rabbitmq "$rabbit"
-  [[ -n "$sf" ]]     && eol_line symfony "$sf"
 }
 
 report_composer() {
   echo "## Composer (dependencias directas desactualizadas)"
+  php_backend || { echo "   $SKIP_PHP"; return 0; }
   run_composer outdated "$IGNORE_EXT" --direct --locked --format=json 2>/dev/null \
     | jq -r '.locked[]? | "   \(if ."latest-status"=="semver-safe-update" then "↑ " else "⇑ " end) \(.name) \(.version) → \(.latest)\(if ."latest-status"=="semver-safe-update" then "" else "  (fuera del rango: major/manual)" end)"' \
     || warn "composer outdated falló"
@@ -311,13 +331,16 @@ report_trivy() {
 # El dato sale del tag del FROM (dunglas/frankenphp:<franken>-php<php>), que es el punto
 # SENSIBLE: si no se puede confiar en el parseo, NO se reporta "al día" (eso sería un falso
 # verde, peor que no tener la capa). Cada guarda que no puede verificar AVISA y se saltea.
+# RUNTIME_UNCHECKED=1 when the PHP check could not verify (each skip below): the summary then says so instead
+# of "ok", which it used to print for a layer that never ran (P2, measured with an unreadable FROM).
+RUNTIME_UNCHECKED=0
 check_runtime() {
   local rc=0 ref tag
   ref="$(backend_base_image 2>/dev/null || true)"
   # C1 — ¿es la imagen frankenphp? Si un fork cambió la base, el parseo "phpX.Y.Z" no aplica.
   if [[ -z "$ref" || "$ref" != *frankenphp* ]]; then
     warn "runtime: la imagen base del backend no es frankenphp (ref: '${ref:-vacío}') — capa de runtime salteada"
-    return 0
+    RUNTIME_UNCHECKED=1; return 0
   fi
   tag="${ref##*:}"                      # 1.13.2-php8.3.36
   check_php_runtime "$tag" || rc=1      # DURO: puede poner rc=1
@@ -334,20 +357,20 @@ check_php_runtime() {
   php="$(grep -oE 'php[0-9]+\.[0-9]+\.[0-9]+' <<<"$tag" | sed -n 1p | sed 's/^php//' || true)"
   if [[ -z "$php" ]]; then
     warn "runtime PHP: no pude extraer la versión de PHP del tag '$tag' (¿cambió el formato del FROM?) — salteado"
-    return 0
+    RUNTIME_UNCHECKED=1; return 0
   fi
   branch="${php%.*}"                    # 8.3.36 → 8.3
   body="$(curl -fsS "https://www.php.net/releases/?json&version=${branch}&max=100" 2>/dev/null || true)"
   if [[ -z "$body" ]] || ! jq -e . >/dev/null 2>&1 <<<"$body"; then
     warn "runtime PHP: no pude consultar php.net para la rama $branch (¿red?) — salteado (NO es 'al día')"
-    return 0
+    RUNTIME_UNCHECKED=1; return 0
   fi
   # Solo versiones de ESTA rama (defensa extra aunque la API ya filtra), ordenadas ascendente.
   versions="$(jq -r 'keys_unsorted[]' <<<"$body" | grep -E "^${branch//./\\.}\.[0-9]+$" | sort -V || true)"
   # C3 — la versión pinneada DEBE estar en la lista; si no, no confío en la comparación.
   if ! grep -qxF "$php" <<<"$versions"; then
     warn "runtime PHP: la versión pinneada $php no figura en php.net/${branch} (¿parseo erróneo o rama EOL?) — salteado (NO es 'al día')"
-    return 0
+    RUNTIME_UNCHECKED=1; return 0
   fi
   # Lo posterior al pin en orden de versión = los patches más nuevos de la rama.
   newer="$(awk -v pin="$php" 'found; $0==pin{found=1}' <<<"$versions")"
@@ -392,6 +415,7 @@ check_frankenphp_runtime() {
 
 report_runtime() {
   echo "## Runtime PHP / FrankenPHP (compilados del source — invisibles a Trivy)"
+  php_backend || { echo "   $SKIP_PHP"; return 0; }
   check_runtime || true   # en el reporte es informativo; el exit code lo maneja `audit`
 }
 
@@ -414,12 +438,17 @@ cmd_report() {
 # Siempre deja la fecha en AUDIT_STATE (lo que mira `due`): el estado es "cuándo corriste
 # audit", no "quedó limpio" — los CVEs encontrados ya los viste en la salida.
 cmd_audit() {
-  local rc=0 tmp composer_rc=0 yarn_rc=0 images_rc=0 runtime_rc=0
+  local rc=0 tmp composer_rc=0 yarn_rc=0 images_rc=0 runtime_rc=0 php=1
+  php_backend || php=0
   tmp="$(mktemp -d)"
   echo "# Audit de seguridad — $(basename "$PWD") (Oliva $(local_oliva_version)) — $(date +%F)"
   echo
   echo "## Composer (CVEs)"
-  run_composer audit --locked 2>&1 | tee "$tmp/composer" || { composer_rc=1; warn "composer audit reporta CVEs"; }
+  if (( php )); then
+    run_composer audit --locked 2>&1 | tee "$tmp/composer" || { composer_rc=1; warn "composer audit reporta CVEs"; }
+  else
+    echo "   $SKIP_PHP"
+  fi
   echo
   echo "## Frontend (yarn audit)"
   run_yarn audit 2>&1 | tee "$tmp/yarn" || { yarn_rc=1; warn "yarn audit reporta CVEs"; }
@@ -428,11 +457,15 @@ cmd_audit() {
   AUDIT_IMG_RECORD="$tmp/images" scan_images || { images_rc=1; warn "Trivy reporta CVEs en imágenes base"; }
   echo
   echo "## Runtime PHP / FrankenPHP (compilados del source — invisibles a Trivy)"
-  check_runtime || { runtime_rc=1; warn "runtime: PHP está atrás en su rama (ver arriba)"; }
+  if (( php )); then
+    check_runtime || { runtime_rc=1; warn "runtime: PHP está atrás en su rama (ver arriba)"; }
+  else
+    echo "   $SKIP_PHP"
+  fi
   rc=$(( composer_rc | yarn_rc | images_rc | runtime_rc ))
 
   echo
-  audit_summary "$tmp" "$composer_rc" "$yarn_rc" "$runtime_rc"
+  audit_summary "$tmp" "$composer_rc" "$yarn_rc" "$runtime_rc" "$php"
 
   mkdir -p "$(dirname "$AUDIT_STATE")"
   date +%F > "$AUDIT_STATE"
@@ -451,7 +484,7 @@ cmd_audit() {
 # in this checkout, and the next command. The ids of each run are kept in
 # .oliva/audit-findings (gitignored, like audit-state) so the next one can tell what moved.
 audit_summary() {
-  local tmp="$1" composer_rc="$2" yarn_rc="$3" runtime_rc="$4"
+  local tmp="$1" composer_rc="$2" yarn_rc="$3" runtime_rc="$4" php="${5:-1}"
   local prev="${AUDIT_STATE%/*}/audit-findings" cur="$1/findings" first=0 n img high crit ids
   [[ -f "$prev" ]] || first=1
   : > "$cur"
@@ -470,7 +503,9 @@ audit_summary() {
 
   mapfile -t ids < <(grep -oE 'PKSA(-[a-z0-9]{4}){3}' "$tmp/composer" 2>/dev/null | sort -u)
   record composer "${ids[@]}"
-  if (( ${#ids[@]} )); then
+  if (( ! php )); then
+    row "composer" "$SKIP_PHP" "" ""
+  elif (( ${#ids[@]} )); then
     row "composer" "${#ids[@]} advisories" "$(new_in composer)" "scripts/oliva/deps.sh update (what remains needs a constraint change)"
   elif (( composer_rc )); then
     row "composer" "failed, see above" "?" "rerun; the audit could not read the advisories"
@@ -478,7 +513,9 @@ audit_summary() {
     row "composer" "0" "$(new_in composer)" ""
   fi
 
-  n="$(grep -oE '^[0-9]+ vulnerabilities found' "$tmp/yarn" 2>/dev/null | awk '!f {print $1; f = 1}')"
+  # `|| true`: with no such line (yarn audit failed, no network) grep's 1 under pipefail ended the summary
+  # here silently, before the images, the runtime and the saved state (P2, found by tests/deps-slot.sh).
+  n="$(grep -oE '^[0-9]+ vulnerabilities found' "$tmp/yarn" 2>/dev/null | awk '!f {print $1; f = 1}' || true)"
   if [[ -z "$n" ]]; then
     row "yarn" "$( (( yarn_rc )) && echo 'failed, see above' || echo '0')" "" ""
   else
@@ -497,7 +534,13 @@ audit_summary() {
     done < "$tmp/images"
   fi
 
-  row "runtime (PHP)" "$( (( runtime_rc )) && echo 'behind its branch' || echo 'ok')" "" "$( (( runtime_rc )) && echo 'bump the FROM in backend/Dockerfile')"
+  if (( ! php )); then
+    row "runtime (PHP)" "$SKIP_PHP" "" ""
+  else
+    if (( runtime_rc )); then row "runtime (PHP)" "behind its branch" "" "bump the FROM in backend/Dockerfile"
+    elif (( RUNTIME_UNCHECKED )); then row "runtime (PHP)" "not checked, see above" "?" "the reason is the warning above"
+    else row "runtime (PHP)" "ok" "" ""; fi
+  fi
   (( first )) && echo "   (new: no earlier audit recorded in this checkout to compare with)"
 
   mkdir -p "$(dirname "$prev")"
@@ -513,15 +556,19 @@ cmd_scan_images() {
 # ── update ─────────────────────────────────────────────────────────────────────
 cmd_update() {
   require_clean_tree
-  require_bounded_constraints
-  local branch before after
+  local branch before after php=1 summary="" files=()
+  php_backend || php=0
+  (( php )) && require_bounded_constraints
   branch="chore/deps-$(date +%F)"
   git switch -c "$branch"
   before="$(mktemp)"; after="$(mktemp)"
-  composer_lock_versions HEAD > "$before"
-
-  info "composer update (dentro de los rangos de composer.json)"
-  run_composer update "$IGNORE_EXT" --no-install --no-scripts --with-all-dependencies
+  if (( php )); then
+    composer_lock_versions HEAD > "$before"
+    info "composer update (dentro de los rangos de composer.json)"
+    run_composer update "$IGNORE_EXT" --no-install --no-scripts --with-all-dependencies
+  else
+    info "composer: $SKIP_PHP"
+  fi
   info "yarn upgrade (dentro de los rangos de package.json)"
   run_yarn upgrade
 
@@ -530,18 +577,18 @@ cmd_update() {
     git switch -; git branch -d "$branch"; return 0
   fi
 
-  ( cd backend && jq -r '(.packages + ."packages-dev")[] | "\(.name) \(.version)"' composer.lock | sort ) > "$after"
-  local summary
-  # ⇑ MAJOR: los techos frenan majors de las deps DIRECTAS; una transitiva puede saltar si la
-  # directa declara compatibilidad (orm acepta dbal ^3 || ^4). Mirar el changelog antes de mergear.
-  # En 0.x el "major" es el minor (semver de composer: ^0.4 = 0.4.*).
-  summary="$(join -a2 -e '(nuevo)' -o '0,1.2,2.2' "$before" "$after" | awk '
-    function major(v,  p) { sub(/^v/, "", v); split(v, p, "."); return p[1] == "0" ? p[1] "." p[2] : p[1] }
-    $2 != $3 { m = ($2 != "(nuevo)" && major($2) != major($3)) ? "  ⇑ MAJOR" : ""; print "- " $1 ": " $2 " → " $3 m }')"
-  echo "$summary"
-
-  info "audit"
-  run_composer audit --locked || warn "composer audit reporta CVEs: revisar antes de mergear"
+  if (( php )); then
+    ( cd backend && jq -r '(.packages + ."packages-dev")[] | "\(.name) \(.version)"' composer.lock | sort ) > "$after"
+    # ⇑ MAJOR: los techos frenan majors de las deps DIRECTAS; una transitiva puede saltar si la
+    # directa declara compatibilidad (orm acepta dbal ^3 || ^4). Mirar el changelog antes de mergear.
+    # En 0.x el "major" es el minor (semver de composer: ^0.4 = 0.4.*).
+    summary="$(join -a2 -e '(nuevo)' -o '0,1.2,2.2' "$before" "$after" | awk '
+      function major(v,  p) { sub(/^v/, "", v); split(v, p, "."); return p[1] == "0" ? p[1] "." p[2] : p[1] }
+      $2 != $3 { m = ($2 != "(nuevo)" && major($2) != major($3)) ? "  ⇑ MAJOR" : ""; print "- " $1 ": " $2 " → " $3 m }')"
+    echo "$summary"
+    info "audit"
+    run_composer audit --locked || warn "composer audit reporta CVEs: revisar antes de mergear"
+  fi
 
   info "verify (rebuild del stack dev con las nuevas versiones)"
   if ! scripts/oliva/verify.sh; then
@@ -550,12 +597,15 @@ cmd_update() {
     exit 1
   fi
 
-  git add backend/composer.json backend/composer.lock frontend/package.json frontend/yarn.lock
+  # Only what exists: in a custom app `git add backend/composer.json` failed after verify, under set -e.
+  (( php )) && files+=(backend/composer.json backend/composer.lock)
+  files+=(frontend/package.json frontend/yarn.lock)
+  git add -- "${files[@]}"
   git commit -q -F - <<EOF
 chore(deps): update dependencies within constraints ($(date +%F))
 
 Composer packages changed:
-${summary:-- (sin cambios en composer.lock)}
+$( (( php )) && echo "${summary:-- (sin cambios en composer.lock)}" || echo "- $SKIP_PHP" )
 
 Frontend: yarn upgrade within package.json ranges (see yarn.lock diff).
 Verified with scripts/oliva/verify.sh.
