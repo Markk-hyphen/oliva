@@ -16,7 +16,7 @@ keeps honouring it on every sync.
 **State (2026-12-09):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
 after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-A, step A1 (A0 done, ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+A, step A2 (A0, A1 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -839,3 +839,30 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   **For A1:** the reader needs, besides `oliva_state`/capabilities, `oliva_marker_get` and `oliva_marker_set`
   (seven writers and six identity reads today). The card declarations (`Uses queues`, `Publishes realtime`,
   `Runs scheduled tasks`) are already the custom state's capability source: R6 reuses them, nothing new to parse.
+- **A1 — the one reader** (`feat/scaffolding`, 2026-12-09). `scripts/lib/slot-state.sh` (self-contained, sourced
+  by `backend-slot.sh`) and `scripts/oliva/slot-states.txt` (slots, their states, the default backend's
+  capabilities). `oliva_marker_check` validates every line: not `key=value`, a duplicate, a key that is
+  neither a slot nor an identity key (`name born_on adopted_on date compose_layout`, from the three real
+  apps' markers, read-only), a state the slot does not take (kinds listed from `scripts/oliva/kinds/<slot>/`),
+  an unreadable marker or data file → an error naming it, rc 1; under `set -e` every error is printed before
+  the caller stops (`_ss_msg` prints, callers return). `oliva_state`/`oliva_states`; capabilities
+  `slot_present`, `slot_is_oliva_default`, `slot_owned_by_app`, `slot_tested_from_outside` (rc 2 on an
+  unreadable marker, never a yes/no); `backend_can` (default from data, a kind from its `kind.txt`, custom
+  from the card's declarations: `pending` → 2; `needs-database` for custom is assumed yes until the card
+  declares it, which keeps C4 on the safe side). One writer, `oliva_marker_set`: refuses over a broken marker,
+  validates the result before it lands, keeps 644, leaves no temp file. `oliva_slot` now wraps the reader and
+  answers `default|custom` only: any other state is refused out loud until A2 moves its callers.
+  **Deferred to B7, on purpose:** `slot-paths.txt`'s two lists and joint rows (they change what the sync
+  does, and phase A changes nothing). Proof: `tests/slot-state.sh` (36 assertions, ~2 s). 💥 product
+  mutations, each alone, each red: no duplicate check (red on the message; `get` still refuses duplicates:
+  a second barrier); no readability check (red on the message; `pipefail` still fails the read: a second
+  barrier); the wrapper accepting every state; the writer not validating; no `chmod 644` (mode 600);
+  `oliva_state` swallowing the check (`fastapl` read as default, `slot_present` answering 0); kinds not
+  listed (an unknown kind accepted); a card's `pending` read as no. **Regressions caught by the battery and
+  fixed in the tests, not the product:** `sync-slot-rule` copies a fixed machinery list (the two new files
+  added); `sync-handoff` planted an unknown slot `bogus` in the app's `slot-paths.txt` to see which data the
+  engine reads — the reader now refuses an unknown slot, which is right, so the marker became a bogus path
+  under `backend` and the trace records paths (its 💥 still tells the two data sources apart). Battery
+  green: slot-state, sync-slot-rule (48), sync-handoff (30), slot-ownership, init-custom, custom-guards,
+  compose-layout, adopt-layout, deps-slot, layer-guard (77), env-secrets (90), verify-slot (72, docker, free
+  ports). Shellcheck clean on the new library.

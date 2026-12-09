@@ -31,9 +31,10 @@ git clone -q "$SRC" "$UP" || exit 1
   && git tag t1142 ) || { echo "could not build the test upstream"; exit 1; }
 
 # The trace a synthetic engine writes as soon as it runs: who it is, where it reads data from, and what it
-# read (the app's tree carries OLDTREE/bogus markers in these files; the destination's do not).
+# read (the app's tree carries OLDTREE/bogus markers in these files; the destination's do not). The bogus
+# marker is a path under a slot Oliva knows: an unknown slot is refused by the reader (scaffolding A1).
 # shellcheck disable=SC2016
-TRACE_LINE='[[ -n "${OLIVA_TEST_TRACE:-}" ]] \&\& echo "engine=SYNTH data=$OLIVA_DATA_ROOT handed=${OLIVA_SYNC_HANDED_OFF:-} services=$OLIVA_BACKEND_IMAGE_SERVICES slots=$(oliva_slot_names | tr "\\n" ,)" >> "$OLIVA_TEST_TRACE"'
+TRACE_LINE='[[ -n "${OLIVA_TEST_TRACE:-}" ]] \&\& echo "engine=SYNTH data=$OLIVA_DATA_ROOT handed=${OLIVA_SYNC_HANDED_OFF:-} services=$OLIVA_BACKEND_IMAGE_SERVICES slots=$(oliva_slot_names | tr "\\n" ,) paths=$(awk "{ print \\$2 }" "$(oliva_data_file "$OLIVA_SLOT_PATHS")" | tr "\\n" ,)" >> "$OLIVA_TEST_TRACE"'
 # variant <branch> <version> <extra shell>: a synthetic upstream from t1142 with the trace and <extra>.
 variant() {
   ( cd "$UP" && git checkout -q -B "$1" t1142 \
@@ -58,7 +59,7 @@ born() {
     git checkout -q -B release t1142 && git branch -qD main 2>/dev/null
     ./oliva init "$1" >/dev/null 2>&1 || { echo "init failed" >&2; exit 1; }
     sed -i 's/^backend .*/& OLDTREE/' scripts/oliva/slot-services.txt
-    echo 'bogus bogus/' >> scripts/oliva/slot-paths.txt
+    echo 'backend bogus/' >> scripts/oliva/slot-paths.txt   # a slot Oliva knows, a path the destination lacks
     eval "${2:-true}"
     git add -A && git commit -qm "test setup" ) >&2 || return 1
   echo "$dir"
@@ -89,7 +90,7 @@ check "💥 no trace: the app's own engine merged" '! traced 1.14.3 && finished 
 echo "── H2 N1: the destination's engine reads the destination's data, not the app's tree"
 d="$(born h2)"; sync_to "$d"; cp "$TRACE" "$d.trace"
 check "slot-services read from the destination (no OLDTREE)" 'traced 1.14.3 && ! grep -q OLDTREE "$TRACE"'
-check "slot-paths read from the destination (no bogus slot)" 'traced 1.14.3 && ! grep -q "bogus" "$TRACE"'
+check "slot-paths read from the destination (no bogus path)" 'traced 1.14.3 && ! grep -q "bogus" "$TRACE"'
 d="$(born h2x)"; sync_to "$d" oliva-upstream/nodata
 check "💥 an engine reading the cwd's data sees the app's tree (OLDTREE and bogus)" 'traced 1.14.3 && grep -q OLDTREE "$TRACE" && grep -q bogus "$TRACE"'
 # That broken engine also leaves its directory behind (the cleanup trusts OLIVA_DATA_ROOT, which this variant
