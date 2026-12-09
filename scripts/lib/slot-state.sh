@@ -15,6 +15,9 @@
 #   slot_owned_by_app <slot>        → 0 when the app owns the slot's paths (custom): the sync keeps them its
 #   slot_tested_from_outside <slot> → 0 when Oliva tests the slot from outside (custom, an official kind)
 #   backend_can <capability>        → 0 yes, 1 no, 2 not declared yet (a custom card's `pending`)
+#   oliva_state_runs <slot> <state> → 0 when this tree runs the state (not a `pending` line of the data)
+#   oliva_states_check              → the marker, then the combination rules C1–C7 (C8 is a birth flag, init's;
+#                                     C9, C10 are oliva_marker_check's): 0 valid (notices on stderr), 1 refused
 #
 # Errors print the reason and return 1 (capabilities: 2) from every function; callers never discard them
 # (A2's grep test), and every tool runs oliva_marker_check first and stops on it, so a capability's 2 is
@@ -120,7 +123,7 @@ slot_tested_from_outside() { local st; st="$(oliva_state "$1")" || return 2; [[ 
 # backend_can <needs-database|supports-queue|supports-realtime|supports-scheduler>
 backend_can() {
   local cap="$1" st f decl
-  case "$cap" in needs-database|supports-queue|supports-realtime|supports-scheduler) ;;
+  case "$cap" in needs-database|supports-queue|supports-realtime|supports-scheduler|publishes-through-database) ;;
     *) _ss_msg "backend_can: \"$cap\" is not a capability."; return 2 ;; esac
   st="$(oliva_state backend)" || return 2
   case "$st" in
@@ -131,6 +134,7 @@ backend_can() {
     custom)
       case "$cap" in
         needs-database) return 0 ;;       # the card has no such declaration yet: assume it does (C4 stays safe)
+        publishes-through-database) return 1 ;;   # it posts to the hub itself, or through a relay of its own
         supports-queue) decl="Uses queues" ;; supports-realtime) decl="Publishes realtime" ;;
         supports-scheduler) decl="Runs scheduled tasks" ;;
       esac
@@ -143,4 +147,86 @@ backend_can() {
       [[ -r "$f" ]] || { _ss_msg "$f is missing: the kind \"$st\" cannot say what it supports."; return 2; }
       awk -v c="$cap" '$1 == c { f = 1 } END { exit !f }' "$f" ;;
   esac
+}
+
+# oliva_state_runs <slot> <state> → 0 when this tree runs it; 1 when the data marks it `pending`.
+oliva_state_runs() {
+  local f; f="$(_ss_data "$OLIVA_SLOT_STATES")"
+  ! awk -v s="$1" -v v="$2" '$1 == "pending" && $2 == s { for (i = 3; i <= NF; i++) if ($i == v) f = 1 } END { exit !f }' "$f"
+}
+
+# _ss_evidence <capability> → where the backend's answer comes from, for a message.
+_ss_evidence() {
+  local st; st="$(oliva_state backend)" || return 0
+  case "$st" in
+    default) echo "Oliva's default backend" ;;
+    custom) case "$1" in
+      supports-queue) echo "backend/CONTRACT.md says 'Uses queues: no'" ;;
+      supports-scheduler) echo "backend/CONTRACT.md says 'Runs scheduled tasks: no'" ;;
+      supports-realtime) echo "backend/CONTRACT.md says 'Publishes realtime: no'" ;;
+      *) echo "backend=custom" ;; esac ;;
+    *) echo "the $st kind (scripts/oliva/kinds/backend/$st/kind.txt)" ;;
+  esac
+}
+
+# oliva_states_check: what the marker says must be a combination Oliva can run. Each refusal names the
+# evidence and the fix, never the rule's number (OS15). A rule whose only fix is a state this tree does not
+# run yet is announced, not refused (phase B turns it into a refusal by removing the `pending` line).
+oliva_states_check() {
+  oliva_marker_check || return 1
+  # A custom backend answers from its card, read by backend-slot.sh: without it every answer would be
+  # "not declared" and C5/C7 would pass unseen.
+  if ! declare -F oliva_card_read >/dev/null; then
+    # shellcheck source=/dev/null
+    source "$(dirname "${BASH_SOURCE[0]}")/backend-slot.sh" || { _ss_msg "states: backend-slot.sh cannot be loaded."; return 1; }
+  fi
+  local -A S; local line errs=0 s b rc tied=() order=() c4=0
+  while IFS= read -r line; do S[${line%%=*}]="${line#*=}"; order+=("${line%%=*}"); done < <(oliva_states)
+  (( ${#S[@]} )) || { _ss_msg "states: the marker's slots cannot be read."; return 1; }
+  _ss_no() { _ss_msg "$*"; errs=1; }
+  _ss_note() { echo "!  $*" >&2; }
+
+  # States this tree knows but does not run yet.
+  for s in "${order[@]}"; do
+    oliva_state_runs "$s" "${S[$s]}" && continue
+    _ss_no "$s=${S[$s]}: this version of Oliva knows the state but does not run it yet: the stacks would still run Oliva's $s, silently → remove the line \`$s=${S[$s]}\` from $OLIVA_SLOT_MARKER."
+  done
+  (( errs )) && return 1
+
+  b="${S[backend]}"
+  # C1
+  [[ "${S[gateway]}" == absent ]] && _ss_no "gateway=absent: every request enters through the gateway, it cannot be left out → remove the line \`gateway=absent\` from $OLIVA_SLOT_MARKER."
+  # C2
+  [[ "$b" == absent && "${S[frontend]}" == absent ]] && _ss_no "backend and frontend are both absent: nothing would answer behind the gateway → keep one of them (remove its \`=absent\` line from $OLIVA_SLOT_MARKER)."
+  if [[ "$b" == absent ]]; then
+    # C3
+    for s in database queue realtime scheduler; do [[ "${S[$s]}" != absent ]] && tied+=("$s"); done
+    (( ${#tied[@]} )) && _ss_no "backend is absent, but ${tied[*]} $( (( ${#tied[@]} > 1 )) && echo are || echo is) present: they serve the backend and nothing would use them → add $(printf '%s=absent ' "${tied[@]}")to $OLIVA_SLOT_MARKER, or give the app a backend."
+  else
+    # C4
+    if [[ "${S[database]}" == absent ]]; then
+      rc=0; backend_can needs-database || rc=$?
+      (( rc != 1 )) && { c4=1; _ss_no "database is absent, but the backend ($b) needs one ($(_ss_evidence needs-database)) → remove \`database=absent\` from $OLIVA_SLOT_MARKER."; }
+    fi
+    # C5, C7: a present slot the backend does not use.
+    local cap slot card
+    for slot in queue scheduler; do
+      [[ "${S[$slot]}" == absent ]] && continue
+      case "$slot" in queue) cap=supports-queue card="Uses queues" ;; scheduler) cap=supports-scheduler card="Runs scheduled tasks" ;; esac
+      rc=0; backend_can "$cap" || rc=$?
+      (( rc == 1 )) || continue     # yes, or a card's `pending` (the card guard asks for the answer)
+      if oliva_state_runs "$slot" absent; then
+        _ss_no "$slot is present, but the backend ($b) does not use it ($(_ss_evidence "$cap")) → add \`$slot=absent\` to $OLIVA_SLOT_MARKER$([[ "$b" == custom ]] && echo ", or answer '$card: yes' in backend/CONTRACT.md if it does")."
+      else
+        _ss_note "$slot is present but the backend ($b) does not use it ($(_ss_evidence "$cap")): its services stay off while their profile is; \`$slot=absent\` is not run by this version of Oliva yet."
+      fi
+    done
+    # C6
+    if (( ! c4 )) && [[ "${S[realtime]}" != absent && "${S[database]}" == absent ]]; then
+      rc=0; backend_can publishes-through-database || rc=$?
+      (( rc != 1 )) && _ss_no "realtime is present and the backend ($b) sends its updates through a database table, but database is absent → remove \`database=absent\`, or add \`realtime=absent\` to $OLIVA_SLOT_MARKER."
+    fi
+  fi
+  unset -f _ss_no _ss_note
+  return "$errs"
 }

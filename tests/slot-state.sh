@@ -96,6 +96,59 @@ marker name=app frontend=nope colour=blue
 out="$(bash -ec 'source scripts/lib/slot-state.sh; oliva_marker_check; echo AFTER' 2>&1)"
 grep -q "frontend=nope" <<< "$out" && grep -q '"colour"' <<< "$out" && ! grep -q AFTER <<< "$out" && ok "under set -e: every error printed, then the caller stops" || bad "set -e: $out"
 
+echo "── A3: the combination (oliva_states_check)"
+grep -v '^pending' scripts/oliva/slot-states.txt > "$W/nopending.txt"   # phase B, simulated: every state runs
+chk()  { bash -c 'source scripts/lib/slot-state.sh; oliva_states_check' 2>"$W/err"; }       # the reader alone
+chkB() { OLIVA_SLOT_STATES="$W/nopending.txt" chk; }
+says() { local w; for w in "$@"; do grep -qF -- "$w" "$W/err" || return 1; done; }
+no_rule_numbers() { ! grep -qE '\bC[0-9]+\b' "$W/err"; }
+marker name=app adopted_on=1.14.0 date=2026-12-05 compose_layout=1.14.0
+chk && [[ ! -s "$W/err" ]] && ok "the three real apps' marker (identity only): valid, silent" || bad "real marker: $(cat "$W/err")"
+for st in "backend=absent" "frontend=custom" "frontend=absent" "database=absent" "queue=absent" "realtime=absent" "scheduler=absent"; do
+  marker name=app "$st"
+  if ! chk && says "$st: this version of Oliva knows the state but does not run it yet" "remove the line \`$st\`"; then ok "not run yet, refused with its fix: $st"
+  else bad "pending $st: $(cat "$W/err")"; fi
+done
+marker name=app gateway=absent
+! chk && says "gateway=absent is not a state of the gateway slot" && ok "gateway=absent refused (the data gives the gateway one state)" || bad "gateway=absent: $(cat "$W/err")"
+# The rules, with every state running (phase B simulated).
+marker name=app backend=absent frontend=absent database=absent queue=absent realtime=absent scheduler=absent
+! chkB && says "backend and frontend are both absent: nothing would answer behind the gateway" && ok "both backend and frontend absent: refused" || bad "C2: $(cat "$W/err")"
+marker name=app backend=absent queue=absent
+! chkB && says "backend is absent, but database realtime scheduler are present" "database=absent realtime=absent scheduler=absent" && ok "backend absent with backend-tied slots present: refused, naming each" || bad "C3: $(cat "$W/err")"
+marker name=app backend=absent database=absent queue=absent realtime=absent scheduler=absent
+chkB && ok "a frontend-only app (backend and every tied slot absent): valid" || bad "frontend-only: $(cat "$W/err")"
+marker name=app database=absent
+! chkB && says "database is absent, but the backend (default) needs one" && ! says "sends its updates through a database table" && ok "database absent under the default backend: refused once (the realtime rule does not repeat the fix)" || bad "C4: $(cat "$W/err")"
+mkdir -p kinds/backend/hubkind; printf 'supports-realtime\npublishes-through-database\n' > kinds/backend/hubkind/kind.txt
+marker name=app backend=hubkind database=absent queue=absent scheduler=absent
+! chkB && says "realtime is present and the backend (hubkind) sends its updates through a database table" && ok "realtime through a database table with no database (a kind that needs none otherwise): refused" || bad "C6: $(cat "$W/err")"
+marker name=app backend=hubkind database=absent queue=absent scheduler=absent realtime=absent
+chkB && ok "the same kind with realtime absent: valid" || bad "C6 fixed: $(cat "$W/err")"
+marker name=app backend=testkind
+! chkB && says "scheduler is present, but the backend (testkind) does not use it (the testkind kind" && ok "scheduler present under a kind that does not support it: refused, the kind named as evidence" || bad "C7 kind: $(cat "$W/err")"
+# A custom backend answers from its card.
+mkdir -p backend
+card() { sed -e "s/^Uses queues: pending/Uses queues: $1/" -e "s/^Runs scheduled tasks: pending/Runs scheduled tasks: $2/" "$SRC/scripts/oliva/templates/backend-custom/CONTRACT.md.tpl" > backend/CONTRACT.md; }
+marker name=app backend=custom
+card yes yes; chkB && [[ ! -s "$W/err" ]] && ok "custom, card yes/yes: valid, silent" || bad "custom yes: $(cat "$W/err")"
+card no yes;  ! chkB && says "queue is present, but the backend (custom) does not use it (backend/CONTRACT.md says 'Uses queues: no')" "add \`queue=absent\`" "Uses queues: yes" && ok "custom, card 'Uses queues: no', phase B: refused, both fixes named" || bad "C5 custom: $(cat "$W/err")"
+card yes no;  ! chkB && says "scheduler is present, but the backend (custom)" "Runs scheduled tasks: no" && ok "custom, card 'Runs scheduled tasks: no', phase B: refused" || bad "C7 custom: $(cat "$W/err")"
+card no no;   chk && says "!  queue is present but the backend (custom) does not use it" "!  scheduler is present" "is not run by this version of Oliva yet" && ok "custom, card no/no, today: announced (its only fix is not run yet), not refused" || bad "C5/C7 today: $(cat "$W/err")"
+card pending pending; chkB && ok "custom, card pending: not refused here (the card guard asks for the answer)" || bad "pending card: $(cat "$W/err")"
+marker name=app backend=custom queue=absent scheduler=absent
+card no no; chkB && ok "custom, card no/no with queue and scheduler absent: valid" || bad "custom absent: $(cat "$W/err")"
+marker name=app backend=custom
+card no yes; ! chkB && says "Uses queues: no" && ok "the card reader is loaded by the check itself (only slot-state.sh sourced): a 'no' is still read" || bad "card reader: $(cat "$W/err")"
+rm -rf backend kinds/backend/hubkind
+marker name=app backend=fastapl
+! chk && says "backend=fastapl is not a state of the backend slot" && ok "an unreadable marker: the check stops on it first" || bad "typo: $(cat "$W/err")"
+# Every message names evidence and a fix, never a rule's number (OS15).
+for m in "backend=absent frontend=absent database=absent queue=absent realtime=absent scheduler=absent" "backend=absent queue=absent" "database=absent"; do
+  # shellcheck disable=SC2086
+  marker name=app $m; chkB; cat "$W/err" >> "$W/allmsgs"; done
+cp "$W/allmsgs" "$W/err"; no_rule_numbers && [[ "$(grep -c '^!!' "$W/err")" == "$(grep -c '→' "$W/err")" ]] && ok "every refusal names its fix (→) and no rule number" || bad "messages: $(cat "$W/err")"
+
 echo "── A2: no tool reads the marker or decides by a state's name outside the reader (grep, on the repository)"
 # Oliva's code: the scripts, the CLI, CI. Tests and templates are not tools.
 # The globs expand inside the repository (the test runs in a temp dir): a glob that matched nothing would

@@ -5,9 +5,13 @@
 #   slot <name> <state>…      the states the slot takes (an official kind is any directory of
 #                             scripts/oliva/kinds/<name>/, on slots that list `kind`)
 #   default <name> <cap>…     what Oliva's default fills the slot with (backend: what it needs and supports)
+#   pending <name> <state>…   states this tree knows but does not run yet (scaffolding phase B removes each
+#                             line as the state lands): refused by oliva_states_check, since the stacks
+#                             would still run Oliva's service for that slot, silently
 #
 # Capabilities a backend state can declare (R6): needs-database, supports-queue, supports-realtime,
-# supports-scheduler. A kind declares them in its kind.txt; a custom backend in its card
+# supports-scheduler, publishes-through-database (its realtime updates travel through a database table:
+# the default's Messenger Doctrine transport, rule C6). A kind declares them in its kind.txt; a custom backend in its card
 # (backend/CONTRACT.md: Uses queues, Publishes realtime, Runs scheduled tasks).
 slot backend default kind custom absent
 slot frontend default custom absent
@@ -16,4 +20,10 @@ slot queue default absent
 slot realtime default absent
 slot scheduler default absent
 slot gateway default
-default backend needs-database supports-queue supports-realtime supports-scheduler
+default backend needs-database supports-queue supports-realtime supports-scheduler publishes-through-database
+pending backend absent
+pending frontend custom absent
+pending database absent
+pending queue absent
+pending realtime absent
+pending scheduler absent
