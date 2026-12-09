@@ -1,0 +1,9 @@
+# Oliva's compose file: the realtime slot (Oliva's default: the Mercure hub), staging level (staging only).
+# Loaded while the realtime slot is present (no `realtime=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  # Realtime en staging: imagen propia (si no, heredaría la `:prod`). El relay además fija
+  # APP_ENV y recarga la lista de env files (ver el gotcha de precedencia arriba).
+  realtime:
+    image: ${COMPOSE_PROJECT_NAME}-realtime:staging

@@ -1,0 +1,9 @@
+# Oliva's compose file: the database slot (Oliva's default: PostgreSQL with pgvector), shared level (shared infra: the shared and staging stacks).
+# Loaded while the database slot is present (no `database=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+  # database/rabbitmq locales: NO se usan en infra compartida. Profile inerte
+  # = un `up -d` sin listar servicios (o con COMPOSE_PROFILES=queues resaca) NO
+  # los levanta, sin importar el .env. Se pueden forzar a mano (`up -d database`).
+  database:
+    profiles: !override ["disabled-in-shared-infra"]

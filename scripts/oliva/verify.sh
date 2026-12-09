@@ -15,8 +15,8 @@
 #                 check a stack the marker does not describe.
 #   [compose]     Docker Compose is at least the minimum Oliva supports (2.26.0 since 1.14.0, OD11).
 #                 Every stack verify checks comes from scripts/lib/compose-files.sh (dev: compose.yaml
-#                 plus the app's compose.override.yml; prod: compose.base.yml + compose.prod.yml + the layer)
-#   [compose-layout] static: the app is on the 1.14.0 compose layout and keeps it (scripts/lib/compose-layout.sh):
+#                 plus the app's compose.override.yml; prod: compose.base.yml, each present slot's and joint's files, the layer)
+#   [compose-layout] static: the app is on the current compose layout (1.15.0: by slot, compose.state.yml) and keeps it (scripts/lib/compose-layout.sh):
 #                 no docker-compose*.yml left, .oliva-app records the adopted layout, compose.app.yml and
 #                 compose/backend/dev.yml present, Oliva's compose files as Oliva ships them, no COMPOSE_FILE
 #                 in .env. Fix: what each line says, almost always ./oliva init --adopt
@@ -90,7 +90,8 @@ require_repo_root
 # The two stacks verify checks, from the one helper (scripts/lib/compose-files.sh): dev as a bare
 # `docker compose up` resolves it (the app's dev-only file included), and production standalone.
 oliva_compose dev || die "cannot build the dev stack's command"; DEV=("${OLIVA_COMPOSE[@]}")
-oliva_compose prod || die "cannot build the production stack's command"; PROD=("${OLIVA_COMPOSE[@]}")
+# Production's list comes from .oliva-app (1.15.0): built after the states step, which names a broken marker.
+PROD=()
 [[ -f .env ]] || die "falta .env → ./oliva env init"
 
 SKIP=" ${OLIVA_VERIFY_SKIP:-} "
@@ -413,6 +414,7 @@ if (( FAILED )); then
   exit 1
 fi
 # The backend's state, read once by the one reader (scaffolding A1), from a marker the step above validated.
+oliva_compose prod || die "cannot build the production stack's command"; PROD=("${OLIVA_COMPOSE[@]}")
 BACKEND_STATE="$(oliva_state backend)" || die "fix .oliva-app first."
 slot_is_oliva_default backend && BACKEND_PHP=1 || BACKEND_PHP=0
 slot_tested_from_outside backend && BACKEND_OUTSIDE=1 || BACKEND_OUTSIDE=0

@@ -145,7 +145,8 @@ dockerfile_external_refs() {
 
 base_images() {
   { dockerfile_external_refs backend/Dockerfile frontend/Dockerfile gateway/Dockerfile realtime/Dockerfile
-    grep -hoE 'image: *[a-z0-9./-]+:[A-Za-z0-9.${}_:-]+' compose.base.yml compose.prod.yml compose.staging.yml compose.shared-infra.yml compose/*/*.yml \
+    # shellcheck disable=SC2046  # Oliva's compose file paths: no spaces
+    grep -hoE 'image: *[a-z0-9./-]+:[A-Za-z0-9.${}_:-]+' compose.base.yml $(find compose -name '*.yml' -type f | LC_ALL=C sort) \
       | sed -E 's/image: *//' | grep -v 'COMPOSE_PROJECT_NAME'; } \
     | sed -E 's/\$\{POSTGRES_VERSION:-([0-9]+)\}/\1/' | sort -u
 }
@@ -216,7 +217,7 @@ report_eol() {
   # right after this header, in a custom app); what Oliva should have read and could not is said.
   node="$(frontend_base_image | grep -oE ':[0-9]+' | tr -d ':' || true)"
   pg="$(grep -oE '^POSTGRES_VERSION=[0-9]+' .env.example | cut -d= -f2 || true)"
-  rabbit="$(grep -hoE 'rabbitmq:[0-9]+' compose.base.yml | cut -d: -f2 | sed -n 1p || true)"
+  rabbit="$(grep -hoE 'rabbitmq:[0-9]+' compose/queue/base.yml | cut -d: -f2 | sed -n 1p || true)"
   if php_backend; then
     php="$(backend_base_image | grep -oE 'php[0-9]+\.[0-9]+' | sed -n 1p | sed 's/php//' || true)"
     sf="$(jq -r '.extra.symfony.require // empty' backend/composer.json 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' || true)"

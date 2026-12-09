@@ -1,13 +1,11 @@
-# Dev setup of the realtime slot (Oliva's default: the Mercure hub).
-#
-# Loaded in dev only, through compose.yaml (a bare `docker compose`) or the helper
-# (scripts/lib/compose-files.sh). A slot's file touches only its own services: slots meet through
-# a contract or a knob in .env, never by editing each other's file (tests/compose-layout.sh).
-# Image names: `<project>-<service>:<stack>`; the project name keeps them unique per app.
-# Host ports come from variables with the usual defaults: a second Oliva app on the same machine
-# sets other values in ITS .env (block "Dev host ports" of .env.example).
+# Oliva's compose file: the realtime slot (Oliva's default: the Mercure hub), dev level (development: a bare `docker compose`, through compose.state.yml).
+# Loaded while the realtime slot is present (no `realtime=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+# Image names: `<project>-<service>:<stack>`; the project name keeps them unique per app. Host ports come
+# from variables with the usual defaults: a second Oliva app on the same machine sets other values in ITS .env
+# (block "Dev host ports" of .env.example).
 services:
-  # Hub de realtime en dev. Profile/entorno vienen de compose.base.yml; acá solo el tag
+  # Hub de realtime en dev. Profile/entorno vienen de compose/realtime/base.yml; acá solo el tag
   # de imagen por app y el log en DEBUG. Tras editar su Caddyfile: `docker compose restart realtime`.
   realtime:
     image: ${COMPOSE_PROJECT_NAME}-realtime:dev

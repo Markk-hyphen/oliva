@@ -158,7 +158,7 @@ case "$cmd" in
     step "app" app_state
     compose_board() { if oliva_compose_version_guard; then echo "   Docker Compose $(docker compose version --short 2>/dev/null) (minimum $OLIVA_COMPOSE_MIN)"; fi; return 0; }
     step "compose" compose_board
-    # The 1.14.0 compose layout (scripts/lib/compose-layout.sh): one line green, each finding with its fix.
+    # The compose layout (scripts/lib/compose-layout.sh): one line green, each finding with its fix.
     layout_board() {
       local out rc=0
       out="$( source scripts/lib/compose-layout.sh && compose_layout_print 2>&1 )" || rc=$?

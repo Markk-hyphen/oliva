@@ -173,15 +173,19 @@ _lg_facts() {
 }
 
 # _lg_oliva_vars: Oliva's variables (its manifest, the environment keys of its compose files, layer-data's
-# `var` lines). The compose files read are Oliva's: compose/<slot>/dev.yml of a slot in its default state.
+# `var` lines). The compose files read are Oliva's: compose.base.yml and every file under compose/, except the
+# paths slot-paths.txt hands to the app while it owns the slot (backend=custom: compose/backend/dev*.yml).
 _lg_oliva_vars() {
-  local -a files=(compose.base.yml compose.prod.yml compose.staging.yml compose.shared-infra.yml)
-  local d
-  for d in compose/*/; do
-    d="${d%/}"; d="${d#compose/}"
-    [[ "$d" == backend ]] && ! slot_is_oliva_default backend && continue
-    [[ -f "compose/$d/dev.yml" ]] && files+=("compose/$d/dev.yml")
-  done
+  local -a files=(compose.base.yml)
+  local f slot path own
+  while IFS= read -r f; do
+    own=0
+    while read -r slot path; do
+      [[ -z "$slot" || "$slot" == \#* ]] && continue
+      [[ "$f" == "$path"* ]] && slot_owned_by_app "$slot" && own=1
+    done < scripts/oliva/slot-paths.txt
+    (( own )) || files+=("$f")
+  done < <(find compose -name '*.yml' -type f 2>/dev/null | LC_ALL=C sort)
   {
     awk '!/^[[:space:]]*#/ && NF { print $1 }' scripts/oliva/env.manifest 2>/dev/null
     awk '$1 == "var" { print $2 }' "$LG_DATA" 2>/dev/null

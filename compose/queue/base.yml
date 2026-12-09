@@ -1,0 +1,24 @@
+# Oliva's compose file: the queue slot (Oliva's default: RabbitMQ), base level (every stack: dev, prod, shared, staging).
+# Loaded while the queue slot is present (no `queue=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    profiles: ["queues"]
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-app}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-app}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - app_network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      retries: 5
+      timeout: 5s
+
+volumes:
+  rabbitmq_data:

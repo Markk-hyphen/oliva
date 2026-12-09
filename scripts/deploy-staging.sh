@@ -37,8 +37,7 @@ assert_project_owned_here "$STAGING_PROJECT"
 # The minimum Docker Compose (OD11): checked before anything runs, so nothing is stopped on a host
 # whose Compose would resolve the stack differently.
 oliva_compose_version_guard || { echo "!! DEPLOY ABORTED: nothing was stopped; the current stack is still running." >&2; exit 1; }
-oliva_compose staging -p "$STAGING_PROJECT" || exit 1
-COMPOSE=("${OLIVA_COMPOSE[@]}")
+# The stack's command is built after the slots check below: since 1.15.0 its file list comes from .oliva-app.
 
 echo ">> Deploy de STAGING '$STAGING_PROJECT' desde $PWD"
 
@@ -85,6 +84,10 @@ if ! oliva_states_check; then
 EOF
   exit 1
 fi
+
+# The stack's command (scripts/lib/compose-files.sh): its list follows the marker the check above accepted.
+oliva_compose staging -p "$STAGING_PROJECT" || { echo "!! DEPLOY ABORTED: the stack's compose list cannot be built (above). Nothing was stopped." >&2; exit 1; }
+COMPOSE=("${OLIVA_COMPOSE[@]}")
 
 echo ">> compose layout"
 if ! compose_layout_print; then

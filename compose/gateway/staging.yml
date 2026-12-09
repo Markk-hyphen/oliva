@@ -1,0 +1,39 @@
+# Oliva's compose file: the gateway slot (Oliva's default: Caddy), staging level (staging only).
+# Always loaded: the gateway is the one slot never absent (C1).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+#
+# The staging level, stacked on the base, prod and shared levels,
+# with the app's compose.app.yml last. The list is built by scripts/lib/compose-files.sh (stack
+# `staging`), which also interpolates from .env THEN .env.staging; run it through
+# ./scripts/deploy-staging.sh, or print it with `./oliva compose-files staging`.
+#
+# Diferencia con prod: la imagen del backend usa el target `staging`,
+# que hereda de prod y suma las dev-deps (Foundry + fixtures-bundle)
+# necesarias para correr `doctrine:fixtures:load`. Las imágenes son
+# `<project>-<servicio>:staging` (con `-p ong-staging` → `ong-staging-backend:staging`),
+# así nunca pisan la imagen de prod (`ong-backend:prod`) en el host.
+#
+# Staging es UNA APP MÁS en el VPS: tiene su propia DB desechable en el Postgres
+# compartido, su propio project name (-p <app>-staging) y su propio DATABASE_URL.
+# Levantarlo NO interfiere con el stack de producción.
+#
+#   Redeploy:    ./scripts/deploy-staging.sh   (or SKIP_PULL=1 … to skip the git pull)
+#   Take down:   ./scripts/down-staging.sh
+services:
+
+  # Same reason as frontend: without this block a staging rebuild would
+  # overwrite the prod gateway image (`<app>-gateway:prod`). The build config
+  # (context, Dockerfile) is inherited from prod.yml.
+  gateway:
+    image: ${COMPOSE_PROJECT_NAME}-gateway:staging
+    # Staging's own upstream knobs, never production's (E-backend-slot step 10b). Staging and
+    # production read the same .env, and a production knob can only point out of the stack (an
+    # external host, another project's alias on proxy_net): inherited, it would send staging's
+    # traffic to production's backend and data, or subscribers to production's hub. Unset =
+    # Oliva's services. To mirror production on purpose, give the STAGING_ knob in .env the same
+    # value; `env check`
+    # announces both cases on every staging deploy.
+    environment:
+      GATEWAY_BACKEND_UPSTREAM: ${STAGING_GATEWAY_BACKEND_UPSTREAM:-backend:80}
+      GATEWAY_REALTIME_UPSTREAM: ${STAGING_GATEWAY_REALTIME_UPSTREAM:-realtime:80}
+      GATEWAY_FRONTEND_UPSTREAM: ${STAGING_GATEWAY_FRONTEND_UPSTREAM:-frontend:80}

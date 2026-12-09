@@ -1,0 +1,52 @@
+# Oliva's compose file: how the default backend's image runs the scheduler slot's service in development.
+# Loaded in dev while both the backend and the scheduler slots are present. A service built from the backend image
+# runs the backend's code, so its dev setup (mounts, user) is the backend's: under backend=custom this file
+# is the app's (scripts/oliva/slot-paths.txt), and Oliva never writes it.
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  scheduler:
+    image: ${COMPOSE_PROJECT_NAME}-backend:dev
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"   # ver backend: usuario del host en dev
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: dev
+    command: ["supercronic", "/etc/supercronic/crontab"]
+    restart: unless-stopped
+    env_file:
+      - .env
+      - .env.backend
+    volumes:
+      - type: bind
+        source: ./backend/.env
+        target: /app/.env
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./backend/src
+        target: /app/src
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./backend/config
+        target: /app/config
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./backend/var
+        target: /app/var
+        bind: { create_host_path: false }
+      # The JWT key pair (./oliva env init), over the config mount: same place as prod.
+      - type: bind
+        source: ./secrets/jwt
+        target: /app/config/jwt
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./backend/scheduler/crontab
+        target: /etc/supercronic/crontab
+        read_only: true
+        bind: { create_host_path: false }
+    environment:
+      APP_ENV: dev
+    networks:
+      - app_network

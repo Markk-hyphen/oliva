@@ -1,11 +1,9 @@
-# Dev setup of the gateway slot (Oliva's default: Caddy).
-#
-# Loaded in dev only, through compose.yaml (a bare `docker compose`) or the helper
-# (scripts/lib/compose-files.sh). A slot's file touches only its own services: slots meet through
-# a contract or a knob in .env, never by editing each other's file (tests/compose-layout.sh).
-# Image names: `<project>-<service>:<stack>`; the project name keeps them unique per app.
-# Host ports come from variables with the usual defaults: a second Oliva app on the same machine
-# sets other values in ITS .env (block "Dev host ports" of .env.example).
+# Oliva's compose file: the gateway slot (Oliva's default: Caddy), dev level (development: a bare `docker compose`, through compose.state.yml).
+# Always loaded: the gateway is the one slot never absent (C1).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+# Image names: `<project>-<service>:<stack>`; the project name keeps them unique per app. Host ports come
+# from variables with the usual defaults: a second Oliva app on the same machine sets other values in ITS .env
+# (block "Dev host ports" of .env.example).
 services:
   gateway:
     image: ${COMPOSE_PROJECT_NAME}-gateway:dev

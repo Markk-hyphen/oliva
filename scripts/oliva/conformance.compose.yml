@@ -8,9 +8,9 @@
 #   OLIVA_CF_STAGING_IMAGE  the same backend's `staging` target (for the Seed clause)
 #   OLIVA_CF_GATEWAY_IMAGE  this checkout's gateway (Oliva's, whatever the backend); also the
 #                           probe and the echo upstream, so the suite pulls no extra image
-#   OLIVA_CF_PG             the Postgres major, as compose.base.yml's database
-# and the gateway's proxy trust comes from what compose.prod.yml and
-# compose.shared-infra.yml ship (OLIVA_CF_TRUST_PROD, OLIVA_CF_TRUST_SHARED), read
+#   OLIVA_CF_PG             the Postgres major, as compose/database/base.yml's database
+# and the gateway's proxy trust comes from what compose/gateway/prod.yml and
+# compose/gateway/shared.yml ship (OLIVA_CF_TRUST_PROD, OLIVA_CF_TRUST_SHARED), read
 # by the script, never written here, so the suite tests the product, not a copy of it.
 
 name: oliva-conformance

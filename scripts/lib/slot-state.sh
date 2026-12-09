@@ -180,8 +180,9 @@ oliva_states_check() {
     # shellcheck source=/dev/null
     source "$(dirname "${BASH_SOURCE[0]}")/backend-slot.sh" || { _ss_msg "states: backend-slot.sh cannot be loaded."; return 1; }
   fi
-  local -A S; local line errs=0 s b rc tied=() order=() c4=0
-  while IFS= read -r line; do S[${line%%=*}]="${line#*=}"; order+=("${line%%=*}"); done < <(oliva_states)
+  local -A S; local line errs=0 s b rc tied=() order=() c4=0 states
+  states="$(oliva_states)" || { _ss_msg "states: the marker's slots cannot be read."; return 1; }
+  while IFS= read -r line; do [[ -n "$line" ]] || continue; S[${line%%=*}]="${line#*=}"; order+=("${line%%=*}"); done <<< "$states"
   (( ${#S[@]} )) || { _ss_msg "states: the marker's slots cannot be read."; return 1; }
   _ss_no() { _ss_msg "$*"; errs=1; }
   _ss_note() { echo "!  $*" >&2; }

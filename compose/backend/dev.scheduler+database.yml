@@ -1,0 +1,10 @@
+# Oliva's compose file: the default backend's scheduler waits for the database in development.
+# Loaded in dev while the backend, the scheduler and the database slots are all present. A service built from
+# the backend image runs the backend's code, so its dev setup is the backend's (R24): under backend=custom this
+# file is the app's (scripts/oliva/slot-paths.txt), and Oliva never writes it.
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+  scheduler:
+    depends_on:
+      database:
+        condition: service_healthy

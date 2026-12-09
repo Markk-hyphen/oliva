@@ -1,0 +1,9 @@
+# Oliva's compose file: the joint of the backend and database slots, base level (every stack: dev, prod, shared, staging).
+# Loaded only while both slots are present: what one needs from the other, so that either can be absent
+# without leaving a service half-defined.
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+  migrate:
+    depends_on:
+      database:
+        condition: service_healthy
