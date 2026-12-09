@@ -155,7 +155,7 @@ reason.
 | Slot | States | Paths it owns (slot-paths.txt) | Note |
 |---|---|---|---|
 | backend | default, fastapi, custom, absent | `backend/`, `docs/examples/`, `compose/backend/` | absent takes its joints with it |
-| frontend | default, custom, absent | `frontend/`, `compose/frontend/` | frontend kinds later (OS7) |
+| frontend | default, custom, absent | `frontend/`, `compose/frontend/`, `.env.frontend` (OM13) | frontend kinds later (OS7) |
 | database | default, absent | `compose/database/` | "external" stays a topology (Q2) |
 | queue | default, absent | `compose/queue/` | |
 | realtime | default, absent | `realtime/`, `compose/realtime/` | |
@@ -341,6 +341,40 @@ handed off.
 | OM11 | The hand-off from 1.14.2 into a 1.15.0 engine that renders `state.yml` and bumps the layout line (Q6) | the three apps' copies |
 | OM12 | FastAPI's stack choices against the contract | uvicorn: SIGTERM and draining (K7, D2) with one and several workers, `--forwarded-allow-ips` with a CIDR (D1); Alembic: two runs at once without and with an advisory lock (K4), fail-fast on a wrong password (K5); the plain `postgresql://` URL translated inside the kind (K8); the trusted-hosts regex (`env check` validates it as PCRE; Python's `re` differs); Swagger UI under the CSP (Q5); does Trivy see the interpreter of the official Python image (PHP's lesson: compiled from source, invisible); `pip-audit` against `uv`'s own audit; `uv lock` replaying only the packages Oliva bumped (composer's `locks` replay) |
 | OM13 | Which files each absent slot removes, per slot (the 🔍 of the state model) | a birth with each slot absent: `git ls-files` diffed against what the slot's paths should cover |
+
+**Results so far** (each row: what was run, what it showed; measured unless marked).
+
+- **OM13 (2026-12-09)**, on the tree of `release` at v1.14.2 (188 files): per slot, the files that exist only
+  for it, and the files outside its paths that name it.
+  - Only for the slot: frontend 16 (`frontend/`, `compose/frontend/dev.yml`) **plus `.env.frontend`, a root
+    file read only by the frontend container, outside every slot path** (left out, an app without a frontend
+    would sync it forever: added to the frontend's paths above); realtime 4 (`realtime/` and its compose
+    file); database, queue and scheduler one each (`compose/<slot>/dev.yml`, `backend/scheduler/crontab`).
+  - Naming the slot from outside, three groups: Oliva's compose files (OM8's split), the scripts (guards,
+    env, deps, verify: B4, B5) and **the default backend's own files** (`messenger.yaml` with three AMQP
+    transports on `RABBITMQ_DSN`, the Mercure bundle and `mercure.yaml`, `consume-messages.sh`,
+    `realtime-relay.sh`, supercronic in the Dockerfile, examples in `docs/examples/`). They belong to the
+    backend slot and are identical in every default app.
+  - **The default backend already boots without the queue, the hub and cron**: today they are opt-in
+    profiles and `./oliva verify` is green with them off (the AMQP DSN is lazy: nothing connects at boot).
+    So for queue, realtime and scheduler, absent needs no edit of the backend's files: the slot's services
+    are not loaded, its paths are removed, its variables are skipped (N5). The backend's joint code stays,
+    inert (Q7).
+  - The manifest's slots are right for every declared variable (`MERCURE_*` realtime, `POSTGRES_*` and
+    `DATABASE_URL` database, `RABBITMQ_*` queue).
+  - Seen, recorded in the friction log (S4), not acted on: `backend/frankenphp/docker-configs/` is referenced
+    by nothing since the first commit; six `CADDY_MERCURE_*`/`MERCURE_*` variables of `.env.example` are read
+    by no service (only that dead directory, docs, and `layer-data.txt`'s reserved names): leftovers of the
+    hub inside the backend before 1.10.0.
+
+**Q7 (for the maintainer, from OM13):** with queue (or realtime, or scheduler) absent, the **default** backend
+keeps its inert joint code (AMQP transports, Mercure bundle, supercronic). *Where it came from:* OM13 found
+it in the backend's own files. *What it blocks:* B1/B6 (what a birth removes) and the S2 promise ("unused
+services ship to every app"). *Recommendation:* keep it in 1.15.0. Removing it would make the default
+backend's files differ per app (the owned-file hash, the sync's 3-way, drift) for config that costs nothing
+at runtime; the guards already detect real use (`queue-guard`, `realtime_guard`). The services, images, ports,
+secrets and directories of the absent slot do go, which is what S2 measured. Revisit when a backend kind
+makes the joints per state anyway.
 
 Write the results into the epic ("Scaffolding measurements") and the answers to Q1–Q6 into "Decisions"; rewrite
 the steps below if a measurement contradicts them (phase D's rewrite found N1–N7 that way).
