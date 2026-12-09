@@ -359,9 +359,10 @@ jobs:
     # Both ends of the Compose Oliva supports (OD11): the minimum, 2.26.0, downloaded, and the runner's own.
     # Oliva's guards read `docker compose config`, whose output changed between versions (M13, M18–M21:
     # include, COMPOSE_FILE, quoting): the layer's rules (tests/layer-guard.sh) and the secrets-by-value check
-    # (tests/env-secrets.sh) run on each, and the semantics probe prints what that version resolves.
+    # (tests/env-secrets.sh) run on each, and the semantics probe prints what that version resolves. The
+    # scaffolding probes (OM1–OM4, OM8) assert what the slot assembly rests on, on both ends (OM9).
     # Oliva's only: in an app there is no tests/, and it says so.
-    name: Compose ${{ matrix.compose }} (layer rules, secrets by value)
+    name: Compose ${{ matrix.compose }} (layer rules, secrets by value, slot assembly)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -406,6 +407,14 @@ jobs:
         if: steps.own.outputs.yes == 'true'
         name: Secrets by value, share, staging (tests/env-secrets.sh)
         run: tests/env-secrets.sh "$RUNNER_TEMP/env-secrets"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The slot assembly's Compose behaviours (scaffolding OM1–OM4)
+        run: tests/scaffolding/compose-probe.sh "$RUNNER_TEMP/compose-probe"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Compose split by slot, identity and absent combinations (scaffolding OM8)
+        run: tests/scaffolding/om8/run.sh "$RUNNER_TEMP/om8"
 
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía

@@ -452,6 +452,16 @@ handed off.
   - 💥 also: without the explicit `chmod` the 755 is lost; without seeding, an app's edit to a file the kind
     deletes passes silently; without the manifest's rename the edit stays behind in a `UD` on the old path.
 
+- **OM9 (2026-12-09)**: OM1–OM4 kept as the probe the runbook promised (`tests/scaffolding/compose-probe.sh`,
+  `config` only, asserting), and both probes run on **Compose 2.26.0** (the minimum, this machine) **and 5.8.1**
+  (the latest release, downloaded into a scratch plugin directory): every assertion held on both, OM8's
+  identity and its 33 combinations included. OM8 also passes from a shallow clone (what `actions/checkout`
+  gives). Both probes are now steps of CI's `compose-ends` job (matrix 2.26.0 and the runner's; Oliva's only,
+  "nothing to do" in an app); actionlint reports the same two pre-existing findings before and after.
+  🔍 **The runner's own Compose not seen yet**: it needs the branch pushed (the maintainer's call).
+  `merge-probe.sh` (OM5–OM6) is superseded by OM10's probe, which covers both. OM7 needs no Compose of its own
+  beyond what OM8's tree showed.
+
 **Q7 (from OM13; answered 2026-12-09: OS18, keep it):** with queue (or realtime, or scheduler) absent, the **default** backend
 keeps its inert joint code (AMQP transports, Mercure bundle, supercronic). *Where it came from:* OM13 found
 it in the backend's own files. *What it blocks:* B1/B6 (what a birth removes) and the S2 promise ("unused
