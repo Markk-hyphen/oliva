@@ -40,13 +40,17 @@ jobs:
         name: Backend slot
         id: slot
         run: |
-          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
-          case "$state" in
-            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
-            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
-          esac
-          echo "backend=${state:-default}"
+          # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+            echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
+          fi
+          # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
+            echo "custom=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "custom=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "backend=$state"
       -
         name: What a custom backend skips here
         if: steps.slot.outputs.custom == 'true'
@@ -434,13 +438,17 @@ jobs:
         name: Backend slot
         id: slot
         run: |
-          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
-          case "$state" in
-            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
-            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
-          esac
-          echo "backend=${state:-default}"
+          # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+            echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
+          fi
+          # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
+            echo "custom=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "custom=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "backend=$state"
 
       -
         name: Minimal env files (solo para interpolar config)
@@ -559,13 +567,17 @@ jobs:
         name: Backend slot
         id: slot
         run: |
-          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
-          case "$state" in
-            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
-            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
-          esac
-          echo "backend=${state:-default}"
+          # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+            echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
+          fi
+          # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
+            echo "custom=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "custom=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "backend=$state"
 
       -
         name: Todo constraint de require/require-dev tiene techo
@@ -605,8 +617,7 @@ jobs:
         run: |
           # backend/frankenphp is Oliva's only with the default backend (.oliva-app).
           dirs="scripts oliva"
-          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
-          if [ "$state" != custom ] && [ -d backend/frankenphp ]; then
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend' && [ -d backend/frankenphp ]; then
             dirs="$dirs backend/frankenphp"
           fi
           # A single `|` (not `||`), then grep with -q/-m among its options (or --quiet,
@@ -652,13 +663,17 @@ jobs:
         name: Backend slot
         id: slot
         run: |
-          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
-          case "$state" in
-            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
-            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
-          esac
-          echo "backend=${state:-default}"
+          # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+            echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
+          fi
+          # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
+            echo "custom=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "custom=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "backend=$state"
 
       -
         # A custom backend's Dockerfile is the app's code, not Oliva's: linted, never a gate.
