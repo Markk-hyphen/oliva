@@ -24,6 +24,7 @@
 #   adopt_layout_apply   copies the plan into the checkout, records the layout in .oliva-app (no commit)
 #   adopt_layout_cleanup removes the scratch worktree
 
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/slot-state.sh"   # the marker's one reader (scaffolding A1)
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/compose-layout.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/compose-files.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/layer-guard.sh"
@@ -221,7 +222,10 @@ _al_find_crossing() {   # the first-parent commit that brought compose.base.yml:
 adopt_layout_plan() {
   AL_STOP=(); AL_SAY=(); AL_DIFF=(); AL_KEEP=(); AL_C=""; AL_PRE=""; AL_T=""; AL_WORK=""
   local rc ref r B O custom=0 s id kind f vo vn va line ovr="docker-compose.override.yml" fam svc key n
-  [[ "$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')" == custom ]] && custom=1
+  if [[ -f .oliva-app ]] && ! oliva_marker_check; then
+    _al_stop ".oliva-app cannot be read (the reason above): fix that line, then run this again"; return 1
+  fi
+  slot_owned_by_app backend && custom=1
   [[ "${AL_FORCE_CUSTOM:-}" == 1 ]] && custom=1
 
   if [[ -f .env ]] && grep -qE '^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE=' .env; then
@@ -514,7 +518,6 @@ adopt_layout_apply() {
       *) mkdir -p "$(dirname "$f")"; cp "$AL_T/$f" "$f"; git add -- "$f" ;;
     esac
   done < <(git -C "$AL_T" status --porcelain --no-renames)
-  sed -i '/^compose_layout=/d' .oliva-app
-  echo "compose_layout=$OLIVA_COMPOSE_LAYOUT" >> .oliva-app
+  oliva_marker_set compose_layout "$OLIVA_COMPOSE_LAYOUT" || return 1
   git add .oliva-app
 }

@@ -132,7 +132,7 @@ declare_custom() {   # the marker line and the card, nothing else
   # The card first, the marker line last: a failure in between leaves nothing declared.
   if [[ -f backend/CONTRACT.md ]]; then echo "   kept      backend/CONTRACT.md"
   else render "$TPL/backend-custom/CONTRACT.md.tpl" backend/CONTRACT.md; echo "   created   backend/CONTRACT.md (every clause pending: go through it)"; fi
-  grep -qx 'backend=custom' "$OLIVA_APP_MARKER" 2>/dev/null || echo 'backend=custom' >> "$OLIVA_APP_MARKER"
+  oliva_marker_set backend custom || die "could not write backend=custom to $OLIVA_APP_MARKER (above)."
 }
 
 has_upstream() { git remote get-url "$OLIVA_REMOTE" >/dev/null 2>&1; }
@@ -144,7 +144,9 @@ render() {  # render <template> <destination>
       -e "s|{{DATE}}|$(date +%F)|g" "$1" > "$2"
 }
 write_marker() {  # write_marker born_on|adopted_on
-  printf 'name=%s\n%s=%s\ndate=%s\n' "$name" "$1" "$(local_oliva_version)" "$(date +%F)" > "$OLIVA_APP_MARKER"
+  rm -f "$OLIVA_APP_MARKER"   # a fresh marker, written through the one writer (scaffolding A1)
+  oliva_marker_set name "$name" && oliva_marker_set "$1" "$(local_oliva_version)" && oliva_marker_set date "$(date +%F)" \
+    || die "could not write $OLIVA_APP_MARKER (above)."
 }
 # The commit that closes an adoption. A refusal (a hook, no identity) leaves the result written but not
 # committed: say so, and how to finish or undo, instead of stopping on git's own message.
@@ -154,7 +156,7 @@ commit_or_explain() {
   echo "   or undo it all (the tree was clean before this run; files that were untracked stay): git reset --hard HEAD" >&2
   exit 1
 }
-layout_adopted() { grep -qx "compose_layout=$OLIVA_COMPOSE_LAYOUT" "$OLIVA_APP_MARKER" 2>/dev/null; }
+layout_adopted() { local l; l="$(oliva_marker_get compose_layout)" || die "fix $OLIVA_APP_MARKER first (above)."; [[ "$l" == "$OLIVA_COMPOSE_LAYOUT" ]]; }
 
 # The compose layout half of --adopt, planned and proven before anything is written (adopt-layout.sh).
 plan_layout() {
@@ -177,8 +179,8 @@ say_layout() {
 if is_app; then
   if (( adopt )) && [[ "$backend" == custom ]]; then
     require_clean_tree
-    [[ "$(oliva_slot backend)" == custom ]] && die "already declared: $OLIVA_APP_MARKER says backend=custom. Nothing to do."
-    name="$(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")"
+    slot_owned_by_app backend && die "already declared: $OLIVA_APP_MARKER says backend=custom. Nothing to do."
+    name="$(oliva_marker_get name)" || die "fix $OLIVA_APP_MARKER first (above)."
     info "declaring '$name' as an app with its own backend (nothing is deleted)"
     declare_custom
     git add -A
@@ -190,7 +192,7 @@ if is_app; then
   if (( adopt )); then
     has_upstream || die "--adopt is for an existing app: no '$OLIVA_REMOTE' remote here."
     [[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] && die "a merge is in progress: resolve it and commit it first, then ./oliva init --adopt."
-    name="$(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")"
+    name="$(oliva_marker_get name)" || die "fix $OLIVA_APP_MARKER first (above)."
     if layout_adopted; then
       if compose_layout_guard; then info "nothing to adopt: '$name' is an app on the $OLIVA_COMPOSE_LAYOUT compose layout."; exit 0; fi
       echo "!! '$name' adopted the $OLIVA_COMPOSE_LAYOUT compose layout, but:" >&2
@@ -205,7 +207,7 @@ if is_app; then
     info "done, committed. Next: ./oliva verify"
     exit 0
   fi
-  die "already initialized: $OLIVA_APP_MARKER exists ($(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")). Nothing to do."
+  die "already initialized: $OLIVA_APP_MARKER exists ($(oliva_marker_get name)). Nothing to do."
 fi
 
 # ── adopt ──────────────────────────────────────────────────────────────────────────
@@ -331,8 +333,8 @@ if [[ "$backend" == custom ]]; then
 fi
 
 write_marker born_on
-if [[ "$backend" == custom ]]; then echo 'backend=custom' >> "$OLIVA_APP_MARKER"; fi
-echo "compose_layout=$OLIVA_COMPOSE_LAYOUT" >> "$OLIVA_APP_MARKER"
+if [[ "$backend" == custom ]]; then oliva_marker_set backend custom || die "could not write $OLIVA_APP_MARKER (above)."; fi
+oliva_marker_set compose_layout "$OLIVA_COMPOSE_LAYOUT" || die "could not write $OLIVA_APP_MARKER (above)."
 [[ -f .env ]] || scripts/oliva/env.sh init
 # With --demo, enable the realtime profiles in .env (gitignored) so the live canvas works: each one
 # that is missing is added (the hub, and the relay that delivers what the demo dispatches).
