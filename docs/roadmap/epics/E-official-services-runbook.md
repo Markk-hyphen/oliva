@@ -16,7 +16,7 @@ keeps honouring it on every sync.
 **State (2026-12-09):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
 after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-A, step A2 (A0, A1 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+A, step A3 (A0–A2 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -866,3 +866,25 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   green: slot-state, sync-slot-rule (48), sync-handoff (30), slot-ownership, init-custom, custom-guards,
   compose-layout, adopt-layout, deps-slot, layer-guard (77), env-secrets (90), verify-slot (72, docker, free
   ports). Shellcheck clean on the new library.
+- **A2 — every decision through the reader** (`feat/scaffolding`, 2026-12-09, nine commits, one per tool).
+  doctor, verify, deps, env/env-check, sync/upgrade-guards, the queue, layer and compose-layout guards,
+  init/adopt and CI ask capabilities (`slot_is_oliva_default`: Oliva's PHP; `slot_tested_from_outside`: the
+  card and conformance; `slot_owned_by_app`: the slot rule, "your own backend") and print the state's name
+  where they used to print "custom". Every write of `.oliva-app` goes through `oliva_marker_set` (birth,
+  `--backend=custom`, the layout line). `oliva_slot`/`oliva_slot_states` removed (no caller left). **Found
+  while measuring, fixed:** doctor and verify on `backend=fastapl` ran the default's PHP checks (doctor) or
+  passed (compose-layout read one key only); `queue-guard.sh` relied on its caller having sourced the reader
+  (a missing function in an `if` is 127, read as the default's path, silently) — it sources it now, and so do
+  the four tools that got it transitively; with no kind installed the valid list printed the word `kind` (A1).
+  Proof: the grep guards in `tests/slot-state.sh` (no reader or writer of the marker outside the reader, no
+  reader call with its error discarded unless the line names where it is shown, no decision by a state's name,
+  every caller sources the reader, `oliva_slot` gone, the scan covering ≥ 25 files). Each proven red by a
+  planted violation (G1–G8 and the source check). **The scan's first version caught 2 of 6:** its globs
+  expanded in the test's temp dir and scanned nothing; the file-count assertion now stops that. 💥 product:
+  `slot_owned_by_app` answering no for custom → `sync-slot-rule` red (16 failures); the A1 fix reverted →
+  `slot-state` red. An unreadable marker against each moved tool: env check/init, deps, verify, compose-layout,
+  adopt stop naming the line; doctor SKIPs every backend check. Battery green: slot-state (38), sync-slot-rule
+  (48), sync-handoff (30), slot-ownership (29), init-custom (38), custom-guards (37), compose-layout (66),
+  adopt-layout (59), deps-slot (23), layer-guard (77), env-secrets (90), verify-slot (72, docker). Shellcheck
+  (docker image; it is not installed on this host, so A1's "clean" is re-proven here): no warning that `main`
+  does not already have. actionlint: no new finding. Not run: CI on GitHub (next push).
