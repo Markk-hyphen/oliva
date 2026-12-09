@@ -13,7 +13,7 @@ official kind (FastAPI first), its own (`custom`) or nothing (`absent`) — and 
 gateway, guards, env, deps, sync, CI) honours that choice, refuses the combinations that cannot work, and
 keeps honouring it on every sync.
 
-**State (2026-12-09):** planned, nothing built. Decisions OS8–OS17 taken (below; Q1–Q6 answered 2026-12-09). Measurements OM1–OM6 taken
+**State (2026-12-09):** 1.14.2 released (P1–P3, ledger below); 1.15.0 not started. Decisions OS8–OS17 taken (below; Q1–Q6 answered 2026-12-09). Measurements OM1–OM6 taken
 while writing this runbook (below, with results). Next: release **1.14.2** (steps P1–P3), then step 0 of
 1.15.0. Branches: `feat/sync-handoff` for 1.14.2, `feat/scaffolding` for 1.15.0, both from `main`.
 **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
@@ -464,3 +464,13 @@ Docs: agent guide, README, roadmap item 3 corrected (absent, the shared-infra fl
   old yarn line → summary cut; custom runtime row → "ok" again. Inferred, not measured: `frontend_base_image`
   returning empty would give a noisy (not silent) "invalid reference" in `run_yarn`; the frontend is
   Oliva's in every app until 1.15.0.
+- **P3 — release 1.14.2** (2026-12-09). `UPGRADING.md` 1.14.2 (no action; how to reach 1.14.2 first from
+  1.14.0/1.14.1, N14's half that exists today), lint green. CI on the branch (`workflow_dispatch`, run
+  48341860083): 16 jobs green. `./oliva verify` green on the final code (free host ports: another app's dev
+  stack held 80/5432). Full battery green (sync-handoff, deps-slot, sync-slot-rule, env-secrets, verify-slot
+  and nine more). `release.sh 1.14.2`: composer audit clean, tag on `release` (`bc82b07`). Real path, copies
+  of the three apps (1.14.0): `sync.sh start v1.14.2` by their own engine (no hand-off: 0 `>> handing off`
+  lines, no trace; clean merge, rc 0), then to a synthetic 1.14.3 cut from that `release`: all three handed
+  off (trace from `oliva-sync.*`), clean, rc 0, no temp dir, clean tree. Note for whoever greps a sync log:
+  the 1.14.2 notes quote the hand-off line; count `^>> handing off`. The new tests (sync-handoff,
+  deps-slot) are not CI jobs (Oliva's tests run locally before a release, as the method says).
