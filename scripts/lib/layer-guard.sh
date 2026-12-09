@@ -179,7 +179,7 @@ _lg_oliva_vars() {
   local d
   for d in compose/*/; do
     d="${d%/}"; d="${d#compose/}"
-    [[ "$d" == backend && "$(oliva_slot backend 2>/dev/null)" != default ]] && continue
+    [[ "$d" == backend ]] && ! slot_is_oliva_default backend && continue
     [[ -f "compose/$d/dev.yml" ]] && files+=("compose/$d/dev.yml")
   done
   {

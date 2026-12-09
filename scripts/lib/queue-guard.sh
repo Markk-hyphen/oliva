@@ -31,6 +31,10 @@
 # asynchronous transport on the backend's RABBITMQ_DSN, and every check below applies to it as it
 # does to the default; `Publishes realtime: yes` is what the realtime guard looks for. A
 # declaration still `pending` warns on every run: Oliva cannot see, and says so.
+# The backend's capabilities come from the one reader (scaffolding A1); sourced here, not assumed from the
+# caller: a missing function in an `if` is a 127, read as "no" (the default's path), silently.
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/slot-state.sh"
 
 QG_MESSENGER="backend/config/packages/messenger.yaml"
 
@@ -128,7 +132,7 @@ _qg_decl() {    # _qg_decl "<Declaration>" → its value; 1 when the card cannot
 _qg_read() {
   QG_DSN=(); QG_ROUTED=(); QG_DECL=""
   local kind a b seen=" "
-  if [[ "$(oliva_slot backend 2>/dev/null)" == custom ]]; then
+  if slot_tested_from_outside backend; then   # Oliva cannot read its routing: its card declares it
     QG_DECL="$(_qg_decl "Uses queues")" || QG_DECL="unreadable"
     if [[ "$QG_DECL" == yes ]]; then QG_ROUTED=(queues); QG_DSN[queues]="${QG_ENV[RABBITMQ_DSN]:-unknown}"; fi
     return 0
@@ -267,7 +271,7 @@ _rt_external_note() {
 }
 realtime_guard() {
   local cfg services decl="" ext=""
-  if [[ "$(oliva_slot backend 2>/dev/null)" == custom ]]; then
+  if slot_tested_from_outside backend; then   # Oliva cannot read its routing: its card declares it
     decl="$(_qg_decl "Publishes realtime")" || { oliva_card_read >/dev/null || true; echo "!! realtime: so Oliva cannot tell whether this backend publishes realtime updates." >&2; return 1; }
     cfg="$("$@" config 2>/dev/null)" || { echo "!! queue: Compose cannot resolve this stack (env check names the error)." >&2; return 1; }
     services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"

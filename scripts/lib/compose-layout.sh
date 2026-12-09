@@ -21,6 +21,10 @@
 #   compose_layout_print   → the guard's lines, `!!` prefixed, on stderr; same return code
 #   compose_layout_sums    → the checksum lines of Oliva's compose files in this tree (for the data file)
 
+# The marker is read by the one reader (scaffolding A1), self-contained too.
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/slot-state.sh"
+
 OLIVA_COMPOSE_LAYOUT="1.14.0"
 OLIVA_COMPOSE_SUMS="scripts/oliva/compose-layout.sha256"
 OLIVA_OLD_LAYOUT_FILES="docker-compose.yml docker-compose.override.yml docker-compose.prod.yml docker-compose.staging.yml docker-compose.shared-infra.yml"
@@ -49,7 +53,7 @@ _cl_app_owned() {
   while read -r slot path; do
     [[ -z "$slot" || "$slot" == \#* ]] && continue
     [[ "$1" == "$path"* ]] || continue
-    grep -qx "$slot=custom" .oliva-app 2>/dev/null && return 0
+    slot_owned_by_app "$slot" && return 0
   done < scripts/oliva/slot-paths.txt 2>/dev/null
   return 1
 }
@@ -58,8 +62,11 @@ compose_layout_guard() {
   CL_ERR=()
   local f want have ver
   ver="$(cat OLIVA_VERSION 2>/dev/null || echo '?')"
-  local adopted=0
-  [[ -f .oliva-app ]] && grep -qx "compose_layout=$OLIVA_COMPOSE_LAYOUT" .oliva-app && adopted=1
+  local adopted=0 layout="" readable=1
+  if [[ -f .oliva-app ]] && { ! oliva_marker_check || ! layout="$(oliva_marker_get compose_layout)"; }; then
+    readable=0; CL_ERR+=(".oliva-app cannot be read (the reason above): Oliva cannot tell which compose layout this app crossed to. Fix that line first")
+  fi
+  [[ "$layout" == "$OLIVA_COMPOSE_LAYOUT" ]] && adopted=1
   for f in $OLIVA_OLD_LAYOUT_FILES; do
     [[ -e "$f" ]] || continue
     if (( adopted )); then
@@ -71,7 +78,7 @@ compose_layout_guard() {
       CL_ERR+=("$f is a file of the layout before 1.14.0 (now compose.base.yml and compose.<stack>.yml): ./oliva init --adopt")
     fi
   done
-  if [[ -f .oliva-app ]] && ! grep -qx "compose_layout=$OLIVA_COMPOSE_LAYOUT" .oliva-app; then
+  if [[ -f .oliva-app ]] && (( readable && ! adopted )); then
     CL_ERR+=(".oliva-app does not record the $OLIVA_COMPOSE_LAYOUT compose layout: the edits this app had in docker-compose.override.yml were not carried yet. ./oliva init --adopt (it reads them from git history; nothing is lost while you wait)")
   elif [[ ! -f .oliva-app ]] && ! _cl_is_oliva; then
     CL_ERR+=("no .oliva-app: this app was never adopted. ./oliva init --adopt (the identity and the $OLIVA_COMPOSE_LAYOUT compose layout, in one run)")
