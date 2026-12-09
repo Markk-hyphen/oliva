@@ -645,6 +645,52 @@ jobs:
             exit 1
           fi
 
+      -
+        name: Forbid `| awk` with an exit anywhere in its program (the line-based check above reads one line)
+        run: |
+          # The 1.15.0 sync died with exit 141 on `git show … | awk '…<newline> … exit …'`: the exit sat on
+          # another line of the program. This reads the whole program (double-quoted -v values skipped).
+          dirs="scripts oliva"
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend' && [ -d backend/frankenphp ]; then
+            dirs="$dirs backend/frankenphp"
+          fi
+          # shellcheck disable=SC2086 # $dirs is a word list on purpose
+          if ! python3 - $dirs <<'PY'
+          import re, sys, os
+          bad = 0
+          pipe = re.compile(r'(?<!\|)\|[ \t]*(?:LC_ALL=C[ \t]+)?awk\b')
+          ex = re.compile(r'(^|[{;\s])exit[ \t]*($|[;}])', re.M)
+          for root in sys.argv[1:]:
+              paths = [root] if os.path.isfile(root) else [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs]
+              for p in sorted(paths):
+                  try: t = open(p, encoding='utf-8').read()
+                  except (UnicodeDecodeError, OSError): continue
+                  for m in pipe.finditer(t):
+                      ls = t.rfind('\n', 0, m.start()) + 1
+                      if t[ls:m.start()].lstrip().startswith('#'): continue
+                      i, dq, prog = m.end(), False, None
+                      while i < len(t):
+                          c = t[i]
+                          if dq:
+                              if c == '\\': i += 1
+                              elif c == '"': dq = False
+                          elif c == '"': dq = True
+                          elif c == "'":
+                              j = t.find("'", i + 1)
+                              prog = t[i + 1:j] if j > 0 else None
+                              break
+                          elif c in '|;&\n' and t[i - 1] != '\\': break
+                          i += 1
+                      if prog and ex.search(prog):
+                          print(f"{p}:{t.count(chr(10), 0, m.start()) + 1}: | awk with an exit in its program")
+                          bad = 1
+          sys.exit(bad)
+          PY
+          then
+            echo "::error::a pipe into awk whose program exits early (above): the writer gets SIGPIPE and pipefail kills the script (exit 141). Capture first (awk '…' <<< \"\$(cmd)\"), or let awk read to the end (!f { print; f = 1 })."
+            exit 1
+          fi
+
   deps-script:
     # Cheap guard (no build, no Docker). `deps.sh` decides which images Trivy scans; a stage
     # rename once made it scan an image called `prod`, and every audit ended red (friction X22).

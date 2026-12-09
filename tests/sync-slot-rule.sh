@@ -11,13 +11,16 @@
 # Exit 0 every assertion held, 1 otherwise. Oliva's own test: a project path, never in an app.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 mkdir -p "$WORK"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 FAILS=0
 ok()  { echo "   PASS  $*"; }
 bad() { echo "   FAIL  $*"; FAILS=$((FAILS + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+stop() { echo "!! $1 failed: the test stops here (an empty app directory would make what follows act on this checkout, X47)" >&2; exit 2; }
 
 # The sync machinery of this checkout, copied into an app.
 MACHINERY=(scripts/oliva/sync.sh scripts/oliva/lib.sh scripts/oliva/slot-paths.txt scripts/oliva/slot-services.txt scripts/oliva/slot-states.txt
@@ -69,12 +72,12 @@ outside_equals() {   # everything outside the slot, identity and the copied mach
 }
 
 echo "── S1 negative control: custom app, the sync.sh of 1.12.0 (no rule) → 1.12.1"
-d="$(born s1 v1.12.0 custom old)"; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" v1.12.1
+d="$(born s1 v1.12.0 custom old)" || stop "born s1 v1.12.0 custom old"; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" v1.12.1
 check "conflicts in backend/ (the failure the rule removes)" '[[ -n "$(conflicts "$d")" ]]'
 check "dev-cache-heal.php lands in the custom backend/ (silent add)" '[[ -f "$d/backend/frankenphp/dev-cache-heal.php" ]]'
 
 echo "── S2 custom app, born 1.12.0, rule → 1.12.1 (conflicting merge)"
-d="$(born s2 v1.12.0 custom new)"; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" v1.12.1
+d="$(born s2 v1.12.0 custom new)" || stop "born s2 v1.12.0 custom new"; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" v1.12.1
 check "no conflict left" '[[ -z "$(conflicts "$d")" ]]'
 check "custom app: the sync ran to its end (rc 0, last step printed)" 'finished "$d"'
 check "backend/ and docs/examples/ identical to the app's" 'same_as_pre "$d" "$pre"'
@@ -92,7 +95,7 @@ check "sync.sh locks: rc 0" '(( lrc == 0 ))'
 check "sync.sh locks: SKIP composer, and no 'sin cambios' after it" 'grep -q "SKIP composer" "$d.locks.log" && ! grep -q "composer: sin cambios" "$d.locks.log"'
 
 echo "── S3 custom app, upstream only ADDS a backend file and edits the gateway (clean merge)"
-d="$(born s3 v1.12.0 custom new)"; pre="$(git -C "$d" rev-parse HEAD)"
+d="$(born s3 v1.12.0 custom new)" || stop "born s3 v1.12.0 custom new"; pre="$(git -C "$d" rev-parse HEAD)"
 synth "$d" v1.12.0 up-add "echo 'echo new' > backend/frankenphp/new-thing.sh; echo '# synthetic' >> gateway/Caddyfile"
 sync_to "$d" up-add
 check "no conflict" '[[ -z "$(conflicts "$d")" ]]'
@@ -103,7 +106,7 @@ check "the gateway change arrived" 'grep -q "# synthetic" "$d/gateway/Caddyfile"
 check "the work tree is clean (merge commit amended)" '[[ -z "$(git -C "$d" status --porcelain --untracked-files=no)" ]]'
 
 echo "── S4 positive control: DEFAULT app, rule present → 1.12.1"
-d="$(born s4 v1.12.0 default new)"; sync_to "$d" v1.12.1
+d="$(born s4 v1.12.0 default new)" || stop "born s4 v1.12.0 default new"; sync_to "$d" v1.12.1
 check "no conflict" '[[ -z "$(conflicts "$d")" ]]'
 check "💥 default app: the sync ran to its end (rc 0, last step printed) — X33" 'finished "$d"'
 check "default app: the merge said LIMPIO" 'grep -q "merge LIMPIO" "$d.sync.log"'
@@ -113,27 +116,27 @@ check "no replaced-slot block" '! grep -q "Replaced slots" "$d.sync.log"'
 check "everything equals 1.12.1" 'outside_equals "$d" v1.12.1 && git -C "$d" diff --quiet v1.12.1 HEAD -- backend ":!backend/src/Controller/LiveController.php"'
 
 echo "── S5 long jump: custom app born 1.10.0 → 1.12.1 (a file moved OUT of backend/ in 1.12.0)"
-d="$(born s5 v1.10.0 custom new)"; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" v1.12.1
+d="$(born s5 v1.10.0 custom new)" || stop "born s5 v1.10.0 custom new"; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" v1.12.1
 check "no conflict left" '[[ -z "$(conflicts "$d")" ]]'
 check "the moved file taken from Oliva" '[[ -f "$d/scripts/oliva/known-public-secrets.sha256" ]] && grep -q "moved out of a replaced slot" "$d.sync.log"'
 check "backend/ identical to the app's" 'same_as_pre "$d" "$pre"'
 check "everything else equals 1.12.1" 'outside_equals "$d" v1.12.1'
 
 echo "── S6 💥 add/add: Oliva adds backend/app.py, the app has its own"
-d="$(born s6 v1.12.0 custom new)"; pre="$(git -C "$d" rev-parse HEAD)"
+d="$(born s6 v1.12.0 custom new)" || stop "born s6 v1.12.0 custom new"; pre="$(git -C "$d" rev-parse HEAD)"
 synth "$d" v1.12.0 up-addadd "echo 'OLIVA VERSION' > backend/app.py"
 sync_to "$d" up-addadd
 check "no conflict left" '[[ -z "$(conflicts "$d")" ]]'
 check "the app keeps ITS backend/app.py" 'grep -q "my own backend" "$d/backend/app.py"'
 
 echo "── S7 💥 an unreadable slot state stops the sync"
-d="$(born s7 v1.12.0 custom new)"; sed -i 's/^backend=custom$/backend=python/' "$d/.oliva-app"
+d="$(born s7 v1.12.0 custom new)" || stop "born s7 v1.12.0 custom new"; sed -i 's/^backend=custom$/backend=python/' "$d/.oliva-app"
 git -C "$d" commit -qam "bad state"; sync_to "$d" v1.12.1; src=$?
 check "sync refuses, naming the line" 'grep -q "backend=python" "$d.sync.log" && grep -q "fix .oliva-app" "$d.sync.log"'
 check "and leaves no merge in progress or merged backend files" '[[ ! -f "$d/backend/frankenphp/dev-cache-heal.php" ]]'
 
 echo "── S8 upgrade actions labelled for a slot state"
-d="$(born s8 v1.12.0 custom new)"
+d="$(born s8 v1.12.0 custom new)" || stop "born s8 v1.12.0 custom new"
 note='## 9.9.9 — test
 
 **Action required in the app**
@@ -164,13 +167,13 @@ pend() {   # pending local actions of a 9.9.9 section, in app $1
 out="$(pend "$d")"
 check "custom app: the default-only action is not pending" '! grep -q "only for the default backend" <<< "$out"'
 check "custom app: the custom-only and general actions are pending" 'grep -q "only for a custom backend" <<< "$out" && grep -q "for everyone" <<< "$out"'
-d4="$(born s8d v1.12.0 default new)"; out="$(pend "$d4")"
+d4="$(born s8d v1.12.0 default new)" || stop "born s8d v1.12.0 default new"; out="$(pend "$d4")"
 check "default app: the default-only action is pending, the custom-only is not" 'grep -q "only for the default backend" <<< "$out" && ! grep -q "only for a custom backend" <<< "$out"'
 
 echo "── S9 the upgrade notes sync shows mark an action for another slot state (never hide it)"
 mk_notes='printf "%s\n" 1.12.9 > OLIVA_VERSION; { sed -n "1,/^## /{/^## /!p}" docs/oliva/UPGRADING.md; printf "%s\n" "## 1.12.9 — test" "" "**Action required in the app**" "" "- [merge, slot: backend=default] DEFAULT-ONLY-STEP" "- [merge] EVERYONE-STEP" "" "**What changed**" "" "- x" ""; sed -n "/^## /,\$p" docs/oliva/UPGRADING.md; } > u.tmp && mv u.tmp docs/oliva/UPGRADING.md'
 for kind in custom default; do
-  d="$(born "s9$kind" v1.12.0 "$kind" new)"
+  d="$(born "s9$kind" v1.12.0 "$kind" new)" || stop "born "s9$kind" v1.12.0 "$kind" new"
   synth "$d" v1.12.0 up-notes "$mk_notes"
   sync_to "$d" up-notes
   check "$kind app: the sync ran to its end" 'finished "$d"'
@@ -184,6 +187,35 @@ done
 
 # S10/S11 (the override notice) went with 1.14.0: Oliva ships no docker-compose.override.yml, and the backend's dev
 # setup is compose/backend/dev.yml, a slot path. tests/slot-ownership.sh (O3) proves the slot rule on it.
+
+echo "── S10 the upgrade notes of a long UPGRADING.md: the sync does not die on a reader that stops early"
+# The 1.15.0 sync died on CI with exit 141: `git show | awk '…exit…'` with a 92 KB document, a race the
+# pipe's buffer decides. A document of ~1 MB makes it certain, so the old function is the control.
+big="$WORK/bignotes"
+mkdir -p "$big/docs/oliva" && (
+  cd "$big" || exit 1; git init -q
+  { printf '## 9.9.9\n- [merge] the newest action\n\n## 9.9.8\n'; for i in $(seq 20000); do echo "older line $i, padding padding padding"; done; } > docs/oliva/UPGRADING.md
+  git add -A && git commit -qm notes )
+notes_with() {   # notes_with <sync.sh source>: upgrade_notes HEAD 9.9.8 in $big, under the sync's own shell options
+  local fn; fn="$(awk '/^upgrade_notes\(\) \{/,/^\}/' <<< "$1")"
+  ( cd "$big" && bash -c "set -euo pipefail; oliva_states() { echo backend=default; }; $fn; n=\"\$(upgrade_notes HEAD 9.9.8)\"; printf '%s\n' \"\$n\"" )
+}
+out="$(notes_with "$(git -C "$SRC" show 711be52:scripts/oliva/sync.sh)")"; rc=$?
+(( rc == 141 )) && ok "💥 control: the function before the fix dies with 141 on it, printing nothing" || bad "💥 control: old function rc $rc (the document does not trigger it)"
+for i in 1 2 3; do
+  out="$(notes_with "$(cat "$SRC/scripts/oliva/sync.sh")")"; rc=$?
+  (( rc == 0 )) && grep -qF "the newest action" <<< "$out" && ! grep -qF "older line" <<< "$out" \
+    && ok "run $i: rc 0, the newer section shown, the older ones not" || bad "run $i: rc $rc: $(head -c 120 <<< "$out")"
+done
+# A local version the document does not have, ahead of it (a checkout on a newer Oliva than the ref): no notes.
+# The old function read up to an equal version, so it printed the whole history (hidden while it died of 141).
+ahead() { local fn; fn="$(awk '/^upgrade_notes\(\) \{/,/^\}/' <<< "$1")"; ( cd "$big" && bash -c "$2 oliva_states() { echo backend=default; }; $fn; upgrade_notes HEAD 10.0.0" ) 2>/dev/null; }
+out="$(ahead "$(git -C "$SRC" show 711be52:scripts/oliva/sync.sh)" "")"
+grep -qF "older line 20000" <<< "$out" && ok "💥 control: before, a version ahead of the document printed its whole history (no pipefail)" || bad "💥 control: the old function did not print the history ($(wc -l <<< "$out") lines)"
+out="$(ahead "$(cat "$SRC/scripts/oliva/sync.sh")" "set -euo pipefail;")"; rc=$?
+(( rc == 0 )) && [[ -z "$out" ]] && ok "a version ahead of the document: no notes, rc 0" || bad "a version ahead: rc $rc, $(wc -l <<< "$out") lines"
+out="$( cd "$big" && bash -c "set -euo pipefail; oliva_states() { echo backend=default; }; $(awk '/^upgrade_notes\(\) \{/,/^\}/' "$SRC/scripts/oliva/sync.sh"); upgrade_notes HEAD 9.9.7" )"
+grep -qF "the newest action" <<< "$out" && grep -qF "older line 1," <<< "$out" && ok "a version between, not in the document: every newer section" || bad "a version between: $(head -c 100 <<< "$out")"
 
 echo
 if (( FAILS == 0 )); then echo "sync-slot-rule: every assertion held"; rm -rf "$WORK"; exit 0; fi

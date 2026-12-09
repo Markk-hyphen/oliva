@@ -212,18 +212,23 @@ sync_handoff() {            # returns when this engine merges; otherwise execs t
   OLIVA_SYNC_HANDED_OFF="$HANDOFF_TMP" OLIVA_SYNC_FROM="$mine" exec bash "$HANDOFF_TMP/scripts/oliva/sync.sh" start "$ref"
 }
 
-# Imprime las secciones de docs/oliva/UPGRADING.md de <ref> más nuevas que <versión local>.
+# Imprime las secciones de docs/oliva/UPGRADING.md de <ref> más nuevas que <versión local>: compared as versions,
+# so a local version the document does not have (a checkout ahead of <ref>) prints nothing, not the whole history.
 # An action labelled for another slot state (`slot: backend=default` in a custom app) is marked,
 # never hidden: the app sees what changed and that it is not for it.
 upgrade_notes() {
-  local ref="$1" since="$2"
-  git show "$ref:docs/oliva/UPGRADING.md" 2>/dev/null | awk -v since="$since" -v slots=" $(oliva_states | paste -sd' ') " '
-    /^## [0-9]+\.[0-9]+\.[0-9]+/ { ver=$2; printing = (ver != since); if (ver == since) exit }
+  local ref="$1" since="$2" doc
+  # Captured first: awk stops at the local version's section, and a `git show | awk` cut short is a SIGPIPE
+  # that pipefail turns into a dead sync (exit 141, measured on CI with the 92 KB UPGRADING.md of 1.15.0).
+  doc="$(git show "$ref:docs/oliva/UPGRADING.md" 2>/dev/null)" || return 0
+  awk -v since="$since" -v slots=" $(oliva_states | paste -sd' ') " '
+    function newer(a, b,   x, y, i) { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 } return 0 }
+    /^## [0-9]+\.[0-9]+\.[0-9]+/ { printing = newer($2, since) }
     printing && /^- \[[^]]*slot: *[a-z-]+=[a-z]+/ {
       sl = $0; sub(/^.*slot: */, "", sl); sub(/[],].*$/, "", sl)
       if (!index(slots, " " sl " ")) { print $0 "   ← only for " sl " apps: not this one"; next }
     }
-    printing' | sed 's/^/   /'
+    printing' <<< "$doc" | sed 's/^/   /'
 }
 
 is_owned() {
