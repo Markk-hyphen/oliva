@@ -887,4 +887,4 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   (48), sync-handoff (30), slot-ownership (29), init-custom (38), custom-guards (37), compose-layout (66),
   adopt-layout (59), deps-slot (23), layer-guard (77), env-secrets (90), verify-slot (72, docker). Shellcheck
   (docker image; it is not installed on this host, so A1's "clean" is re-proven here): no warning that `main`
-  does not already have. actionlint: no new finding. Not run: CI on GitHub (next push).
+  does not already have. actionlint: no new finding. CI on GitHub: run 48367815299, 16 jobs green (the custom-backend control included).
