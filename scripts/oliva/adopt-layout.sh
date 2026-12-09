@@ -7,7 +7,8 @@
 #     Oliva at the app's version), never from what git did with the file (N8): services it added are copied as
 #     text (comments and ${VAR} kept), changes to Oliva's services are copied from the resolved `config`;
 #     all of it goes to compose.override.yml (dev only, as the old override was), never to compose.app.yml;
-#   - in an app with its own backend, the five backend-image services' blocks go to compose/backend/dev.yml;
+#   - in an app with its own backend, the five backend-image services' blocks go to compose/backend/dev.yml,
+#     dev.queue.yml (worker) and dev.scheduler.yml (scheduler), split like a birth writes them (R24);
 #   - Oliva's compose files restored to Oliva's at this version; the old layout's files removed.
 #
 # Proven before anything is written, in a scratch worktree: for every stack, what the app changes against
@@ -139,21 +140,31 @@ _al_services() { awk -F'\t' 'index($1, "services.") == 1 { s = substr($1, 10); s
 _al_tree() {
   local c="$1" d="$2" f
   mkdir -p "$d"
-  git ls-tree -r --name-only "$c" | grep -E '^(docker-compose[^/]*\.ya?ml|compose[^/]*\.ya?ml|compose/[^/]+/[^/]+\.ya?ml)$' > "$d.list" || true
+  git ls-tree -r --name-only "$c" | grep -E '^(docker-compose[^/]*\.ya?ml|compose[^/]*\.ya?ml|compose/.+\.ya?ml|\.oliva-app)$' > "$d.list" || true
   [[ -s "$d.list" ]] && git archive --format=tar "$c" $(cat "$d.list") | tar -x -C "$d"
   _al_empty_env "$d"
+  _al_state "$d"
+}
+# _al_state <dir>: since 1.15.0 dev's list is compose.state.yml, rendered from the tree's marker (no marker:
+# every slot default). A tree of the old layout (no compose.base.yml) has none to render.
+_al_state() {
+  [[ -f "$1/compose.base.yml" && -f "$1/compose.yaml" ]] || return 0
+  grep -q 'compose.state.yml' "$1/compose.yaml" || return 0
+  ( cd "$1" && oliva_render_state ) || _al_stop "could not render compose.state.yml in a scratch tree (above)"
 }
 _al_tree_from_dir() {   # the same from a work tree (the scratch worktree)
   local src="$1" d="$2" f
   mkdir -p "$d"
-  ( cd "$src" && for f in docker-compose*.y*ml compose*.y*ml compose/*/*.y*ml; do if [[ -f "$f" ]]; then echo "$f"; fi; done ) > "$d.list"
+  ( cd "$src" && { for f in docker-compose*.y*ml compose*.y*ml .oliva-app; do if [[ -f "$f" ]]; then echo "$f"; fi; done
+                   find compose -name '*.y*ml' -type f 2>/dev/null; } ) > "$d.list"
   while IFS= read -r f; do mkdir -p "$d/$(dirname "$f")"; cp "$src/$f" "$d/$f"; done < "$d.list"
   _al_empty_env "$d"
+  _al_state "$d"
 }
 _al_empty_env() {
   local d="$1" e
   for e in .env .env.backend .env.frontend .env.staging backend/.env frontend/.env \
-           $(cat "$d"/*.y*ml "$d"/compose/*/*.y*ml 2>/dev/null | sed -n 's/^[[:space:]]*-\{0,1\}[[:space:]]*\(path:[[:space:]]*\)\{0,1\}\(\.\{1,2\}\/[^[:space:]#]*\.env[^[:space:]#]*\)$/\2/p; s/^[[:space:]]*env_file:[[:space:]]*\(\.[^[:space:]#[]*\)$/\1/p'); do
+           $(cat "$d"/*.y*ml $(find "$d/compose" -name '*.y*ml' 2>/dev/null) 2>/dev/null | sed -n 's/^[[:space:]]*-\{0,1\}[[:space:]]*\(path:[[:space:]]*\)\{0,1\}\(\.\{1,2\}\/[^[:space:]#]*\.env[^[:space:]#]*\)$/\2/p; s/^[[:space:]]*env_file:[[:space:]]*\(\.[^[:space:]#[]*\)$/\1/p'); do
     e="${e#./}"; [[ "$e" == ../* || "$e" == /* ]] && continue
     mkdir -p "$d/$(dirname "$e")"; : > "$d/$e"
   done
@@ -221,6 +232,9 @@ _al_find_crossing() {   # the first-parent commit that brought compose.base.yml:
 
 adopt_layout_plan() {
   AL_STOP=(); AL_SAY=(); AL_DIFF=(); AL_KEEP=(); AL_C=""; AL_PRE=""; AL_T=""; AL_WORK=""
+  # The scratch trees hold compose files only: the reader's data is this checkout's, by absolute path.
+  [[ "$OLIVA_SLOT_STATES" == /* ]] || OLIVA_SLOT_STATES="$PWD/$OLIVA_SLOT_STATES"
+  [[ "$OLIVA_KINDS_DIR" == /* ]] || OLIVA_KINDS_DIR="$PWD/$OLIVA_KINDS_DIR"
   local rc ref r B O custom=0 s id kind f vo vn va line ovr="docker-compose.override.yml" fam svc key n
   if [[ -f .oliva-app ]] && ! oliva_marker_check; then
     _al_stop ".oliva-app cannot be read (the reason above): fix that line, then run this again"; return 1
@@ -232,8 +246,8 @@ adopt_layout_plan() {
     _al_stop ".env sets COMPOSE_FILE: on this machine a bare \`docker compose\` reads those files, Oliva's tools never. Remove the line, then run this again"; return 1
   fi
   rc=0; _al_find_crossing || rc=$?
-  if (( rc == 2 )); then _al_stop "this checkout is not on the $OLIVA_COMPOSE_LAYOUT compose layout yet (no compose.base.yml in HEAD): sync Oliva first (scripts/oliva/sync.sh start), commit the merge, then run ./oliva init --adopt"; return 1; fi
-  if (( rc != 0 )); then _al_stop "no commit in this branch's first-parent history brings compose.base.yml over a checkout without it: the crossing into $OLIVA_COMPOSE_LAYOUT cannot be found. Was the merge rebased or squashed onto a commit that already had it?"; return 1; fi
+  if (( rc == 2 )); then _al_stop "this checkout is not on the 1.14.0 compose layout yet (no compose.base.yml in HEAD): sync Oliva first (scripts/oliva/sync.sh start), commit the merge, then run ./oliva init --adopt"; return 1; fi
+  if (( rc != 0 )); then _al_stop "no commit in this branch's first-parent history brings compose.base.yml over a checkout without it: the crossing into the 1.14.0 layout cannot be found. Was the merge rebased or squashed onto a commit that already had it?"; return 1; fi
   git cat-file -e "$AL_PRE:docker-compose.yml" 2>/dev/null \
     || { _al_stop "the commit before the crossing ($(git rev-parse --short "$AL_PRE")) has no docker-compose.yml: not the old layout. Nothing this command knows how to carry"; return 1; }
 
@@ -265,7 +279,7 @@ adopt_layout_plan() {
     [[ "$f" == "$ovr" ]] && continue
     git cat-file -e "$B:$f" 2>/dev/null || git cat-file -e "$AL_PRE:$f" 2>/dev/null || continue
     git diff --quiet "$B" "$AL_PRE" -- "$f" \
-      || _al_stop "$f: this app had edited it ($(git diff --numstat "$B" "$AL_PRE" -- "$f" | awk '{ print "+" $1 " -" $2 }') lines against Oliva $(git show "$B:OLIVA_VERSION")). From $OLIVA_COMPOSE_LAYOUT Oliva's files are not edited in an app; the new layout has compose.app.yml (every stack) and compose.override.yml (dev only), no file per stack. Move the edit by hand where it belongs, remove it from $f, commit, and run this again"
+      || _al_stop "$f: this app had edited it ($(git diff --numstat "$B" "$AL_PRE" -- "$f" | awk '{ print "+" $1 " -" $2 }') lines against Oliva $(git show "$B:OLIVA_VERSION")). From 1.14.0 Oliva's files are not edited in an app; the new layout has compose.app.yml (every stack) and compose.override.yml (dev only), no file per stack. Move the edit by hand where it belongs, remove it from $f, commit, and run this again"
   done
   # After the crossing: an old file kept must be as it was; an Oliva file may differ only by lines of the old override.
   for f in $OLIVA_OLD_LAYOUT_FILES; do
@@ -376,7 +390,7 @@ adopt_layout_plan() {
   for f in $OLIVA_OLD_LAYOUT_FILES; do
     [[ -e "$AL_T/$f" ]] || continue
     git -C "$AL_T" rm -q -- "$f"
-    if [[ "$f" == "$ovr" ]]; then _al_say "remove    $f (what was yours in it: compose.override.yml)"; else _al_say "remove    $f (Oliva's, replaced by compose.base.yml / compose.<stack>.yml)"; fi
+    if [[ "$f" == "$ovr" ]]; then _al_say "remove    $f (what was yours in it: compose.override.yml)"; else _al_say "remove    $f (Oliva's, replaced by compose.base.yml and compose/)"; fi
   done
   if (( have_ovr )); then
     _al_say "keep      compose.override.yml (already yours: proven below, not rewritten)"
@@ -386,15 +400,22 @@ adopt_layout_plan() {
   fi
   if (( custom )); then
     if (( have_backend )); then _al_say "keep      compose/backend/dev.yml (already yours: proven below)"
-    else _al_write_backend "$AL_T/compose/backend/dev.yml"; git -C "$AL_T" add compose/backend/dev.yml; fi
+    else : > "$AL_WORK/backend-written"; _al_write_backend "$AL_T"; xargs -r git -C "$AL_T" add -- < "$AL_WORK/backend-written"; fi
   fi
+
+  # Since 1.15.0 dev's list is the app's compose.state.yml, from its marker: rendered in the result too.
+  ( cd "$AL_T" && oliva_render_state ) || { _al_stop "could not render compose.state.yml in the result (above)"; return 1; }
+  git -C "$AL_T" add compose.state.yml
 
   # ── the proof ──
   _al_tree_from_dir "$AL_T" "$AL_WORK/na"
   local st stacks="dev prod shared staging" args
   for st in $stacks; do
-    ( cd "$AL_WORK/no" && oliva_compose_args "$st" && printf '%s\n' "${OLIVA_COMPOSE_ARGS[@]}" ) > "$AL_WORK/args.$st.no" 2>/dev/null
-    ( cd "$AL_WORK/na" && oliva_compose_args "$st" && printf '%s\n' "${OLIVA_COMPOSE_ARGS[@]}" ) > "$AL_WORK/args.$st.na" 2>/dev/null
+    # A list that cannot be made stops the proof: `config` with no -f would resolve compose.yaml (dev) instead.
+    ( cd "$AL_WORK/no" && oliva_compose_args "$st" && printf '%s\n' "${OLIVA_COMPOSE_ARGS[@]}" ) > "$AL_WORK/args.$st.no" 2>"$AL_WORK/args.$st.no.err" \
+      || { _al_stop "Oliva's $st stack has no compose list: $(_al_err "$AL_WORK/args.$st.no.err")"; continue; }
+    ( cd "$AL_WORK/na" && oliva_compose_args "$st" && printf '%s\n' "${OLIVA_COMPOSE_ARGS[@]}" ) > "$AL_WORK/args.$st.na" 2>"$AL_WORK/args.$st.na.err" \
+      || { _al_stop "the migrated $st stack has no compose list: $(_al_err "$AL_WORK/args.$st.na.err")"; continue; }
     mapfile -t args < "$AL_WORK/args.$st.no"; cp -r "$AL_WORK/no" "$AL_WORK/no.$st"
     _al_config "$AL_WORK/no.$st" "${args[@]}" || { _al_stop "Oliva's $st stack does not resolve: $(_al_err "$AL_WORK/no.$st.err")"; continue; }
     mapfile -t args < "$AL_WORK/args.$st.na"; cp -r "$AL_WORK/na" "$AL_WORK/na.$st"
@@ -414,7 +435,7 @@ adopt_layout_plan() {
 }
 _al_empty_env_missing() { local e; for e in .env .env.backend .env.frontend .env.staging backend/.env; do [[ -e "$1/$e" ]] || : > "$1/$e"; done; }
 _al_err() { grep -v 'level=warning' "$1" | sed -n '1,3p' | tr -s ' \n' '  ' | cut -c1-300; }   # yaml errors put the cause on line 2
-_cl_app_owned_c() { [[ "$1" == compose/backend/* ]]; }
+_cl_app_owned_c() { [[ "$1" == compose/backend/dev.yml || "$1" == compose/backend/dev.*.yml ]]; }   # R23: only the backend's dev files are a custom app's
 
 # Every stack: after the migration the app changes, against Oliva, exactly what it changed before (dev), or
 # what it added itself to compose.app.yml since the crossing (prod, shared, staging), never something that was
@@ -443,7 +464,7 @@ _al_prove() {
   for st in prod shared staging; do
     while IFS=$'\t' read -r kind id; do
       if grep -qxF -- "$id" <<< "$dev_ids"; then
-        AL_DIFF+=("$st: $id (dev only before $OLIVA_COMPOSE_LAYOUT; compose.app.yml now gives it to every stack: move it to compose.override.yml)")
+        AL_DIFF+=("$st: $id (dev only before 1.14.0; compose.app.yml now gives it to every stack: move it to compose.override.yml)")
       else
         AL_KEEP+=("$st: ${id%%\[\]*}")
       fi
@@ -466,7 +487,7 @@ _al_write_override() {
   {
     echo "# The app's dev-only compose file (Oliva has none): a bare \`docker compose\` and Oliva's tools load it in"
     echo "# dev, after compose.yaml. Written by \`./oliva init --adopt\` on $(date +%F) from docker-compose.override.yml as it"
-    echo "# was before the $OLIVA_COMPOSE_LAYOUT merge ($(git rev-parse --short "$AL_PRE")): what this app had added or changed there."
+    echo "# was before the 1.14.0 merge ($(git rev-parse --short "$AL_PRE")): what this app had added or changed there."
     echo "# Services it added are copied as written; changes to Oliva's services as \`docker compose config\` resolves"
     echo "# them, so a short item (\"127.0.0.1:5439:5432\") may read in its long form. Both mean the same."
     echo "# Yours from now on: Oliva never writes it. Every stack's services go in compose.app.yml instead."
@@ -491,22 +512,33 @@ _al_write_override() {
   _al_say "write     compose.override.yml ($(printf '%s\n' "${desc[@]}" | awk '!s[$0]++' | tr '\n' ';' | sed 's/;$//; s/;/; /g'))"
 }
 
+# The backend's dev blocks, split by the slot they run in (R24), like init writes them at birth: dev.yml
+# (migrate, backend, realtime-relay: always written), dev.queue.yml (worker) and dev.scheduler.yml (scheduler),
+# each only when the old override had the block. Writes into <dir>/compose/backend; prints the files written.
 _al_write_backend() {
-  local out="$1" s found=()
-  mkdir -p "$(dirname "$out")"
-  {
-    echo "# Dev setup of the backend slot: YOUR backend (backend=custom). This file is the app's: a sync never"
-    echo "# writes it (scripts/oliva/slot-paths.txt). Written by \`./oliva init --adopt\` on $(date +%F) from the backend"
-    echo "# services' blocks of docker-compose.override.yml as it was before the $OLIVA_COMPOSE_LAYOUT merge. It may hold"
-    echo "# only the five services that run the backend image; the app's other services go in compose.app.yml,"
-    echo "# dev-only ones in compose.override.yml."
-    echo "services:"
-    for s in $AL_BACKEND_SERVICES; do
-      [[ -n "$(_al_block "$AL_WORK/override.pre" services "$s")" ]] || continue
-      _al_block "$AL_WORK/override.pre" services "$s"; found+=("$s")
-    done
-  } > "$out"
-  _al_say "write     compose/backend/dev.yml (your backend's dev blocks: ${found[*]:-none})"
+  local root="$1" part out s svcs found
+  mkdir -p "$root/compose/backend"
+  for part in "" .queue .scheduler; do
+    case "$part" in
+      "") svcs="migrate backend realtime-relay" ;; .queue) svcs="worker" ;; .scheduler) svcs="scheduler" ;;
+    esac
+    found=()
+    for s in $svcs; do [[ -n "$(_al_block "$AL_WORK/override.pre" services "$s")" ]] && found+=("$s"); done
+    [[ -z "$part" || ${#found[@]} -gt 0 ]] || continue
+    out="compose/backend/dev$part.yml"
+    {
+      echo "# Dev setup of the backend slot: YOUR backend (backend=custom). This file is the app's: a sync never"
+      echo "# writes it (scripts/oliva/slot-paths.txt). Written by \`./oliva init --adopt\` on $(date +%F) from the backend"
+      echo "# services' blocks of docker-compose.override.yml as it was before the 1.14.0 layout. The backend's dev files"
+      echo "# hold only the services that run the backend image (dev.queue.yml: the worker, loaded while the queue slot"
+      echo "# is present; dev.scheduler.yml: the scheduler); the app's other services go in compose.app.yml, dev-only"
+      echo "# ones in compose.override.yml."
+      echo "services:"
+      for s in "${found[@]}"; do _al_block "$AL_WORK/override.pre" services "$s"; done
+    } > "$root/$out"
+    _al_say "write     $out (your backend's dev blocks: ${found[*]:-none})"
+    echo "$out" >> "$AL_WORK/backend-written"
+  done
 }
 
 adopt_layout_apply() {

@@ -94,30 +94,45 @@ custom_price() {
    The contract: docs/oliva/backend-contract.md
 EOF
 }
-# The backend slot's dev file for a custom backend (E-backend-slot, QC8 and phase D's OD5). Since
-# 1.14.0 every slot's dev setup lives in compose/<slot>/dev.yml; in an app whose backend is its own,
-# compose/backend/dev.yml is the APP's (the slot rule keeps it out of every sync), written once from a
-# template that explains itself, without the default's Symfony mounts, user and FrankenPHP options.
-# No other slot's file is touched: a slot's files hold only its own services (R2).
+# The backend slot's dev files for a custom backend (E-backend-slot, QC8 and phase D's OD5; split in 1.15.0,
+# scaffolding R24). In an app whose backend is its own, compose/backend/dev.yml (migrate, backend,
+# realtime-relay), dev.queue.yml (worker, loaded while the queue slot is present) and dev.scheduler.yml
+# (scheduler, while the scheduler slot is) are the APP'S: the slot rule keeps them out of every sync. Written
+# once from templates that explain themselves, without the default's Symfony mounts, user and FrankenPHP options.
 write_custom_backend_dev() {
-  local dst="compose/backend/dev.yml" tmp body
-  tmp="$(mktemp)"; body="$(mktemp)"
-  # Rendered to a file of its own: `render … /dev/stdout` inside the redirection below would reopen
-  # $tmp with O_TRUNC and erase the header already written.
-  render "$TPL/backend-custom/compose-backend-dev.yml.tpl" "$body"
-  {
-    cat <<'HDR'
-# Dev setup of the backend slot: YOUR backend (backend=custom). This file is the app's: a sync never
-# writes it (scripts/oliva/slot-paths.txt). Loaded in dev only, through compose.yaml (a bare
-# `docker compose`) or Oliva's helper (scripts/lib/compose-files.sh). It may hold only the five
-# services that run the backend image (migrate, worker, realtime-relay, scheduler, backend): another
-# slot's service here is refused (tests/compose-layout.sh). The app's other services go in
-# compose.app.yml, dev-only ones in compose.override.yml.
+  local part dst tmp body what
+  for part in "" .queue .scheduler; do
+    dst="compose/backend/dev$part.yml"
+    case "$part" in
+      "") what="the services that run your backend's image in every stack's dev: migrate, backend, realtime-relay" ;;
+      .queue) what="the queue worker your image runs (oliva-consume), loaded in dev while the queue slot is present" ;;
+      .scheduler) what="the scheduler your image runs (supercronic), loaded in dev while the scheduler slot is present" ;;
+    esac
+    tmp="$(mktemp)"; body="$(mktemp)"
+    # Rendered to a file of its own: `render … /dev/stdout` inside the redirection below would reopen
+    # $tmp with O_TRUNC and erase the header already written.
+    render "$TPL/backend-custom/compose-backend-dev$part.yml.tpl" "$body"
+    {
+      echo "# Dev setup of YOUR backend (backend=custom): $what."
+      cat <<'HDR'
+# This file is the app's: a sync never writes it (scripts/oliva/slot-paths.txt). Loaded in dev only, through
+# compose.yaml (a bare `docker compose`) or Oliva's helper (scripts/lib/compose-files.sh). The backend's dev
+# files may hold only the five services that run the backend image (migrate, worker, realtime-relay,
+# scheduler, backend): another slot's service here is refused (tests/compose-layout.sh). The app's other
+# services go in compose.app.yml, dev-only ones in compose.override.yml.
 services:
 HDR
-    cat "$body"
-  } > "$tmp"
-  mkdir -p compose/backend && mv "$tmp" "$dst"; rm -f "$body"
+      cat "$body"
+    } > "$tmp"
+    mkdir -p compose/backend && mv "$tmp" "$dst"; rm -f "$body"
+  done
+  # The default's other dev extras (dev.<slot>+<slot>.yml: its scheduler waits for the database) describe
+  # Oliva's backend, not this one: removed, so no default behaviour is imposed on the app's image. The app
+  # may write its own (the same slot rule keeps it).
+  local f
+  for f in compose/backend/dev.*.yml; do
+    case "$f" in compose/backend/dev.queue.yml|compose/backend/dev.scheduler.yml) ;; *) [[ -e "$f" ]] && rm -f -- "$f" ;; esac
+  done
 }
 
 # backend/ still holds Oliva's default backend (its Dockerfile names the FrankenPHP stage).
@@ -194,15 +209,45 @@ if is_app; then
     [[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] && die "a merge is in progress: resolve it and commit it first, then ./oliva init --adopt."
     name="$(oliva_marker_get name)" || die "fix $OLIVA_APP_MARKER first (above)."
     if layout_adopted; then
+      # The state file follows the marker: after a hand edit, or a marker that changed, render it again.
+      if [[ "$(oliva_render_state --print 2>/dev/null)" != "$(cat compose.state.yml 2>/dev/null)" ]]; then   # reader-error-shown: the guard below
+        require_clean_tree
+        oliva_render_state || die "could not render compose.state.yml (above)."
+        if compose_layout_guard; then
+          git add compose.state.yml; commit_or_explain "init: render compose.state.yml from .oliva-app ($name)"
+          info "compose.state.yml rendered from .oliva-app and committed."; exit 0
+        fi
+        git checkout -q -- compose.state.yml 2>/dev/null || rm -f -- compose.state.yml
+      fi
       if compose_layout_guard; then info "nothing to adopt: '$name' is an app on the $OLIVA_COMPOSE_LAYOUT compose layout."; exit 0; fi
       echo "!! '$name' adopted the $OLIVA_COMPOSE_LAYOUT compose layout, but:" >&2
       printf '   - %s\n' "${CL_ERR[@]}" >&2
       exit 1
     fi
     require_clean_tree
+    if [[ "$(oliva_marker_get compose_layout)" == 1.14.0 ]]; then
+      # From 1.14.0: the files are already Oliva's split ones (the merge brought them); what an app adds is its
+      # own list, compose.state.yml, and the layout line. Proven by the guard before anything is committed.
+      info "adopting the $OLIVA_COMPOSE_LAYOUT compose layout for '$name' (from 1.14.0: compose.state.yml from .oliva-app)"
+      oliva_render_state || die "could not render compose.state.yml (above)."
+      oliva_marker_set compose_layout "$OLIVA_COMPOSE_LAYOUT" || die "could not write $OLIVA_APP_MARKER (above)."
+      if ! compose_layout_guard; then
+        echo "!! the result is not on the $OLIVA_COMPOSE_LAYOUT compose layout yet; nothing was committed (undone):" >&2
+        printf '   - %s\n' "${CL_ERR[@]}" >&2
+        git checkout -q -- "$OLIVA_APP_MARKER"; rm -f -- compose.state.yml
+        exit 1
+      fi
+      echo "   write     compose.state.yml (this app's dev list, from .oliva-app)"
+      echo "   record    compose_layout=$OLIVA_COMPOSE_LAYOUT in $OLIVA_APP_MARKER"
+      git add compose.state.yml "$OLIVA_APP_MARKER"
+      commit_or_explain "init: adopt the $OLIVA_COMPOSE_LAYOUT compose layout ($name)"
+      info "done, committed. Next: ./oliva verify"
+      exit 0
+    fi
     plan_layout
     info "adopting the $OLIVA_COMPOSE_LAYOUT compose layout for '$name'"
-    adopt_layout_apply; say_layout; adopt_layout_cleanup
+    adopt_layout_apply; oliva_render_state || die "could not render compose.state.yml (above)."; git add compose.state.yml
+    say_layout; adopt_layout_cleanup
     commit_or_explain "init: adopt the $OLIVA_COMPOSE_LAYOUT compose layout ($name)"
     info "done, committed. Next: ./oliva verify"
     exit 0
@@ -256,7 +301,8 @@ if (( adopt )); then
   if [[ "$backend" == custom ]]; then declare_custom; fi
   if (( layout )); then
     info "compose layout ($OLIVA_COMPOSE_LAYOUT)"
-    adopt_layout_apply; say_layout; adopt_layout_cleanup
+    adopt_layout_apply; oliva_render_state || die "could not render compose.state.yml (above)."
+    say_layout; adopt_layout_cleanup
   else
     echo "   (this checkout is not on the $OLIVA_COMPOSE_LAYOUT compose layout yet: after the sync that brings it, ./oliva init --adopt again)"
   fi
@@ -329,12 +375,13 @@ if [[ "$backend" == custom ]]; then
     /^docker compose exec backend bin\/console make:entity$/ { print "docker compose up -d --build backend   # your backend: build and start it (backend/Dockerfile)"; next }
     /^docker compose exec backend bin\/console make:migration$/ { print "./oliva conformance           # your backend against the contract (backend/CONTRACT.md)"; next }
     { print }' README.md > README.md.tmp && mv README.md.tmp README.md
-  echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend  compose/backend/dev.yml"
+  echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend  compose/backend/dev{,.queue,.scheduler}.yml"
 fi
 
 write_marker born_on
 if [[ "$backend" == custom ]]; then oliva_marker_set backend custom || die "could not write $OLIVA_APP_MARKER (above)."; fi
 oliva_marker_set compose_layout "$OLIVA_COMPOSE_LAYOUT" || die "could not write $OLIVA_APP_MARKER (above)."
+oliva_render_state || die "could not render compose.state.yml (above)."   # this app's dev list, from its marker
 [[ -f .env ]] || scripts/oliva/env.sh init
 # With --demo, enable the realtime profiles in .env (gitignored) so the live canvas works: each one
 # that is missing is added (the hub, and the relay that delivers what the demo dispatches).

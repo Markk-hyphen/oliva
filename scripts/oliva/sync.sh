@@ -377,13 +377,46 @@ cmd_start() {
     echo
     info "Oliva cambió dependencias ($changed_manifests) → corré scripts/oliva/sync.sh locks"
   fi
-  # The crossing into the 1.14.0 compose layout: the app's dev edits are carried by init --adopt, which
-  # verify's step compose-layout (and every deploy) requires. On this branch, before verify.
-  if is_app && ! git cat-file -e "$pre:compose.base.yml" 2>/dev/null && git cat-file -e "$ref:compose.base.yml" 2>/dev/null; then
-    info "this merge brings the 1.14.0 compose layout: once the merge is committed, here, before verify: ./oliva init --adopt"
-  fi
+  is_app && sync_compose_state "$ref"
   is_app || warn "this app is not initialized (no $OLIVA_APP_MARKER). Once the merge is committed, here, before verify: ./oliva init --adopt"
   info "al terminar: scripts/oliva/sync.sh verify y, si pasa, git switch main && git merge --no-ff $branch"
+}
+
+# The app's compose list after the merge (scaffolding B1, OS17). From 1.15.0 dev's list is compose.state.yml,
+# rendered from .oliva-app, and the marker records the layout. This engine (the destination's, OS9) does it:
+#   - an app on the 1.14.0 layout: render, record the new layout (the crossing asks nothing else of it);
+#   - an app on the destination's layout: render again (Oliva's files may have changed what a state loads);
+#   - an app before 1.14.0 (its own docker-compose edits to carry): ./oliva init --adopt, as before.
+# Staged with a merge in progress; committed on its own when the merge already was.
+sync_compose_state() {
+  local ref="$1" ref_layout app_layout what=""
+  # A destination before 1.14.0 has no compose-layout.sh: git show fails, and under pipefail + set -e the
+  # assignment would end the sync (rc 128) after its merge. No layout there: nothing to render.
+  ref_layout="$(git show "$ref:scripts/lib/compose-layout.sh" 2>/dev/null | sed -n 's/^OLIVA_COMPOSE_LAYOUT="\(.*\)"$/\1/p')" || ref_layout=""
+  [[ -n "$ref_layout" ]] || return 0
+  grep -q compose.state.yml compose.yaml 2>/dev/null || return 0   # a destination without a state file
+  app_layout="$(oliva_marker_get compose_layout 2>/dev/null)" || app_layout=""   # reader-error-shown: init --adopt and verify name it
+  if [[ -z "$app_layout" ]] || ls docker-compose*.yml >/dev/null 2>&1; then
+    info "this merge brings the $ref_layout compose layout: once the merge is committed, here, before verify: ./oliva init --adopt"
+    return 0
+  fi
+  if ! ( source scripts/lib/compose-files.sh && oliva_render_state ); then
+    warn "could not render compose.state.yml (above): once the merge is committed, here, before verify: ./oliva init --adopt"
+    return 0
+  fi
+  if [[ "$app_layout" != "$ref_layout" ]]; then
+    oliva_marker_set compose_layout "$ref_layout" || { warn "could not record the $ref_layout layout in $OLIVA_APP_MARKER (above): ./oliva init --adopt"; return 0; }
+    what="the $ref_layout compose layout: compose.state.yml rendered from $OLIVA_APP_MARKER, the layout recorded"
+  fi
+  git add compose.state.yml "$OLIVA_APP_MARKER"
+  if git diff --cached --quiet -- compose.state.yml "$OLIVA_APP_MARKER"; then return 0; fi
+  [[ -n "$what" ]] || what="compose.state.yml rendered again from $OLIVA_APP_MARKER (Oliva's compose files changed)"
+  if [[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]]; then
+    info "$what: staged with the merge"
+  else
+    git commit -q -m "sync: $what" -- compose.state.yml "$OLIVA_APP_MARKER" && info "$what: committed after the merge" \
+      || warn "$what: staged, but git refused the commit (above): git commit -m \"sync: compose state\""
+  fi
 }
 
 # ── locks ──────────────────────────────────────────────────────────────────────
