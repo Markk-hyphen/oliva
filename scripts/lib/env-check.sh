@@ -54,6 +54,12 @@ oliva_manifest_rows() {
       $3 == "share" && $4 != "-" { printf "ERROR: %s:%d: a share row has no value rule: write - (it shares, it does not generate)\n", f, NR > "/dev/stderr"; bad = 1; next }
       $3 !~ /^(secret|stateful|derived|plain|share)$/ {
         printf "ERROR: %s:%d: unknown kind \"%s\" (secret, stateful, derived, plain, share)\n", f, NR, $3 > "/dev/stderr"; bad = 1; next }
+      # The value rule (P2): a generator that is not gen:hexN with N >= 16 random bytes, or a same: that names
+      # no variable, used to reach env.sh, which wrote an empty secret and said "generated".
+      $4 ~ /^gen:/ && !($4 ~ /^gen:hex[0-9]+$/ && substr($4, 8) + 0 >= 16) {
+        printf "ERROR: %s:%d: unknown or weak generator \"%s\": write gen:hexN, N random bytes, at least 16 (gen:hex32)\n", f, NR, $4 > "/dev/stderr"; bad = 1; next }
+      $4 ~ /^same:/ && $4 !~ /^same:[A-Za-z_][A-Za-z0-9_]*$/ {
+        printf "ERROR: %s:%d: \"%s\": same: names a variable (same:MERCURE_PUBLISHER_JWT_KEY)\n", f, NR, $4 > "/dev/stderr"; bad = 1; next }
       index(skip, " " $2 " ") { next }
       { print $1 "\t" $2 "\t" $3 "\t" $4 }
       END { exit bad }' "$f" || rc=1
@@ -92,7 +98,12 @@ oliva_unhealthy() {
 # Runs a shell snippet in the key's directory: directly when the files are ours, in a
 # container (as root) when the backend created them. Passphrases travel in the
 # environment (OLIVA_PIN / OLIVA_POUT), never on a command line.
-_oliva_backend_base_image() { awk '/^FROM / && /frankenphp_upstream/ {print $2; exit}' backend/Dockerfile 2>/dev/null; }
+# The stage named frankenphp_upstream, exactly (same rule as backend_base_image in scripts/oliva/lib.sh; this
+# file stays self-contained): a line that only mentions it is not the base image (P2).
+_oliva_backend_base_image() {
+  awk 'toupper($1) == "FROM" && toupper($(NF-1)) == "AS" && $NF == "frankenphp_upstream" {
+         i = 2; while (i < NF && $i ~ /^--/) i++; print $i; exit }' backend/Dockerfile 2>/dev/null
+}
 oliva_in_keydir() {
   local key="$1" script="$2" dir
   dir="$(dirname "$key")"

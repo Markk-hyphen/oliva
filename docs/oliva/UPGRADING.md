@@ -27,6 +27,37 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > scripts parse have an English form, **Action required in the app** and **What changed**, and
 > the place `decision` equals `decisión`. Earlier sections stay as they were written.
 
+## 1.14.2 — 2026-12-09
+
+> **The sync hands off to the destination's engine** (scaffolding epic, OS9), released alone so that
+> every later hop, 1.15.0 included, is run by the code of the version it goes to.
+
+**Action required in the app**
+
+None. Nothing here asks anything of an app. If you are on 1.14.0 or 1.14.1, sync to 1.14.2 before a
+later version: `scripts/oliva/sync.sh start v1.14.2` if `release` has moved on. That one hop is still
+run by your current engine; every hop after it hands off.
+
+**What changed**
+
+- **sync.sh (OS9):** `sync.sh start` now extracts the destination's `scripts/oliva/` and `scripts/lib/`
+  into a temporary directory and runs that engine, reading Oliva's data files from it (not from your
+  tree, still the previous version until the merge). It says so: `handing off to the sync engine of
+  Oliva X`. A destination older than 1.14.2 is merged by your engine, out loud; an engine protocol your
+  sync does not know stops before anything changes, naming the version to sync to first. `check` (and
+  so `doctor`) never runs a ref's code. A ref that is not on `oliva-upstream/release` is announced.
+- **deps.sh with `backend=custom`:** the composer, PHP runtime, FrankenPHP and PHP/Symfony EOL layers
+  say `SKIP (backend=custom: outside Oliva's net)` instead of running on nothing (`report` died
+  silently, `audit` reported "runtime (PHP): ok" for a layer that never ran, `update` died). `update`
+  commits only the files that exist.
+- **env.manifest value rules:** a `gen:` rule that is not `gen:hexN` with N of at least 16 bytes, or a
+  `same:` that names no variable, is now an error naming the line, in `env init`, `env check`, `verify`,
+  `doctor` and both deploys. Before, `env init` wrote such a secret **empty**, reported it "generated" and
+  exited 0. None of the known apps declares a `gen:` rule.
+- **deps.sh audit:** the runtime row says "not checked, see above" when the PHP check could not verify
+  (it said "ok"); the summary no longer stops silently when yarn's output has no findings line; the
+  tools image's base is the stage named `frankenphp_upstream` exactly, and a failed build of it stops.
+
 ## 1.14.1 — 2026-12-05
 
 > **Patch from the real crossing of three apps to 1.14.0** (friction log run 4/5, X39–X45).

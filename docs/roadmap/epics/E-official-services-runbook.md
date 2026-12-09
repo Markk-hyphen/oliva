@@ -239,7 +239,7 @@ realtime-relay → migrate`, `worker, realtime-relay → backend`. Gateway and f
 | N11 | Overlapping slot paths: the scheduler's `backend/scheduler/` lies inside the backend's `backend/`. Which rule wins when the backend is default and the scheduler absent (or the backend custom and the scheduler default)? | A: the longest path wins, written in the reader and tested both ways; step 0 checks no other overlap exists |
 | N12 | `init` without `--demo` renders `frontend/index.html`, `main.js`, `style.css` from templates: with the frontend absent it would recreate the slot it just removed | B6: the demo removal and the templates are the frontend-default branch only; 💥 a birth with the frontend absent has no `frontend/` path |
 | N13 | Hand-off on `check` would run upstream code from a read-only command that `doctor` calls at every session start | P1: hand-off on `start` only; `check` stays the app's own (a mis-parsed note there is cosmetic, a merge is not) |
-| N14 | **An app that jumps past 1.14.2 never hands off.** `sync.sh start` merges `oliva-upstream/main` by default, and the engine that runs is the app's own: an app still on 1.14.0/1.14.1 (the three real apps today) syncing once `main` is 1.15.0 is merged by its old engine; nothing renders `state.yml` or writes the layout line, the 1.14.0 `init --adopt` story again. Found 2026-12-09 reading `cmd_start` (`ref="${1:-$UP}"`) | 1.15.0: the `compose-layout` guard detects "1.15.0 files, no rendered `state.yml`/old layout line" and names the fix (one command that renders and writes, run by the new code already in the tree); `UPGRADING.md` 1.15.0 says to sync to `v1.14.2` first (`sync.sh start v1.14.2`); 💥 in OM11: an app copy on 1.14.1 synced straight to 1.15.0 → red with that fix, then green after it |
+| N14 | **An app that jumps past 1.14.2 never hands off.** `sync.sh start` merges `oliva-upstream/release` by default (the tip, whatever version it is), and the engine that runs is the app's own: an app still on 1.14.0/1.14.1 (the three real apps today) syncing once `release` is 1.15.0 is merged by its old engine; nothing renders `state.yml` or writes the layout line, the 1.14.0 `init --adopt` story again. Found 2026-12-09 reading `cmd_start` (`ref="${1:-$UP}"`) | 1.15.0: the `compose-layout` guard detects "1.15.0 files, no rendered `state.yml`/old layout line" and names the fix (one command that renders and writes, run by the new code already in the tree); `UPGRADING.md` 1.15.0 says to sync to `v1.14.2` first (`sync.sh start v1.14.2`); 💥 in OM11: an app copy on 1.14.1 synced straight to 1.15.0 → red with that fix, then green after it |
 
 ## Method (every step)
 
@@ -417,4 +417,50 @@ Docs: agent guide, README, roadmap item 3 corrected (absent, the shared-infra fl
 
 ## Results
 
-(The ledger: one line per step done, with its commit and what was measured. Empty.)
+(The ledger: one line per step done, with its commit and what was measured.)
+
+- **P1 — hand-off** (`feat/sync-handoff`, 2026-12-09). `sync_handoff` (22 lines, the only frozen part) +
+  `scripts/oliva/sync-engine.version` (protocol 1) + `OLIVA_DATA_ROOT` (lib.sh, backend-slot.sh
+  `oliva_data_file`, sync.sh: derived from where the engine runs). 🔍 N1's list, measured by grep of the
+  `start` path: Oliva data read relative to the cwd = `slot-paths.txt`, `slot-services.txt` (at source
+  time), `owned-paths.txt` fallback, `project-paths.txt`, `unbound-constraints.php`; app state that must stay
+  the checkout's = `OLIVA_VERSION`, `.oliva-app`, `.oliva/acked-version`. Proof `tests/sync-handoff.sh`
+  (H1–H5, N3; ~20 s, no docker), green twice in a row. Each 💥 ran alone and turned red for its reason:
+  hand-off call removed → no trace (H1); an engine reading the cwd's data → sees the app's OLDTREE/bogus
+  markers (H2), and leaves its directory (the cleanup is tied to the data root); `OLIVA_SYNC_HANDED_OFF` at
+  the app's `scripts/oliva`, at the app's root, at a decoy `oliva-sync.*` → nothing removed (H3); `check` →
+  nothing of the ref runs, no temp dir (H4). Product mutations, each alone: the destination's EXIT cleanup
+  removed → H1 and both "while merging" red; the old engine's EXIT trap removed → both "while extracting"
+  red; the temp-root check removed → the "app's root" 💥 red. **Measured and acted on:** INT/TERM traps on
+  either side changed nothing (bash runs the EXIT trap on SIGINT/SIGTERM), so they were dropped. Real path:
+  copies of the three apps (1.14.0) synced to a test 1.14.2 by their own 1.14.0 engine (clean, no hand-off,
+  as expected), then to a synthetic 1.14.3: all three handed off (trace from `oliva-sync.*`), clean merge,
+  rc 0, no temp dir, clean tree. Regression: sync-slot-rule, slot-ownership, compose-layout, adopt-layout,
+  init-custom, custom-guards, verify-slot. Seen, pre-existing, not acted on: `upgrade_notes` prints the whole
+  history when the app's version has no section (only possible on an unreleased version: `release.sh`
+  requires the section).
+- **P2 — deps by slot state, and the die-in-`$(…)` class** (`feat/sync-handoff`, 2026-12-09). H3 reproduced
+  on a custom app born from a release cut, **worse than recorded**: `report` died silently after its first
+  header (a `grep` with no match under `pipefail` ended an assignment under `set -e`); `audit` ran
+  `docker run ""` ("invalid reference format"), then said "composer: failed, rerun" and **"runtime (PHP):
+  ok"** for a layer that never ran; `update` died on a missing FROM. Fixed: the composer, PHP-runtime,
+  FrankenPHP and PHP/Symfony EOL layers run for `backend=default` only, `SKIP (backend=custom: outside
+  Oliva's net)` once per layer, rc only from what ran; `update` adds only files that exist. 🔍 the class, by
+  grep of every function that dies against every `$(…)`: `composer_tool_image` (2 callers) and `generate`
+  (5). **`generate` was reachable**: a manifest row `gen:hexzz` made `env init` print the error, write the
+  secret EMPTY, report it "generated" and exit 0 (and `handle_jwt_passphrase`, run under `|| failed=1`,
+  would have re-encrypted the key with an empty passphrase). Fixed twice: the manifest reader refuses a
+  `gen:` that is not `gen:hexN` with N >= 16 and a `same:` that names no variable (every `env check`:
+  verify, doctor, deploys), and every caller stops (`|| exit 1`). Found on the way and fixed:
+  `backend_base_image` (and env-check's copy) took any FROM line that mentioned `frankenphp_upstream`, so a
+  renamed stage became the image "frankenphp_upstream"; `composer_tool_image` ignored a failed
+  `docker build` and ran the tag anyway; the audit's runtime row said "ok" for a check that could not
+  verify in a default app too (now "not checked, see above"); `audit_summary` died silently when yarn's
+  output had no "vulnerabilities found" line. Proof: the three commands in a custom app (report rc 0 with
+  three SKIPs; audit rc only from yarn and Trivy; update rc 0, the commit holds only `yarn.lock`), a default
+  app as control (composer, EOL, runtime as before), and `tests/deps-slot.sh` (D1–D5, ~8 s). 💥 each alone,
+  red for its reason: callers without `|| exit 1`/`|| return 1` → empty secret "generated" rc 0 /
+  `docker run ""`; no build check → "Unable to find image"; old `git add` → `pathspec` rc 128 after verify;
+  old yarn line → summary cut; custom runtime row → "ok" again. Inferred, not measured: `frontend_base_image`
+  returning empty would give a noisy (not silent) "invalid reference" in `run_yarn`; the frontend is
+  Oliva's in every app until 1.15.0.

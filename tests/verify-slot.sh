@@ -185,7 +185,8 @@ rm -f "$st"
 echo "── V10 doctor on the custom app"
 ( cd "$c" && ./oliva doctor ) > "$WORK/v10.log" 2>&1
 check "app: backend=custom, pending clauses, the verdict line" 'grep -q "backend=custom: your own backend" "$WORK/v10.log" && grep -q "mandatory clauses still pending" "$WORK/v10.log" && grep -q "conformance: declared, not tested" "$WORK/v10.log"'
-check "Doctrine migrations, image vs source, Symfony cache, root files: SKIP (4)" '[[ "$(grep -c "SKIP (backend=custom: outside Oliva.s net)" "$WORK/v10.log")" == 4 ]]'
+# 1.14.1 added the live-demo orphan step (X45), which skips for a custom backend too: five.
+check "Doctrine migrations, image vs source, Symfony cache, root files, live demo: SKIP (5)" '[[ "$(grep -c "SKIP (backend=custom: outside Oliva.s net)" "$WORK/v10.log")" == 5 ]] && grep -A1 "── live demo" "$WORK/v10.log" | grep -q "SKIP (backend=custom"'
 check "the backend's UID read from /proc, with the custom note (no HOST_UID advice)" 'grep -q "backend runs as UID [0-9]* (backend=custom" "$WORK/v10.log" && ! grep -q "HOST_UID" "$WORK/v10.log"'
 ( cd "$c" && docker compose --profile '*' down -v >/dev/null 2>&1 )
 
