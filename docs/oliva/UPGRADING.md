@@ -105,6 +105,11 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   (frontend absent)` and `SKIP composer (backend absent)`. A custom backend's `.env.backend` is the app's from now on:
   the sync no longer brings Oliva's changes to it (they were FrankenPHP's, and every one was a conflict). Nothing
   changes for an app with every slot and the default backend.
+- `verify` stops after `compose-layout` when the app has not crossed to this layout (the layout line in `.oliva-app`,
+  `compose.state.yml`, `compose.app.yml`), like it does after `states` (X49). Before, an app synced straight from
+  1.14.x saw 14 red steps after the one that names `./oliva init --adopt`, each failing on a stack the crossing changes
+  (and `php-version` advised a `--force-recreate` that fixes nothing). Any other `compose-layout` red (an edited Oliva
+  file) still lets the other steps run.
 - `sync.sh start <ref>` stops on a ref this repository does not have (X48): until now an unknown ref (a version tag
   never fetched, a typo) read as "nada para traer", exit 0, and nothing was merged. The sync fetches the `release`
   branch only, and git brings no tag with it: to sync to a version tag, `git fetch oliva-upstream tag vX.Y.Z
