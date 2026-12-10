@@ -466,6 +466,10 @@ jobs:
         if: steps.own.outputs.yes == 'true'
         name: Verify stops on an app not crossed to the compose layout (tests/verify-layout-stop.sh, X49)
         run: tests/verify-layout-stop.sh "$RUNNER_TEMP/verify-layout-stop"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: ./oliva slot, the listing, the refusals and the moves (tests/slot-cmd.sh)
+        run: tests/slot-cmd.sh "$RUNNER_TEMP/slot-cmd"
 
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía
