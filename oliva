@@ -31,6 +31,7 @@ Framework:
   compose-files <dev|prod|shared|staging> [--files|--github-output]  the compose arguments of a stack, from the one helper
   env <init|check> [--prod|--staging]          scripts/oliva/env.sh (.env: crearlo/repararlo, o chequear lo que resuelve Compose)
   conformance [<image> [--staging <image>]]    scripts/oliva/conformance.sh (test a backend image against docs/oliva/backend-contract.md)
+  slot [<slot> <default|absent> [--yes]]       scripts/oliva/slot.sh (an app's slots: list them; move queue, realtime, scheduler, frontend)
 
 Operación:
   deploy                                       scripts/deploy.sh
@@ -57,6 +58,7 @@ case "$cmd" in
   release)       exec scripts/oliva/release.sh "$@" ;;
   env)           exec scripts/oliva/env.sh "$@" ;;
   conformance)   exec scripts/oliva/conformance.sh "$@" ;;
+  slot)          exec scripts/oliva/slot.sh "$@" ;;
   deploy)        exec scripts/deploy.sh "$@" ;;
   deploy-staging) exec scripts/deploy-staging.sh "$@" ;;
   down)          exec scripts/down.sh "$@" ;;
