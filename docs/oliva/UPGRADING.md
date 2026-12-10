@@ -63,7 +63,7 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   present, `compose.app.yml` last. `./oliva compose-files` keeps its interface.
 - `compose.state.yml` is rendered by birth, `init --adopt` and the sync; it is never edited by hand. The
   `compose-layout` guard is red while it differs from what `.oliva-app` says, and while a file of a slot the
-  app left out is still there (none can be left out yet: that comes with the next steps of 1.15.0), and while a
+  app left out is still there (an app leaves a slot out at birth, `./oliva init --<slot>=absent`), and while a
   `.yml` under `compose/` is one no stack loads (not Oliva's, nor a custom backend's `dev.<slot>.yml` for slots
   that exist): before, such a file was ignored with nothing said.
 - **`backend=custom`:** only the backend's dev files are the app's now (`compose/backend/dev.yml`,
@@ -88,6 +88,13 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   (`SKIP  absent: …`, `SKIP (frontend absent)`). A present slot whose Dockerfile is missing now makes the scan red,
   naming it, instead of a shorter list. They stop first on a broken `.oliva-app`. Nothing changes for an app with
   every slot (the same six base images).
+- Birth flags (scaffolding B6): `./oliva init "Name" --<slot>=<state>` (or `--<slot> <state>`) for every slot but the
+  gateway. `--<slot>=absent` leaves the slot out: its files are not in the first commit
+  (`scripts/oliva/slot-absent-paths.txt`), its line is in `.oliva-app`, the README names only what the app has. The
+  combination is checked before anything is written; a refusal names the flag to change. `--queue=default`,
+  `--realtime=default`, `--scheduler=default` turn their profile on in `.env`; without a flag a present opt-in slot
+  stays off, as before. `--demo` needs the default backend and frontend and the hub. A born app changes nothing;
+  changing a slot after birth is `./oliva slot` (later in 1.15.0).
 
 ## 1.14.2 — 2026-12-09
 

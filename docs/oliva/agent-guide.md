@@ -161,6 +161,26 @@ hub; a custom backend that posts straight to the hub needs the hub only.
   (the relay reads the app's own database; nothing is shared). `./oliva init --demo` turns on the
   `realtime` and `realtime-relay` profiles, since the live canvas publishes through Mercure.
 
+### Born without a slot (since 1.15.0)
+
+`./oliva init "My App" --<slot>=<state>` (or `--<slot> <state>`), once per slot: `backend`, `frontend`, `database`,
+`queue`, `realtime`, `scheduler` (the gateway is never left out). The states are `default` and `absent`; the backend
+also takes `custom` (see "Your own backend" below).
+
+- **`--<slot>=absent`** leaves the slot out. Its files are not in the first commit (`scripts/oliva/slot-absent-paths.txt`
+  lists them; `backend/scheduler/` stays with the scheduler absent, since the backend image copies its crontab), its
+  line is in `.oliva-app`, its services are never defined, and its variables are never generated. The README names
+  only what the app has. A frontend-only app: `--backend=absent --database=absent --queue=absent --realtime=absent
+  --scheduler=absent`. An API with no frontend: `--frontend=absent`.
+- **The combination is checked before anything is written.** A refusal leaves the clone as it was (no commit, no
+  `.env`) and names the flag to change: no backend with a database, queue, hub or scheduler present; backend and
+  frontend both absent; a database absent under a backend that needs one. `--demo` needs the default backend, the
+  default frontend and the hub.
+- **`--queue=default`, `--realtime=default`, `--scheduler=default`** ask for an opt-in slot: its profile is turned on
+  in `.env` (`queues`; `realtime`, plus `realtime-relay` under the default backend; `cron`). Without the flag the slot
+  is present and off, as before 1.15.0.
+- After birth, a slot changes with `./oliva slot <slot> <state>` (later in 1.15.0), never by editing `.oliva-app`.
+
 ### The gateway follows the slots (since 1.15.0)
 
 Each of the gateway's three routes belongs to a slot, and its state picks the route's snippet:

@@ -16,7 +16,7 @@ keeps honouring it on every sync.
 **State (2026-12-10):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
 after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-B, step B6 (B5 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+B, step B7 (B6 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -1158,6 +1158,47 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   15, image-gate 23, probes 13, gateway-upstreams 50, bind-mounts 35, verify-slot 72, compose-semantics-probe (done),
   gateway-slots 56, absent-live 41. **Not run:** app-layer-live, gateway-upstreams-live, shared-names-live,
   staging-secrets-live (B5 adds no deploy guard and none of them reaches `deps.sh` or `run_yarn`).
+- **B6 — birth flags** (`feat/scaffolding`, 2026-12-10). `./oliva init "Name" --<slot>=<state>` (or `--<slot> <state>`),
+  one flag per slot read from `slot-states.txt`; `--backend=custom` unchanged. Order as specified: parse → the would-be
+  marker written to a scratch directory as `your flags` and checked by `oliva_states_check` (`OLIVA_STATES_FIX=flags`
+  phrases every fix as a flag: "leave out --database=absent", "add --queue=absent …"; a custom backend is checked
+  against the template card) → only then anything written. C8 in `init`: `--demo` needs backend default, frontend
+  default, realtime present. `--adopt` takes no slot flag but `--backend=custom`. Absent slots: the list moved to data,
+  `scripts/oliva/slot-absent-paths.txt` (globs; its own file so a pre-1.15.0 engine never misreads slot-paths.txt),
+  read by `oliva_absent_paths`, removed after the custom backend's files (so a custom `dev.queue.yml` goes with the
+  queue); the README's Backend/Mercure hub/Database rows and `bin/console` lines follow. The `pending <slot> absent`
+  lines are gone: absent runs; `frontend=custom` is the one pending state. `tests/lib/absent.sh` deleted: absent-live,
+  deps-slot, env-absent are born with the flags (compared first: the flag births and the simulation differ only in
+  `.oliva-app`, the README and `slot-states.txt`).
+  **Decided by the maintainer (2026-12-10):** a profile only with an explicit flag (`--queue=default` → queues,
+  `--realtime=default` → realtime, plus realtime-relay under the default backend, `--scheduler=default` → cron); with
+  no flag a present opt-in slot stays off, so a default birth is unchanged. The runbook's "write the profiles of the
+  present opt-in slots" is superseded. "Seed the scheduler's empty crontab": nothing to do, `backend/scheduler/crontab`
+  is in the tree and stays (B4).
+  **Found while proving it:** the N12 guard (frontend templates only for frontend=default) was dead code: the templates
+  render before the absent removal, which takes `frontend/` whole; mutation M2 as first designed (the guard gone) was
+  not seen. The guard was removed (N12 holds by order, said in a comment) and M2 redesigned (a render after the
+  removal) → seen. Harness bugs, each fixed before trusting a result: `BRC` set inside `$( born … )` (subshell);
+  `gone()` passed on literal paths that did not exist (a word with no glob character is not expanded, nullglob or
+  not: every match is now tested to exist); a refused case that a mutation let through left the clone born and every
+  later case red by contagion (the clone is cut again when it changed).
+  **Proof:** `tests/birth-slots.sh` (66, about 35 s, a CI step next to env-absent): fe, api, lean, a
+  custom backend with queue and scheduler absent, and the default: rc 0, the marker exactly the flags, every pattern
+  of each absent slot gone from tree and git, `compose.state.yml` the marker's rendering, one commit, verify's static
+  steps PASS=8; N12, R4/R15 (no `.env.backend`, no `secrets/jwt`), the crontab kept, the README by slot; profiles
+  (none without a flag; each flag its own; a custom backend's realtime without the relay; `--demo` as before); 💥 15
+  invalid combinations refused with nothing written (remotes, branch, HEAD, `git status --ignored`, `ls -A` identical)
+  and the flag named; 💥 `--adopt --queue=absent`. Deployed in the simulation: absent-live's fe and api, now born with
+  the flags. Product mutations, each alone on a copy, control clean: no removal → 19; M2 → 2; the check skipped → 15;
+  fixes phrased as the marker → 5; C8's frontend clause gone → 1; the relay under a custom backend → 1; the queue profile
+  on unless absent → 3; README unfiltered → 1; only `backend=custom` written to the marker → 9; `--adopt` taking any
+  flag → 1; the data forgetting `dev.scheduler*.yml` → 3; forgetting `dev.queue.yml` → 3.
+  Battery (rc 0, no FAIL): slot-state 62, deps-slot 44, deps-base-images 5, ci-helpers 29, states-check 50,
+  compose-layout 129, compose-slots 72, slot-ownership 30, adopt-layout 60, init-custom 38, custom-guards 37,
+  sync-slot-rule 55, sync-handoff 30, env-secrets 91, env-absent 27, layer-guard 77, image-identity 15, image-gate 23,
+  probes 13, gateway-upstreams 50, bind-mounts 35, verify-slot 72, compose-semantics-probe (done), gateway-slots 56,
+  birth-slots 66, absent-live 41. **Not run:** the four `*-live.sh` (B6 adds no deploy guard; `init`'s path is born in
+  CI by the app-layer and custom-backend jobs).
   **For B7:** `sync.sh locks` regenerates `frontend/yarn.lock` when Oliva's side has one (`git cat-file -e
   "$theirs:frontend/yarn.lock"`), so with the frontend absent it would call `run_yarn` (now refused, loudly): the slot
   rule must keep the frontend's lock out, and `locks` skip it.
