@@ -289,6 +289,21 @@ is_owned() {
   return 1
 }
 
+# require_ref <ref>: the ref names a commit here, or the sync stops before anything (X48). An unknown ref used to read
+# as "nothing to bring" with exit 0: `git rev-list --count HEAD..<ref>` failed, the count was empty, and the test
+# fell through to "up to date". The tags are not fetched for the app on purpose: an app's own tag of the same name
+# (its own v1.0.0) would make every fetch fail ("would clobber existing tag"). The message names the one fetch.
+require_ref() {
+  git rev-parse -q --verify "$1^{commit}" >/dev/null && return 0
+  if [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    die "$1 is not in this repository: Oliva's version tags are not fetched by the sync. Bring that one, then run this again:
+  git fetch $OLIVA_REMOTE tag $1 --no-tags
+  scripts/oliva/sync.sh start $1
+Nothing was changed."
+  fi
+  die "$1 is not a commit in this repository (a typo? an Oliva ref is $OLIVA_REMOTE/<branch> or a version tag vX.Y.Z). Nothing was changed."
+}
+
 # ── check ──────────────────────────────────────────────────────────────────────
 cmd_check() {
   ensure_remote; fetch_upstream
@@ -316,6 +331,7 @@ cmd_start() {
   ensure_remote
   # Fetch, locate, hand off (N3): everything after this line is the destination's engine from 1.14.2 on.
   [[ -n "${OLIVA_SYNC_HANDED_OFF:-}" ]] || fetch_upstream
+  require_ref "${1:-$UP}"
   sync_handoff "${1:-$UP}"
   [[ -z "${OLIVA_SYNC_HANDED_OFF:-}" ]] || info "sync engine: Oliva $(upstream_version "${1:-$UP}")'s (handed off from Oliva ${OLIVA_SYNC_FROM:-?})"
   [[ ! -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] || die "ya hay un merge en curso. Terminalo (o git merge --abort)."
@@ -326,7 +342,8 @@ cmd_start() {
   oliva_marker_check || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
   local ref="${1:-$UP}" mine theirs branch pre
   mine="$(local_oliva_version)"; theirs="$(upstream_version "$ref")"
-  (( $(git rev-list --count HEAD.."$ref") > 0 )) || { info "nada para traer: ya incluye $ref."; return 0; }
+  local ahead; ahead="$(git rev-list --count HEAD.."$ref")" || die "could not compare HEAD with $ref (above): nothing was changed."
+  (( ahead > 0 )) || { info "nada para traer: ya incluye $ref."; return 0; }
 
   # rerere: git recuerda cómo resolviste cada conflicto y lo reaplica en el próximo sync.
   git config rerere.enabled true

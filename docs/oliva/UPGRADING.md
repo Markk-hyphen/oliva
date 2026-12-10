@@ -105,6 +105,11 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   (frontend absent)` and `SKIP composer (backend absent)`. A custom backend's `.env.backend` is the app's from now on:
   the sync no longer brings Oliva's changes to it (they were FrankenPHP's, and every one was a conflict). Nothing
   changes for an app with every slot and the default backend.
+- `sync.sh start <ref>` stops on a ref this repository does not have (X48): until now an unknown ref (a version tag
+  never fetched, a typo) read as "nada para traer", exit 0, and nothing was merged. The sync fetches the `release`
+  branch only, and git brings no tag with it: to sync to a version tag, `git fetch oliva-upstream tag vX.Y.Z
+  --no-tags` first (the message prints it). Engines before 1.15.0 keep the old behaviour: on them, check that
+  `OLIVA_VERSION` moved after a sync to a tag.
 - The layer guard knows absent slots (scaffolding B8): a key on, a `depends_on` on, or a whole service named like one
   of Oliva's services this app's stack does not have (`backend:` with the backend absent, `worker:` with the queue
   absent) is refused naming the absent slot and how to bring it back, instead of Compose's "has neither an image nor
