@@ -435,6 +435,10 @@ jobs:
         if: steps.own.outputs.yes == 'true'
         name: The gateway by slot, every state on every stack, live (tests/gateway-slots.sh)
         run: tests/gateway-slots.sh "$RUNNER_TEMP/gateway-slots"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: An absent slot's environment, env init and env check on every stack (tests/env-absent.sh)
+        run: tests/env-absent.sh "$RUNNER_TEMP/env-absent"
 
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía
