@@ -119,9 +119,14 @@ IGNORE_EXT="--ignore-platform-req=ext-*"
 
 # yarn <args...> sobre ./frontend con la imagen de node del propio Dockerfile.
 # node_modules va a /tmp del container: el host solo ve package.json / yarn.lock.
+# The image is read first: with frontend/Dockerfile missing (the frontend absent) `docker run ""` followed, reported
+# as a yarn failure ("yarn audit reporta CVEs"). Same class as run_composer's (P2, B5).
 run_yarn() {
+  local img
+  img="$(frontend_base_image 2>/dev/null || true)"
+  [[ -n "$img" ]] || { warn "no FROM in frontend/Dockerfile: yarn not run"; return 1; }
   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD/frontend:/w" -w /w "$(frontend_base_image)" \
+    -v "$PWD/frontend:/w" -w /w "$img" \
     yarn --non-interactive --ignore-scripts --modules-folder /tmp/node_modules "$@"
 }
 
