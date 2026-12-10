@@ -51,6 +51,7 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/../lib/backend-slot.sh"
 source "$(dirname "$0")/adopt-layout.sh"
+source "$(dirname "$0")/birth-lib.sh"   # render, custom_backend_dev_part (shared with ./oliva slot)
 require_repo_root
 
 TPL="scripts/oliva/templates"
@@ -134,32 +135,8 @@ EOF
 # (scheduler, while the scheduler slot is) are the APP'S: the slot rule keeps them out of every sync. Written
 # once from templates that explain themselves, without the default's Symfony mounts, user and FrankenPHP options.
 write_custom_backend_dev() {
-  local part dst tmp body what
-  for part in "" .queue .scheduler; do
-    dst="compose/backend/dev$part.yml"
-    case "$part" in
-      "") what="the services that run your backend's image in every stack's dev: migrate, backend, realtime-relay" ;;
-      .queue) what="the queue worker your image runs (oliva-consume), loaded in dev while the queue slot is present" ;;
-      .scheduler) what="the scheduler your image runs (supercronic), loaded in dev while the scheduler slot is present" ;;
-    esac
-    tmp="$(mktemp)"; body="$(mktemp)"
-    # Rendered to a file of its own: `render … /dev/stdout` inside the redirection below would reopen
-    # $tmp with O_TRUNC and erase the header already written.
-    render "$TPL/backend-custom/compose-backend-dev$part.yml.tpl" "$body"
-    {
-      echo "# Dev setup of YOUR backend (backend=custom): $what."
-      cat <<'HDR'
-# This file is the app's: a sync never writes it (scripts/oliva/slot-paths.txt). Loaded in dev only, through
-# compose.yaml (a bare `docker compose`) or Oliva's helper (scripts/lib/compose-files.sh). The backend's dev
-# files may hold only the five services that run the backend image (migrate, worker, realtime-relay,
-# scheduler, backend): another slot's service here is refused (tests/compose-layout.sh). The app's other
-# services go in compose.app.yml, dev-only ones in compose.override.yml.
-services:
-HDR
-      cat "$body"
-    } > "$tmp"
-    mkdir -p compose/backend && mv "$tmp" "$dst"; rm -f "$body"
-  done
+  local part
+  for part in "" .queue .scheduler; do custom_backend_dev_part "$part" || die "could not write compose/backend/dev$part.yml (above)."; done
   # The default's other dev extras (dev.<slot>+<slot>.yml: its scheduler waits for the database) describe
   # Oliva's backend, not this one: removed, so no default behaviour is imposed on the app's image. The app
   # may write its own (the same slot rule keeps it).
@@ -186,12 +163,6 @@ declare_custom() {   # the marker line and the card, nothing else
 
 has_upstream() { git remote get-url "$OLIVA_REMOTE" >/dev/null 2>&1; }
 
-render() {  # render <template> <destination>
-  mkdir -p "$(dirname "$2")"
-  sed -e "s|{{APP_NAME}}|${name//|/\\|}|g" \
-      -e "s|{{OLIVA_VERSION}}|$(local_oliva_version)|g" \
-      -e "s|{{DATE}}|$(date +%F)|g" "$1" > "$2"
-}
 write_marker() {  # write_marker born_on|adopted_on
   rm -f "$OLIVA_APP_MARKER"   # a fresh marker, written through the one writer (scaffolding A1)
   oliva_marker_set name "$name" && oliva_marker_set "$1" "$(local_oliva_version)" && oliva_marker_set date "$(date +%F)" \

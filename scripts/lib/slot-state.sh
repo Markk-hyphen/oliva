@@ -100,6 +100,19 @@ oliva_marker_set() {
   mv -f "$tmp" "$OLIVA_SLOT_MARKER" || { rm -f "$tmp"; return 1; }
 }
 
+# oliva_marker_unset <key>: removes the key's line (a slot back at default has no line, as a born app's marker).
+oliva_marker_unset() {
+  local key="$1" tmp
+  [[ "$key" =~ ^[a-z_]+$ ]] || { _ss_msg "oliva_marker_unset: \"$key\" is not a key."; return 1; }
+  oliva_marker_check || { _ss_msg "$OLIVA_SLOT_MARKER: not written (fix the lines above first)."; return 1; }
+  [[ -e "$OLIVA_SLOT_MARKER" ]] || return 0
+  tmp="$(mktemp "${OLIVA_SLOT_MARKER}.XXXXXX")" || return 1
+  tr -d '\r' < "$OLIVA_SLOT_MARKER" | awk -v k="$key" 'index($0, k "=") != 1' > "$tmp" || { rm -f "$tmp"; return 1; }
+  chmod 644 "$tmp"
+  OLIVA_SLOT_MARKER="$tmp" oliva_marker_check || { rm -f "$tmp"; _ss_msg "$OLIVA_SLOT_MARKER: $key not removed."; return 1; }
+  mv -f "$tmp" "$OLIVA_SLOT_MARKER" || { rm -f "$tmp"; return 1; }
+}
+
 oliva_state() {
   local v
   oliva_marker_check || return 1
