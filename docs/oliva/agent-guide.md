@@ -720,6 +720,12 @@ whatever was written in `.env` was ignored, with no error anywhere. Design and r
 - **Production refuses public secrets.** `deploy.sh` aborts before `down` (the running stack
   keeps serving), and the backend image refuses to start with `APP_ENV=prod`. There is no switch
   to turn either off. The fix is always `./oliva env init` on that machine.
+- **An absent slot's variables are not this app's concern** (since 1.15.0): `env init` does not generate them,
+  `env check` does not read them and says so once per slot (`queue  absent: its variables are not read nor
+  generated (RABBITMQ_USER …)`); their lines stay in `.env.example`, inert. With the backend absent there is no
+  JWT key pair, and no `secrets/jwt`. One exception: realtime absent under Oliva's default backend keeps its
+  Mercure keys demanded, because that backend signs Mercure tokens with `MERCURE_JWT_SECRET` hub or not, and
+  refuses a placeholder in production.
 - **A frontend variable goes in `.env.frontend`** (non-secret) or in `environment:`. The
   frontend container does not load `.env`.
 

@@ -16,7 +16,7 @@ keeps honouring it on every sync.
 **State (2026-12-09):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
 after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-B, step B3 (B2 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+B, step B4 (B3 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -614,7 +614,8 @@ trace of what it left out; an all-default app's stacks stay byte-identical.
   tracked-file scan and the staging checks; `secrets/jwt` (and `jwt-staging`) only with the backend present.
 - `.env.example` keeps every variable (it is Oliva's, identical); an absent slot's lines are inert. `env check`
   says once "skipped (queue absent): RABBITMQ_*".
-- 💥: realtime absent → no Mercure key generated, `env check` silent about it; the skip widened by mistake to
+- 💥: realtime absent → no Mercure key generated, `env check` silent about it (**only under a backend that is not
+  Oliva's default**: the default signs Mercure tokens and refuses a placeholder in production, see the B3 ledger); the skip widened by mistake to
   `backend` with the backend present → `APP_SECRET` placeholder passes — must stay red (the skip is exactly the
   absent set); the default knob `backend:80` with the backend absent → no error (R7).
 
@@ -1046,3 +1047,30 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   90, gateway-upstreams 50, states-check 50, image-identity 15, probes 13, shared-names-live 22,
   staging-secrets-live 22, verify-slot 72, the rest unchanged; `gateway-upstreams-live` (21) and `app-layer-live`
   (43) on a copy with production's port moved (crypto-pulse holds :80 here).
+  **CI green** (run 48446270584; `gateway-slots` on Compose 2.26.0 and the runner's).
+- **B3 — the environment of an absent slot** (`feat/scaffolding`, 2026-12-09). `oliva_manifest_skip_slots`
+  (`env-check.sh`, through the reader's `slot_present`/`slot_is_oliva_default`, no state name compared): every
+  absent slot, plus the backend when it is not Oliva's default; `env init`, `env init --staging` and `env check`
+  (with it the tracked-file scan, the by-value secrets and the staging checks, which read the same rows) use it.
+  `env check` says once per absent slot, in the full report only, which variables it leaves (`queue  absent: its
+  variables are not read nor generated (RABBITMQ_USER RABBITMQ_PASSWORD RABBITMQ_DSN)`); no key pair and no
+  `secrets/jwt`(`-staging`) with the backend absent (R15). `.env.example` unchanged.
+  **Not as designed (found by reading, then run):** realtime absent under Oliva's default backend keeps its Mercure
+  keys demanded. That backend signs Mercure tokens with `MERCURE_JWT_SECRET` hub or not, and its entrypoint refuses
+  a placeholder in production: the runbook's "realtime absent → no Mercure key generated" would have made a
+  default-backend app without a hub refuse to start in production. The test runs the entrypoint itself (rc 1, "is a
+  placeholder"). Under a backend that is absent or not the default, realtime's rows are skipped as designed.
+  **Found while proving it:** with the backend absent no row of Oliva's manifest is left, and a `while read` on an
+  empty here-string reads one empty line: `env check` crashed (`REPLACED: bad array subscript`). The eleven row
+  loops of `env.sh`/`env-check.sh` now skip an empty row. A first version discarded the reader's error
+  (`2>/dev/null`) and compared a state's name: `tests/slot-state.sh` (A2's scan) was red; rewritten.
+  **Proof:** `tests/env-absent.sh` (27, about a minute, CI `compose-ends`), every profile on (a slot present but
+  off is silent, as before: the skip must hold with the profile on): control with every slot (secrets and both pairs
+  generated, green on dev/prod/staging, 💥 a placeholder `RABBITMQ_PASSWORD` red); queue absent (not generated,
+  green with the template's placeholder, said once, a deploy's quiet run says nothing); realtime absent (keys kept,
+  💥 a placeholder red, 💥 the entrypoint refuses it); backend absent with its slots (none generated, no key
+  directory, green with `GATEWAY_BACKEND_UPSTREAM` unset (R7) and with an external API); frontend absent (the skip
+  is exactly `frontend`, 💥 a placeholder `APP_SECRET` with the backend present stays red). Product mutations, each
+  alone: the skip widened to the backend → 11 red; absent slots not skipped → 8; realtime's exception gone → 3;
+  the key pair made with no backend → 1; one loop's empty-row guard gone → 3 (the crash); `env init` on the old
+  skip → 3; the absent line not printed → 4.
