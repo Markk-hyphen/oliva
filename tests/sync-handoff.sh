@@ -157,6 +157,25 @@ for sig in INT TERM; do
   check "SIG$sig while merging (destination's engine): stopped, no temp dir" '[[ "$(rc "$d")" =~ ^(130|143)$ ]] && traced 1.14.3 && no_tmp_left'
 done
 
+echo "── X48 a ref this app does not have stops the sync, it never reads as \"nothing to bring\""
+# v8.8.8 is tagged upstream after the app was born (its clone would bring it). The sync fetches
+# `oliva-upstream release`, an explicit refspec with no destination: git follows no tag on it (measured,
+# git 2.43, OM11), so a version tag is never brought by the sync itself.
+d="$(born x48a)"; git -C "$UP" tag v8.8.8 release; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" v8.8.8
+check "control: the tag is upstream and not here" 'git -C "$UP" rev-parse -q --verify v8.8.8 >/dev/null && ! git -C "$d" rev-parse -q --verify v8.8.8 >/dev/null'
+cp "$d.sync.log" "$d.sync.first.log"
+check "💥 an upstream tag never fetched here: red (rc $(rc "$d"))" '[[ "$(rc "$d")" != 0 ]]'
+check "it names the one fetch that brings it" 'grep -qF "git fetch oliva-upstream tag v8.8.8 --no-tags" "$d.sync.log"'
+check "it never says \"nada para traer\"" '! grep -q "nada para traer" "$d.sync.log"'
+check "and the tag is still not here (the sync fetched release only)" '! git -C "$d" rev-parse -q --verify v8.8.8 >/dev/null'
+check "nothing changed: same HEAD, no sync branch, no temp dir" '[[ "$(git -C "$d" rev-parse HEAD)" == "$pre" && -z "$(git -C "$d" branch --list "chore/*")" ]] && no_tmp_left'
+( cd "$d" && git fetch -q oliva-upstream tag v8.8.8 --no-tags ); sync_to "$d" v8.8.8
+check "after the named fetch the same command syncs (rc 0, last step printed)" 'finished "$d"'
+d="$(born x48b)"; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" oliva-upstream/relase
+check "💥 a typo in the ref: red, named as not a commit, nothing changed" '[[ "$(rc "$d")" != 0 ]] && grep -q "is not a commit in this repository" "$d.sync.log" && [[ "$(git -C "$d" rev-parse HEAD)" == "$pre" && -z "$(git -C "$d" branch --list "chore/*")" ]]'
+d="$(born x48c)"; sync_to "$d" "$(git -C "$d" rev-parse HEAD)"
+check "control: a ref already merged still says \"nada para traer\", rc 0" '[[ "$(rc "$d")" == 0 ]] && grep -q "nada para traer" "$d.sync.log"'
+
 echo "── N3 the frozen part stays small"
 n="$(awk '/^sync_handoff\(\) \{/{f=1} f{n++} f&&/^\}/{print n; exit}' "$SRC/scripts/oliva/sync.sh")"
 check "sync_handoff is at most 30 lines ($n)" '[[ -n "$n" ]] && (( n <= 30 ))'
