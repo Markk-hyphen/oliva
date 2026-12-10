@@ -18,7 +18,7 @@ keeps honouring it on every sync.
 after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
 (the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
-with an executable test kind. Phase B done (B8: ledger). Next: OM11 (the three apps' copies across the hand-off), then the release split (OS11). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+with an executable test kind. Phase B and OM11 done (ledger). Next: the release split (OS11), and X48/X49 (found in OM11). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -1280,6 +1280,24 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   **End of phase B.** Phase B's steps B1–B8 done. Next, as the runbook orders: OM11, then the release split (OS11):
   whether 1.15.0 ships A+B (+F, which the guards and UPGRADING already name, +G) and the kind mechanism (C) goes to
   1.16.0.
+- **OM11 — the three apps across the hand-off** (2026-12-10). `cp -a` copies (with `.git`; renamed, so a new
+  project name and new volumes, #64; checked by `config`'s `name:` before anything ran; `origin` removed) of the three
+  apps, all on **1.14.0** (not 1.14.2 as this runbook assumed), against a simulated upstream: this branch with
+  `OLIVA_VERSION=1.15.0`, cut onto `release` by `release.sh`'s own `cut_release` (its audits skipped), tagged
+  `v1.15.0`. A baseline `verify` on each copy first; the criterion is no red the baseline did not have. Ports per #69,
+  `HOST_UID` the host's (#73). Script: the session's scratchpad `om11.sh`.
+  | app | baseline 1.14.0 | A: → v1.14.2 (own engine) → `sync.sh start` (handed off to 1.15.0) | B: `sync.sh start` straight from 1.14.0 (N14) |
+  |---|---|---|---|
+  | first app | green (22 PASS) | both merges clean; hand-off announced; `compose.state.yml` rendered and committed, `compose_layout=1.15.0`, the 1.14.0 files gone, tree clean; verify identical to the baseline (+ `states`) | merge clean, no state file, layout 1.14.0; verify red, `compose-layout` first naming `./oliva init --adopt` (R11 holds); after it: identical to the baseline |
+  | crypto-pulse | red `env` only (X44, its API keys), `OLIVA_VERIFY_SKIP=schema` as it runs | the same as the first app; verify red `env` only, as the baseline | the same; after `init --adopt`: red `env` only, as the baseline |
+  | the third app | green | the same as the first app; verify green | the same; after `init --adopt`: green |
+  No conflict anywhere; nothing left running (0 containers, 0 volumes of the copies); the three real apps untouched
+  (clean trees, 1.14.0, same HEADs). **Found:** (1) **X48** (silent): the first run's syncs all said "nada para traer"
+  with rc 0 and merged nothing: the copies had never fetched the tag `v1.14.2`, and `sync.sh start <ref>` reads an
+  unknown ref as "up to date" (`(( $(git rev-list --count HEAD..ref) > 0 ))` on an empty count); the same line is in
+  the current engine. The script now fetches the tags and checks that `OLIVA_VERSION` moved. (2) **X49** (loud,
+  noisy): path B's verify shows 14 red steps, the fix named first but followed by a cascade (`php-version` even
+  advises a `--force-recreate` that fixes nothing). Both recorded in the friction log and continued, per the rule.
   **For B7:** `sync.sh locks` regenerates `frontend/yarn.lock` when Oliva's side has one (`git cat-file -e
   "$theirs:frontend/yarn.lock"`), so with the frontend absent it would call `run_yarn` (now refused, loudly): the slot
   rule must keep the frontend's lock out, and `locks` skip it.
