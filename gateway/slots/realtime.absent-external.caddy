@@ -1,0 +1,6 @@
+# Oliva's file (gateway/slots/, imported by gateway/Caddyfile): the realtime slot absent, its knob set: its routes go where the knob points (an API elsewhere).
+# The state comes from the compose files: compose/realtime/base.yml sets OLIVA_GATEWAY_REALTIME=present while the slot is
+# loaded; the gateway's level files add the -external suffix when its knob (GATEWAY_REALTIME_UPSTREAM, STAGING_ in staging) is set.
+    handle /.well-known/mercure* {
+        reverse_proxy {$GATEWAY_REALTIME_UPSTREAM:realtime:80}
+    }

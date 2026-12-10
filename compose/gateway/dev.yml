@@ -14,7 +14,7 @@ services:
     ports:
       - "${GATEWAY_PORT:-80}:80"
     volumes:
-      # Editable in dev: a Caddyfile tweak or a new app.d/*.caddy surfaces on
+      # Editable in dev: a Caddyfile tweak, a slot snippet or a new app.d/*.caddy surfaces on
       # `docker compose restart gateway` without a rebuild.
       - type: bind
         source: ./gateway/Caddyfile
@@ -24,6 +24,11 @@ services:
       - type: bind
         source: ./gateway/app.d
         target: /etc/caddy/app.d
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./gateway/slots
+        target: /etc/caddy/slots
         read_only: true
         bind: { create_host_path: false }
     environment:

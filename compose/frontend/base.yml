@@ -19,3 +19,9 @@ services:
     # otherwise the whole stack would be marked unhealthy on a single bad upstream.
     networks:
       - app_network
+
+  # The gateway learns from here that this slot is present (gateway/Caddyfile, gateway/slots/): set by this
+  # file only, so it follows what loads the slot. Never set elsewhere: the layer guard refuses it.
+  gateway:
+    environment:
+      OLIVA_GATEWAY_FRONTEND: present

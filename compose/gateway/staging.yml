@@ -37,3 +37,9 @@ services:
       GATEWAY_BACKEND_UPSTREAM: ${STAGING_GATEWAY_BACKEND_UPSTREAM:-backend:80}
       GATEWAY_REALTIME_UPSTREAM: ${STAGING_GATEWAY_REALTIME_UPSTREAM:-realtime:80}
       GATEWAY_FRONTEND_UPSTREAM: ${STAGING_GATEWAY_FRONTEND_UPSTREAM:-frontend:80}
+      # Staging's knobs decide the -external suffix too. Never a slot's presence here: this file loads after
+      # the slots' base files, and `absent` set here would hide a present backend (R3: /api 404 while
+      # `up --wait` passes on the backend's own healthcheck).
+      OLIVA_GATEWAY_BACKEND_EXTERNAL: ${STAGING_GATEWAY_BACKEND_UPSTREAM:+-external}
+      OLIVA_GATEWAY_REALTIME_EXTERNAL: ${STAGING_GATEWAY_REALTIME_UPSTREAM:+-external}
+      OLIVA_GATEWAY_FRONTEND_EXTERNAL: ${STAGING_GATEWAY_FRONTEND_UPSTREAM:+-external}

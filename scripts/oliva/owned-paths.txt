@@ -22,11 +22,12 @@ backend/Dockerfile
 backend/frankenphp/
 frontend/Dockerfile
 frontend/Caddyfile
-# Gateway: own the Dockerfile and Caddyfile (one line each, not `gateway/`).
+# Gateway: own the Dockerfile, the Caddyfile and the slot snippets (not `gateway/` whole).
 # gateway/app.d/ stays the app's: per-app route snippets live there, and sync.sh
 # must not treat them as drift.
 gateway/Dockerfile
 gateway/Caddyfile
+gateway/slots/
 # Realtime hub: all three files are Oliva's (the app configures it through env vars and the
 # `realtime` profile, not by editing these).
 realtime/Dockerfile

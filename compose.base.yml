@@ -25,6 +25,11 @@ services:
       GATEWAY_BACKEND_UPSTREAM: ${GATEWAY_BACKEND_UPSTREAM:-backend:80}
       GATEWAY_REALTIME_UPSTREAM: ${GATEWAY_REALTIME_UPSTREAM:-realtime:80}
       GATEWAY_FRONTEND_UPSTREAM: ${GATEWAY_FRONTEND_UPSTREAM:-frontend:80}
+      # `-external` while a knob points elsewhere: gateway/slots/<slot>.<state>-external.caddy proxies there,
+      # the slot present or absent. Its presence is not set here: each slot's compose/<slot>/base.yml sets it.
+      OLIVA_GATEWAY_BACKEND_EXTERNAL: ${GATEWAY_BACKEND_UPSTREAM:+-external}
+      OLIVA_GATEWAY_REALTIME_EXTERNAL: ${GATEWAY_REALTIME_UPSTREAM:+-external}
+      OLIVA_GATEWAY_FRONTEND_EXTERNAL: ${GATEWAY_FRONTEND_UPSTREAM:+-external}
     networks:
       - app_network
 
