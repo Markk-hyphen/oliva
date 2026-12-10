@@ -17,7 +17,9 @@
 #   backend_can <capability>        → 0 yes, 1 no, 2 not declared yet (a custom card's `pending`)
 #   oliva_state_runs <slot> <state> → 0 when this tree runs the state (not a `pending` line of the data)
 #   oliva_states_check              → the marker, then the combination rules C1–C7 (C8 is a birth flag, init's;
-#                                     C9, C10 are oliva_marker_check's): 0 valid (notices on stderr), 1 refused
+#                                     C9, C10 are oliva_marker_check's): 0 valid (notices on stderr), 1 refused.
+#                                     OLIVA_STATES_FIX=flags phrases each fix as init's flags (birth, B6)
+#   oliva_absent_paths <slot>       → the patterns an absent slot takes with it (slot-absent-paths.txt), one per line
 #
 # Errors print the reason and return 1 (capabilities: 2) from every function; callers never discard them
 # (A2's grep test), and every tool runs oliva_marker_check first and stops on it, so a capability's 2 is
@@ -25,6 +27,7 @@
 OLIVA_SLOT_MARKER="${OLIVA_SLOT_MARKER:-.oliva-app}"
 OLIVA_SLOT_STATES="${OLIVA_SLOT_STATES:-scripts/oliva/slot-states.txt}"
 OLIVA_KINDS_DIR="${OLIVA_KINDS_DIR:-scripts/oliva/kinds}"
+OLIVA_SLOT_ABSENT_PATHS="${OLIVA_SLOT_ABSENT_PATHS:-scripts/oliva/slot-absent-paths.txt}"
 # Keys of the marker that are not slots: the app's identity and the compose layout it crossed to.
 OLIVA_MARKER_KEYS="name born_on adopted_on date compose_layout"
 
@@ -149,6 +152,19 @@ backend_can() {
   esac
 }
 
+# oliva_absent_paths <slot> → its patterns; 1 (said) when the data is unreadable or names none for a slot that has
+# files of its own (only the gateway, never absent, has none): an empty answer would remove nothing, silently.
+oliva_absent_paths() {
+  local f out; f="$(_ss_data "$OLIVA_SLOT_ABSENT_PATHS")"
+  [[ -r "$f" ]] || { _ss_msg "$f is missing or unreadable: Oliva cannot tell what an absent $1 takes with it."; return 1; }
+  out="$(awk -v s="$1" '$1 == s && NF == 2 { print $2 }' "$f")"
+  [[ -n "$out" ]] || { _ss_msg "$f names nothing for the $1 slot."; return 1; }
+  echo "$out"
+}
+
+# _ss_fix <the fix in the marker's words> <the same in init's flags>: which one the caller asked for.
+_ss_fix() { if [[ "${OLIVA_STATES_FIX:-}" == flags ]]; then echo "$2"; else echo "$1"; fi; }
+
 # oliva_state_runs <slot> <state> → 0 when this tree runs it; 1 when the data marks it `pending`.
 oliva_state_runs() {
   local f; f="$(_ss_data "$OLIVA_SLOT_STATES")"
@@ -190,24 +206,24 @@ oliva_states_check() {
   # States this tree knows but does not run yet.
   for s in "${order[@]}"; do
     oliva_state_runs "$s" "${S[$s]}" && continue
-    _ss_no "$s=${S[$s]}: this version of Oliva knows the state but does not run it yet: the stacks would still run Oliva's $s, silently → remove the line \`$s=${S[$s]}\` from $OLIVA_SLOT_MARKER."
+    _ss_no "$s=${S[$s]}: this version of Oliva knows the state but does not run it yet: the stacks would still run Oliva's $s, silently → $(_ss_fix "remove the line \`$s=${S[$s]}\` from $OLIVA_SLOT_MARKER" "leave out --$s=${S[$s]}")."
   done
   (( errs )) && return 1
 
   b="${S[backend]}"
   # C1
-  [[ "${S[gateway]}" == absent ]] && _ss_no "gateway=absent: every request enters through the gateway, it cannot be left out → remove the line \`gateway=absent\` from $OLIVA_SLOT_MARKER."
+  [[ "${S[gateway]}" == absent ]] && _ss_no "gateway=absent: every request enters through the gateway, it cannot be left out → $(_ss_fix "remove the line \`gateway=absent\` from $OLIVA_SLOT_MARKER" "leave out --gateway=absent")."
   # C2
-  [[ "$b" == absent && "${S[frontend]}" == absent ]] && _ss_no "backend and frontend are both absent: nothing would answer behind the gateway → keep one of them (remove its \`=absent\` line from $OLIVA_SLOT_MARKER)."
+  [[ "$b" == absent && "${S[frontend]}" == absent ]] && _ss_no "backend and frontend are both absent: nothing would answer behind the gateway → $(_ss_fix "keep one of them (remove its \`=absent\` line from $OLIVA_SLOT_MARKER)" "keep one of them (leave out --backend=absent or --frontend=absent)")."
   if [[ "$b" == absent ]]; then
     # C3
     for s in database queue realtime scheduler; do [[ "${S[$s]}" != absent ]] && tied+=("$s"); done
-    (( ${#tied[@]} )) && _ss_no "backend is absent, but ${tied[*]} $( (( ${#tied[@]} > 1 )) && echo are || echo is) present: they serve the backend and nothing would use them → add $(printf '%s=absent ' "${tied[@]}")to $OLIVA_SLOT_MARKER, or give the app a backend."
+    (( ${#tied[@]} )) && _ss_no "backend is absent, but ${tied[*]} $( (( ${#tied[@]} > 1 )) && echo are || echo is) present: they serve the backend and nothing would use them → $(_ss_fix "add $(printf '%s=absent ' "${tied[@]}")to $OLIVA_SLOT_MARKER, or give the app a backend" "add $(printf -- '--%s=absent ' "${tied[@]}")or give the app a backend (leave out --backend=absent)")."
   else
     # C4
     if [[ "${S[database]}" == absent ]]; then
       rc=0; backend_can needs-database || rc=$?
-      (( rc != 1 )) && { c4=1; _ss_no "database is absent, but the backend ($b) needs one ($(_ss_evidence needs-database)) → remove \`database=absent\` from $OLIVA_SLOT_MARKER."; }
+      (( rc != 1 )) && { c4=1; _ss_no "database is absent, but the backend ($b) needs one ($(_ss_evidence needs-database)) → $(_ss_fix "remove \`database=absent\` from $OLIVA_SLOT_MARKER" "leave out --database=absent")."; }
     fi
     # C5, C7: a present slot the backend does not use.
     local cap slot card
@@ -217,7 +233,7 @@ oliva_states_check() {
       rc=0; backend_can "$cap" || rc=$?
       (( rc == 1 )) || continue     # yes, or a card's `pending` (the card guard asks for the answer)
       if oliva_state_runs "$slot" absent; then
-        _ss_no "$slot is present, but the backend ($b) does not use it ($(_ss_evidence "$cap")) → add \`$slot=absent\` to $OLIVA_SLOT_MARKER$([[ "$b" == custom ]] && echo ", or answer '$card: yes' in backend/CONTRACT.md if it does")."
+        _ss_no "$slot is present, but the backend ($b) does not use it ($(_ss_evidence "$cap")) → $(_ss_fix "add \`$slot=absent\` to $OLIVA_SLOT_MARKER" "add --$slot=absent")$([[ "$b" == custom ]] && echo ", or answer '$card: yes' in backend/CONTRACT.md if it does")."
       else
         _ss_note "$slot is present but the backend ($b) does not use it ($(_ss_evidence "$cap")): its services stay off while their profile is; \`$slot=absent\` is not run by this version of Oliva yet."
       fi
@@ -225,7 +241,7 @@ oliva_states_check() {
     # C6
     if (( ! c4 )) && [[ "${S[realtime]}" != absent && "${S[database]}" == absent ]]; then
       rc=0; backend_can publishes-through-database || rc=$?
-      (( rc != 1 )) && _ss_no "realtime is present and the backend ($b) sends its updates through a database table, but database is absent → remove \`database=absent\`, or add \`realtime=absent\` to $OLIVA_SLOT_MARKER."
+      (( rc != 1 )) && _ss_no "realtime is present and the backend ($b) sends its updates through a database table, but database is absent → $(_ss_fix "remove \`database=absent\`, or add \`realtime=absent\` to $OLIVA_SLOT_MARKER" "leave out --database=absent, or add --realtime=absent")."
     fi
   fi
   unset -f _ss_no _ss_note

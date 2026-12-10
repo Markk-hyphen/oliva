@@ -4,7 +4,7 @@
 #
 #   git clone -b release https://github.com/Markk-hyphen/oliva.git my-app
 #   cd my-app
-#   ./oliva init "My App" [--origin <url>] [--demo] [--backend=default|custom]
+#   ./oliva init "My App" [--origin <url>] [--demo] [--<slot>=<state>]…
 #
 # It gives the app its identity and nothing else: remotes, its own README.md,
 # AGENTS.md, agent-commits.md and docs/concepts.md (from scripts/oliva/templates/),
@@ -16,6 +16,16 @@
 #                      one-stage Dockerfile to fill and the contract card, backend/CONTRACT.md.
 #                      backend/ is the app's from then on; no sync writes there. Not with --demo
 #                      (the demo publishes from the default backend). --backend=default is a no-op.
+#
+#   --<slot>=absent    the app is born without that slot (scaffolding B6): backend, frontend, database, queue,
+#                      realtime, scheduler (never the gateway). Its files are left out (scripts/oliva/slot-absent-
+#                      paths.txt), its services are never defined, its variables never generated. Checked before
+#                      anything is written: a combination that cannot run (no backend with a database present,
+#                      backend and frontend both absent, …) is refused, naming the flag to change.
+#   --queue=default, --realtime=default, --scheduler=default
+#                      ask for that opt-in slot: its profile is turned on in .env (queues; realtime, plus
+#                      realtime-relay under the default backend; cron). Without the flag the slot is present and
+#                      off, as before.
 #
 #   ./oliva init --adopt ["Name"] [--backend=custom]
 #
@@ -45,26 +55,50 @@ require_repo_root
 
 TPL="scripts/oliva/templates"
 GUIDE_IMPORT="@docs/oliva/agent-guide.md"
-name="" origin="" demo=0 adopt=0 backend=default
+name="" origin="" demo=0 adopt=0
+# The slots, from the data (scripts/oliva/slot-states.txt): one flag each, --<slot>=<state> (or --<slot> <state>).
+SLOTS="$(_ss_slots | awk '{ print $1 }')" || die "cannot read the slots Oliva knows (above)."
+declare -A REQ=()
+slot_flag() {   # slot_flag <--slot> <state>
+  local k="${1#--}"
+  grep -qx -- "$k" <<< "$SLOTS" || die "unknown option: $1 (see ./oliva init --help)"
+  [[ -n "$2" && "$2" != -* ]] || die "$1 needs a state: $1=<state> ($(awk -v s="$k" '$1 == s { $1 = ""; sub(/^ /, ""); gsub(/ kind/, ""); gsub(/ /, ", "); print }' <<< "$(_ss_slots)"))"
+  [[ -z "${REQ[$k]:-}" ]] || die "$1 given twice"
+  REQ[$k]="$2"
+}
 while (( $# )); do
   case "$1" in
-    --backend=*) backend="${1#--backend=}"; shift ;;
-    --backend)   backend="${2:-}"; shift 2 ;;
     --origin) origin="${2:-}"; [[ -n "$origin" ]] || die "--origin needs a URL"; shift 2 ;;
     --demo)   demo=1; shift ;;
     --adopt)  adopt=1; shift ;;
     -h|--help) sed -n '3,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
+    --*=*)    slot_flag "${1%%=*}" "${1#*=}"; shift ;;
+    --*)      slot_flag "$1" "${2:-}"; shift 2 ;;
     -*)       die "unknown option: $1 (see ./oliva init --help)" ;;
     *)        [[ -z "$name" ]] || die "one name only (quote it if it has spaces)"; name="$1"; shift ;;
   esac
 done
 
+backend="${REQ[backend]:-default}"
+if (( adopt )); then
+  # --adopt declares what an app already is; a slot changes after birth with ./oliva slot (phase F), not here.
+  for k in "${!REQ[@]}"; do
+    [[ "$k" == backend && ( "${REQ[$k]}" == custom || "${REQ[$k]}" == default ) ]] && continue
+    die "--$k=${REQ[$k]} is a birth flag: with --adopt only --backend=custom (declaring a backend you already replaced)."
+  done
+fi
 case "$backend" in
-  default|custom) ;;
-  *) die "--backend=$backend: Oliva knows --backend=default (the default backend, Symfony on FrankenPHP) and --backend=custom (your own, honouring docs/oliva/backend-contract.md)." ;;
+  default|custom|absent) ;;
+  *) die "--backend=$backend: Oliva knows --backend=default (the default backend, Symfony on FrankenPHP), --backend=custom (your own, honouring docs/oliva/backend-contract.md) and --backend=absent (no backend: a frontend-only app)." ;;
 esac
 if [[ "$backend" == custom ]] && (( demo )); then
   die "--demo and --backend=custom do not go together: the demo publishes its live canvas from the default backend's PHP (LiveController), which a custom backend does not have. Leave out --demo."
+fi
+# C8: the demo publishes from the default backend's PHP to the hub and shows it in the default frontend.
+if (( demo )); then
+  [[ "$backend" == absent ]] && die "--demo and --backend=absent do not go together: the demo's live canvas is published by the default backend. Leave out --demo."
+  [[ "${REQ[frontend]:-default}" == default ]] || die "--demo and --frontend=${REQ[frontend]} do not go together: the demo's canvas lives in the default frontend. Leave out --demo."
+  [[ "${REQ[realtime]:-default}" == absent ]] && die "--demo and --realtime=absent do not go together: the demo publishes through the realtime hub. Leave out --demo."
 fi
 [[ -d "$TPL" ]] || die "$TPL is missing: this checkout is older than Oliva 1.7.0. Sync first."
 
@@ -328,6 +362,25 @@ has_upstream && [[ -f README.md ]] \
   && die "this looks like an existing app (it has a README.md and the '$OLIVA_REMOTE' remote). Use: ./oliva init --adopt"
 require_clean_tree
 
+# The slots asked for, checked as the marker will say them, before anything is written (B6): a refusal leaves the
+# clone exactly as it was (remotes, branch, files, no .env). Fixes are named as flags (OLIVA_STATES_FIX=flags).
+# A custom backend answers from its card: the template's (every clause pending), since the card is not written yet.
+check_birth_states() {
+  local dir root card="" k rc=0
+  # The marker is written as "your flags" in a directory of its own, so a message names it so (not a temp path);
+  # Oliva's data is still read from this tree (OLIVA_DATA_ROOT).
+  dir="$(mktemp -d)"; root="$PWD"
+  for k in "${!REQ[@]}"; do [[ "${REQ[$k]}" == default ]] || echo "$k=${REQ[$k]}"; done > "$dir/your flags"
+  if [[ "$backend" == custom ]]; then card="$dir/CONTRACT.md"; render "$TPL/backend-custom/CONTRACT.md.tpl" "$card"; fi
+  # shellcheck disable=SC2034  # read by oliva_states_check, a function of this same subshell
+  ( cd "$dir" && OLIVA_DATA_ROOT="$root" OLIVA_SLOT_MARKER="your flags" OLIVA_STATES_FIX=flags OLIVA_CARD="${card:-$OLIVA_CARD}" \
+      && oliva_states_check ) || rc=1
+  rm -rf -- "$dir"
+  return "$rc"
+}
+check_birth_states || die "nothing was written: change the flags named above and run ./oliva init again."
+ABSENT=(); for k in $SLOTS; do [[ "${REQ[$k]:-}" == absent ]] && ABSENT+=("$k"); done
+
 # remotes: where the clone came from is Oliva, not the app's home
 if ! has_upstream; then
   git remote get-url origin >/dev/null 2>&1 || die "no 'origin' remote: clone Oliva's release branch first."
@@ -356,6 +409,7 @@ if (( demo )); then
 else
   info "demo removed (keep it next time with --demo)"
   rm -f backend/src/Controller/LiveController.php frontend/src/js/live.js
+  # N12 holds by order: an absent frontend takes frontend/ with it further down, after this render.
   render "$TPL/frontend/index.html.tpl" frontend/index.html
   render "$TPL/frontend/main.js.tpl" frontend/src/main.js
   render "$TPL/frontend/style.css.tpl" frontend/src/style.css
@@ -378,13 +432,48 @@ if [[ "$backend" == custom ]]; then
   echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend  compose/backend/dev{,.queue,.scheduler}.yml"
 fi
 
+# Each absent slot takes its files with it (scripts/oliva/slot-absent-paths.txt): after the custom backend's files, so
+# a custom backend's dev.queue.yml goes with an absent queue. The commit below stages the deletions.
+if (( ${#ABSENT[@]} )); then
+  info "absent: ${ABSENT[*]} (left out)"
+  for k in "${ABSENT[@]}"; do
+    pats="$(oliva_absent_paths "$k")" || die "cannot tell what an absent $k takes with it (above): nothing was committed; git reset --hard && git clean -fd undoes this run."
+    gone=()
+    shopt -s nullglob
+    while read -r pat; do
+      # shellcheck disable=SC2086  # the pattern is a glob on purpose (no spaces in the data)
+      for p in $pat; do [[ -e "$p" || -L "$p" ]] || continue; gone+=("$p"); rm -rf -- "$p"; done
+    done <<< "$pats"
+    shopt -u nullglob
+    echo "   $k: ${gone[*]:-nothing to remove}"
+  done
+  # The README's table and commands name services this app does not have.
+  awk -v nb="$([[ " ${ABSENT[*]} " == *" backend "* ]] && echo 1)" -v nr="$([[ " ${ABSENT[*]} " == *" realtime "* ]] && echo 1)" \
+      -v nd="$([[ " ${ABSENT[*]} " == *" database "* ]] && echo 1)" '
+    nb && (/^\| Backend \|/ || /bin\/console make:/ || /the migrate service applies it/) { next }
+    nr && /^\| Mercure hub \|/ { next }
+    nd && /^\| Database \|/ { next }
+    { print }' README.md > README.md.tmp && mv README.md.tmp README.md
+fi
+
 write_marker born_on
-if [[ "$backend" == custom ]]; then oliva_marker_set backend custom || die "could not write $OLIVA_APP_MARKER (above)."; fi
+for k in $SLOTS; do
+  [[ -n "${REQ[$k]:-}" && "${REQ[$k]}" != default ]] || continue
+  oliva_marker_set "$k" "${REQ[$k]}" || die "could not write $OLIVA_APP_MARKER (above)."
+done
 oliva_marker_set compose_layout "$OLIVA_COMPOSE_LAYOUT" || die "could not write $OLIVA_APP_MARKER (above)."
 oliva_render_state || die "could not render compose.state.yml (above)."   # this app's dev list, from its marker
 [[ -f .env ]] || scripts/oliva/env.sh init
-# With --demo, enable the realtime profiles in .env (gitignored) so the live canvas works: each one
-# that is missing is added (the hub, and the relay that delivers what the demo dispatches).
+# The profiles to turn on in .env (gitignored): the demo's (the hub, and the relay that delivers what it dispatches),
+# and each opt-in slot asked for by its flag (--queue=default …, B6). Without a flag a present slot stays off.
+asked=()
+[[ "${REQ[queue]:-}" == default ]] && { demo_profiles="${demo_profiles:-} queues"; asked+=(--queue=default); }
+if [[ "${REQ[realtime]:-}" == default ]]; then
+  demo_profiles="${demo_profiles:-} realtime"; asked+=(--realtime=default)
+  # The default backend publishes through the bus: the relay delivers to the hub. A custom one posts to it itself.
+  [[ "$backend" == default ]] && demo_profiles+=" realtime-relay"
+fi
+[[ "${REQ[scheduler]:-}" == default ]] && { demo_profiles="${demo_profiles:-} cron"; asked+=(--scheduler=default); }
 if [[ -n "${demo_profiles:-}" ]] && [[ -f .env ]]; then
   for prof in $demo_profiles; do
     current="$(sed -n 's/^COMPOSE_PROFILES=//p' .env | sed -n '$p')"
@@ -395,7 +484,7 @@ if [[ -n "${demo_profiles:-}" ]] && [[ -f .env ]]; then
       printf 'COMPOSE_PROFILES=%s\n' "$prof" >> .env
     fi
   done
-  info "realtime profiles enabled in .env: $(sed -n 's/^COMPOSE_PROFILES=//p' .env) (the demo publishes through Mercure)"
+  info "profiles enabled in .env: $(sed -n 's/^COMPOSE_PROFILES=//p' .env) ($( (( demo )) && echo "the demo publishes through Mercure")$( (( demo )) && (( ${#asked[@]} )) && echo "; ")$( (( ${#asked[@]} )) && echo "asked with ${asked[*]}"))"
 fi
 git add -A
 git commit -q -m "init: $name on Oliva $(local_oliva_version)"

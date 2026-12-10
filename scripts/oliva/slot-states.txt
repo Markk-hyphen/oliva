@@ -21,9 +21,5 @@ slot realtime default absent
 slot scheduler default absent
 slot gateway default
 default backend needs-database supports-queue supports-realtime supports-scheduler publishes-through-database
-pending backend absent
-pending frontend custom absent
-pending database absent
-pending queue absent
-pending realtime absent
-pending scheduler absent
+# absent runs for every slot since scaffolding B6 (born with ./oliva init --<slot>=absent); a custom frontend not yet.
+pending frontend custom

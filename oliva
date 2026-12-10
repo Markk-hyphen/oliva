@@ -20,7 +20,7 @@ usage() {
 Uso: oliva <comando> [args...]
 
 Framework:
-  init "<name>" [--origin <url>] [--demo] [--backend=custom]  scripts/oliva/init.sh (the birth of an app, in a clone of `release`)
+  init "<name>" [--origin <url>] [--demo] [--<slot>=<state>]…  scripts/oliva/init.sh (the birth of an app, in a clone of `release`; --help)
   init --adopt                                 the same for an app that already exists; after a sync that brings a new compose
                                                layout (1.14.0), it also carries the app's compose edits there, proven
   deps <due|report|update|audit|scan-images>   scripts/oliva/deps.sh
