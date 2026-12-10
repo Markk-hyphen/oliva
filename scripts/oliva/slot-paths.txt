@@ -20,3 +20,6 @@ backend compose/backend/dev.yml
 backend compose/backend/dev.queue.yml
 backend compose/backend/dev.scheduler.yml
 backend compose/backend/dev.scheduler+database.yml
+# .env.backend (scaffolding B7, R4): read only by the backend's services; a custom backend's init renders its own, and
+# every Oliva change to it (FrankenPHP defaults) was a conflict inviting PHP variables into another runtime.
+backend .env.backend

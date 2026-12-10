@@ -117,6 +117,11 @@ apply_identity_rule() {
 # (epic, M1): 5 conflicts on a patch release, and a NEW Oliva file landing in the app's backend/
 # with no conflict at all. The list is read from the version being merged (a path Oliva hands to
 # a slot from now on is honoured at once), falling back to this checkout's.
+#
+# Since scaffolding B7 the same rule keeps an ABSENT slot absent: its paths (scripts/oliva/slot-absent-paths.txt,
+# globs, read as git pathspecs) go back to the pre-merge tree too, which for an absent slot is "not there". A file
+# Oliva adds or changes there never lands (a modify/delete conflict is resolved as deleted, said), so a sync never
+# turns the compose-layout guard red (R13). A pre-1.15.0 ref has no absent list: this checkout's is read.
 SLOT_REF=""
 slot_paths_custom() {   # <slot>\t<path>, for every slot this app replaced
   local slot path
@@ -135,26 +140,50 @@ in_custom_slot() {      # in_custom_slot <file> → 0 when a replaced slot owns 
   done < <(slot_paths_custom)
   return 1
 }
+slot_paths_absent() {   # <slot>\t<pattern>, for every slot this app left out
+  local slot pat gone
+  # The absent slots, read once; the reader's error is printed (cmd_start checked the marker before the merge).
+  gone=" $(oliva_states | sed -n 's/=absent$//p' | tr '\n' ' ') "
+  [[ "$gone" == "  " ]] && return 0
+  while read -r slot pat; do
+    [[ -z "$slot" || "$slot" == \#* || -z "$pat" ]] && continue
+    [[ "$gone" == *" $slot "* ]] && printf '%s\t%s\n' "$slot" "$pat"
+  done < <( { [[ -n "$SLOT_REF" ]] && git show "$SLOT_REF:$OLIVA_SLOT_ABSENT_PATHS" 2>/dev/null; } || cat "$(oliva_data_file "$OLIVA_SLOT_ABSENT_PATHS")" 2>/dev/null)
+  return 0
+}
+in_absent_slot() {      # in_absent_slot <file> → 0 when an absent slot's pattern covers it
+  local slot pat
+  while IFS=$'\t' read -r slot pat; do
+    # shellcheck disable=SC2053  # the pattern is a glob on purpose
+    [[ "$1" == $pat || "$1" == $pat/* ]] && return 0
+  done < <(slot_paths_absent)
+  return 1
+}
+in_kept_slot() { in_custom_slot "$1" || in_absent_slot "$1"; }   # a path the sync leaves as the app has it
 apply_slot_rule() {
-  local pre="$1" ref="$2" base slot path f added changed shown=0 rows
+  local pre="$1" ref="$2" base slot path f added changed shown=0 rows absent ashown=0
   SLOT_REF="$ref"
   oliva_marker_check || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
   rows="$(slot_paths_custom)"
-  [[ -n "$rows" ]] || return 0
+  absent="$(slot_paths_absent)"
+  # An absent slot with no pattern would keep nothing, silently: the data must name each one.
+  for slot in $(oliva_states | sed -n 's/=absent$//p'); do
+    grep -q "^$slot"$'\t' <<< "$absent" || die "scripts/oliva/slot-absent-paths.txt names nothing for the absent $slot: the sync cannot keep it absent. Nothing was committed; git merge --abort undoes the merge."
+  done
+  [[ -n "$rows" || -n "$absent" ]] || return 0
   base="$(git merge-base "$pre" "$ref")"
   while IFS=$'\t' read -r slot path; do
+    [[ -n "$slot" ]] || continue
     changed="$(git diff --name-status "$base" "$ref" -- "$path")"
-    # Remove from the work tree ONLY what the merge brought and the app did not have: the index
-    # after the merge minus the pre-merge tree. Never `git ls-files --others`: it lists ignored
-    # files too, and a local .env under the slot would go.
-    added="$(comm -13 <(git ls-tree -r --name-only "$pre" -- "$path" | sort) <(git ls-files -- "$path" | sort -u))"
-    git rm -rq --cached --ignore-unmatch -- "$path" >/dev/null
-    while IFS= read -r f; do
-      [[ -n "$f" ]] || continue
-      rm -f -- "$f"
-      rmdir -p --ignore-fail-on-non-empty -- "$(dirname -- "$f")" 2>/dev/null || true
-    done <<< "$added"
-    if git cat-file -e "$pre:${path%/}" 2>/dev/null; then git checkout -q "$pre" -- "$path"; fi
+    keep_as_pre "$pre" "$path"
+    [[ -n "$changed" ]] || continue
+    (( ashown )) || { echo; echo "── Absent slots: Oliva's files for them were NOT brought (the app left them out) ──"; ashown=1; }
+    echo "   [$slot=absent]  $path  ($(wc -l <<< "$changed") file(s) changed upstream, left out)"
+  done <<< "$absent"
+  [[ -n "$rows" ]] || return 0
+  while IFS=$'\t' read -r slot path; do
+    changed="$(git diff --name-status "$base" "$ref" -- "$path")"
+    keep_as_pre "$pre" "$path"
     if [[ -n "$changed" ]]; then
       (( shown )) || { echo; echo "── Replaced slots: these paths are this app's; Oliva's changes there were NOT applied ──"; shown=1; }
       echo "   [$slot=custom]  $path  ($(wc -l <<< "$changed") file(s) changed upstream):"
@@ -177,6 +206,22 @@ apply_slot_rule() {
     echo "   [moved out of a replaced slot]  $f  → taken from Oliva (this app never had it)"
   done < <(git diff --name-only --diff-filter=U)
   return 0
+}
+
+# keep_as_pre <pre> <pathspec>: the paths it covers go back exactly as they were in <pre>, existence included.
+# Removes from the work tree ONLY what the merge brought and the app did not have: the index after the merge
+# minus the pre-merge tree. Never `git ls-files --others`: it lists ignored files too, and a local .env under the
+# slot would go. A pathspec may be a glob (an absent slot's pattern): every file <pre> had under it is restored.
+keep_as_pre() {
+  local pre="$1" path="$2" added f
+  added="$(comm -13 <(git ls-tree -r --name-only "$pre" -- "$path" | sort) <(git ls-files -- "$path" | sort -u))"
+  git rm -rq --cached --ignore-unmatch -- "$path" >/dev/null
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    rm -f -- "$f"
+    rmdir -p --ignore-fail-on-non-empty -- "$(dirname -- "$f")" 2>/dev/null || true
+  done <<< "$added"
+  git ls-tree -r -z --name-only "$pre" -- "$path" | xargs -0 -r git checkout -q "$pre" --
 }
 
 upstream_version() { git show "${1:-$UP}:OLIVA_VERSION" 2>/dev/null || echo "0.0.0"; }
@@ -369,7 +414,7 @@ cmd_start() {
   OWNED_REF="$ref"
   # Solo cuenta si además difiere de Oliva: un cambio idéntico en los dos lados no es drift.
   while IFS= read -r f; do
-    ! in_custom_slot "$f" && is_owned "$f" && ! git diff --quiet "$fork_head" "$ref" -- "$f" && drift+=("$f")
+    ! in_kept_slot "$f" && is_owned "$f" && ! git diff --quiet "$fork_head" "$ref" -- "$f" && drift+=("$f")
   done < <(git diff --name-only "$base" "$fork_head")
   if (( ${#drift[@]} )); then
     echo
@@ -380,7 +425,7 @@ cmd_start() {
 
   local changed_manifests
   changed_manifests="$(git diff --name-only "$base" "$ref" -- backend/composer.json frontend/package.json backend/composer.lock frontend/yarn.lock \
-    | while IFS= read -r f; do in_custom_slot "$f" || echo "$f"; done | tr '\n' ' ')"
+    | while IFS= read -r f; do in_kept_slot "$f" || echo "$f"; done | tr '\n' ' ')"
   if [[ -n "$changed_manifests" ]]; then
     echo
     info "Oliva cambió dependencias ($changed_manifests) → corré scripts/oliva/sync.sh locks"
@@ -442,8 +487,9 @@ cmd_locks() {
   fi
   base="$(git merge-base "$ours" "$theirs")"
 
-  local php=1 bstate
+  local php=1 bstate fe=1
   bstate="$(oliva_state backend)" || die "fix .oliva-app first."
+  [[ "$(oliva_state frontend)" == absent ]] && fe=0
   slot_is_oliva_default backend || php=0
   for manifest in backend/composer.json frontend/package.json; do
     [[ -f "$manifest" ]] || continue
@@ -452,7 +498,9 @@ cmd_locks() {
   (( php )) && require_bounded_constraints
 
   # composer
-  if (( ! php )); then
+  if [[ "$bstate" == absent ]]; then
+    info "SKIP composer (backend absent)"
+  elif (( ! php )); then
     info "SKIP composer (backend=$bstate: not Oliva's PHP, its dependencies are its own)"
   elif ! git diff --quiet "$base" "$theirs" -- backend/composer.lock backend/composer.json \
      || grep -qE '^(<<<<<<<|>>>>>>>)' backend/composer.lock; then
@@ -473,7 +521,9 @@ cmd_locks() {
   fi
 
   # yarn
-  if [[ -f frontend/yarn.lock ]] || git cat-file -e "$theirs:frontend/yarn.lock" 2>/dev/null; then
+  if (( ! fe )); then
+    info "SKIP yarn (frontend absent)"
+  elif [[ -f frontend/yarn.lock ]] || git cat-file -e "$theirs:frontend/yarn.lock" 2>/dev/null; then
     if ! git diff --quiet "$base" "$theirs" -- frontend/yarn.lock frontend/package.json \
        || grep -qE '^(<<<<<<<|>>>>>>>)' frontend/yarn.lock 2>/dev/null; then
       info "yarn: regenerando frontend/yarn.lock contra el package.json del fork"
