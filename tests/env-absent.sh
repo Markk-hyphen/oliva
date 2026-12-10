@@ -65,7 +65,7 @@ check "RABBITMQ_PASSWORD not generated (the template's placeholder stays)" '[[ "
 check "the rest still generated (APP_SECRET, POSTGRES_PASSWORD, Mercure)" 'gen APP_SECRET && gen POSTGRES_PASSWORD && gen MERCURE_PUBLISHER_JWT_KEY'
 check "init names nothing of the queue" '! grep -q RABBITMQ "$WORK/init.out"'
 r="$(allok)"; check "env check green on dev, prod, staging with the placeholder ($r)" '[[ "$r" == ok ]]'
-chk -; check "said once: queue absent, its three variables" '[[ "$(grep -c "^   queue .*absent: its variables are not read nor generated (RABBITMQ_USER RABBITMQ_PASSWORD RABBITMQ_DSN)" "$WORK/check.out")" == 1 ]]'
+chk -; check "said once: queue absent, its three variables" '[[ "$(grep -c "^   queue .*absent: its variables are not read nor generated (RABBITMQ_USER RABBITMQ_PASSWORD RABBITMQ_DSN)$" "$WORK/check.out")" == 1 ]]'
 q="$( cd "$A" && source scripts/lib/slot-state.sh && source scripts/lib/env-check.sh && source scripts/lib/compose-files.sh \
        && oliva_compose prod && env_check quiet "${OLIVA_COMPOSE[@]}" 2>&1 )"; rc=$?
 check "a deploy's quiet run (env_check quiet, prod list): rc 0, no absent line (rc $rc)" '(( rc == 0 )) && ! grep -q "absent" <<< "$q"'
@@ -75,7 +75,8 @@ echo "── E3 realtime absent under Oliva's default backend: its keys still de
 fresh realtime
 check "the Mercure keys still generated" 'gen MERCURE_PUBLISHER_JWT_KEY && gen MERCURE_JWT_SECRET && gen MERCURE_JWT_SECRET .env.staging'
 r="$(allok)"; check "env check green ($r)" '[[ "$r" == ok ]]'
-chk -; check "said: absent, its keys still checked" 'says "absent, its keys still checked"'
+chk -; check "said once, as realtime's only line: absent, its keys still checked" \
+  '[[ "$(grep -c "^   realtime " "$WORK/check.out")" == 1 ]] && grep -qE "^   realtime +absent, its keys still checked" "$WORK/check.out"'
 sed -i 's/^MERCURE_JWT_SECRET=.*/MERCURE_JWT_SECRET=generate_with_openssl_rand_hex_32/' "$A/.env"
 chk --prod; rc=$?; check "💥 a placeholder MERCURE_JWT_SECRET with the hub absent → red (rc $rc)" '(( rc != 0 ))'
 # Why: the default backend's entrypoint refuses it in production, hub or not (the script itself, run here).

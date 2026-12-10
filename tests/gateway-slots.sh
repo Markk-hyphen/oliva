@@ -24,7 +24,10 @@ bad() { echo "   FAIL  $*"; FAILS=$((FAILS + 1)); }
 NET="gwslots-$$"; IMG="gwslots-$$:test"; A="$WORK/app"
 cleanup() {
   docker rm -f $(docker ps -aq --filter "label=gwslots=$NET") >/dev/null 2>&1
-  ( cd "$A" 2>/dev/null && docker compose -p "$NET-dev" down -v --remove-orphans >/dev/null 2>&1 )
+  # The dev stack, by its project's label: never through "$A" (on success $WORK is removed before this trap runs, and
+  # a `cd "$A" && compose down` then did nothing: every green run left its dev gateway up, on its host port).
+  docker rm -f $(docker ps -aq --filter "label=com.docker.compose.project=$NET-dev") >/dev/null 2>&1
+  docker network rm $(docker network ls -q --filter "label=com.docker.compose.project=$NET-dev") >/dev/null 2>&1
   docker network rm "$NET" >/dev/null 2>&1; docker image rm -f "$IMG" >/dev/null 2>&1
 }
 trap 'r=$?; cleanup; oliva_test_src_check "$r"' EXIT

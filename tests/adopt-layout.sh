@@ -242,7 +242,7 @@ check "💥 custom: the same edit in compose/gateway/dev.yml, red" '( cd "$c" &&
 
 echo "── A8 where the guard speaks"
 r="$(copy "$a" a8-red)"; touch "$r/docker-compose.override.yml"
-only_layout="$(grep -oE '^(step|step_default) +[a-z-]+' "$r/scripts/oliva/verify.sh" | awk '$2 != "compose-layout" { printf "%s ", $2 }')ci-build conformance mercure"
+only_layout="$(grep -oE '^(step|step_default) +[a-z-]+|^step_present +[a-z]+ +[a-z-]+' "$r/scripts/oliva/verify.sh" | awk '$NF != "compose-layout" { printf "%s ", $NF }')ci-build conformance mercure"
 out="$( cd "$r" && OLIVA_VERIFY_SKIP="$only_layout" scripts/oliva/verify.sh 2>&1 )"; rc=$?
 check "verify on a red app: step compose-layout FAILs, naming the file, rc 1" '[[ $rc == 1 ]] && grep -q "FAIL  compose-layout" <<< "$out" && grep -q "docker-compose.override.yml is a file of the layout" <<< "$out"'
 out="$( cd "$a" && OLIVA_VERIFY_SKIP="$only_layout" scripts/oliva/verify.sh 2>&1 )"; rc=$?

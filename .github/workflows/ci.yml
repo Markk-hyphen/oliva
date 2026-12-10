@@ -277,6 +277,25 @@ jobs:
           fi
           tests/custom-backend/ci.sh "$RUNNER_TEMP/control-app"
 
+  absent-slots:
+    # Scaffolding B4: three apps born from this checkout with slots left out (frontend only, API only, the
+    # default backend alone), each through the full `./oliva verify`, the guards that read a slot's state, and
+    # deployed in the shared-infra simulation. In an app this job finds no tests/ (Oliva's own) and says so.
+    name: Absent slots (verify, guards, deploys)
+    runs-on: ubuntu-latest
+    steps:
+      -
+        name: Checkout
+        uses: actions/checkout@v4
+      -
+        name: Three combination classes, live (tests/absent-live.sh)
+        run: |
+          if [ ! -f tests/absent-live.sh ]; then
+            echo "::notice::not Oliva's own repository (no tests/absent-live.sh): nothing to do"
+            exit 0
+          fi
+          tests/absent-live.sh "$RUNNER_TEMP/absent-live"
+
   app-layer:
     # The app's layer (phase D of E-backend-slot, OD9-5), end to end on every push: an app born from this
     # checkout with a service of its own in compose.app.yml (`pdf`: its own Dockerfile, a healthcheck, the
