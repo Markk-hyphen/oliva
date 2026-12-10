@@ -18,7 +18,7 @@ keeps honouring it on every sync.
 after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
 (the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
-with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** Next: X48, X49, then phase F. Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48 and X49 done (ledger). Next: phase F (`./oliva slot`). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -1299,6 +1299,21 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   the current engine. The script now fetches the tags and checks that `OLIVA_VERSION` moved. (2) **X49** (loud,
   noisy): path B's verify shows 14 red steps, the fix named first but followed by a cascade (`php-version` even
   advises a `--force-recreate` that fixes nothing). Both recorded in the friction log and continued, per the rule.
+- **X48 — a sync to a ref this repository does not have** (2026-12-10, `61b5fb9`, test `19cf3ef`). `require_ref` in
+  `cmd_start`, before the hand-off: a ref that is not a commit stops the sync, nothing changed; a version tag names
+  `git fetch oliva-upstream tag vX.Y.Z --no-tags`. Measured on the way: `git fetch <remote> release` (an explicit
+  refspec with no destination) follows no tag (git 2.43, reproduced on a `cp -a` copy of the first app), so the
+  sync never brings a version tag itself; the first version of the test created the tag before the app's clone and
+  passed for the wrong reason (caught: the log showed a full sync). `tests/sync-handoff.sh` X48: 9 assertions;
+  4 product mutations (no guard + the old line; no `require_ref`; no tag message; accepts anything), each seen with
+  a clean control. CI green, run 48657850322 (17 jobs).
+- **X49 — verify stops on a crossing left undone** (2026-12-10, CI green run 48661429394). `compose_layout_guard` sets `CL_STOP` for the layout
+  line, a missing `compose.state.yml` or `compose.app.yml`; `verify` stops right after the step, as after `states`.
+  `tests/verify-layout-stop.sh` (new, in CI): L1-L4 💥 stop before `env`, L5 an edited Oliva file is red and goes on,
+  L6 the born app, L7 a run without the step. 5 product mutations each seen with a clean control. The first
+  mutation run left a half-started stack (the mutant ran `up` on L3, :80 taken by another app's dev stack): removed,
+  and the test now runs on its own ports and removes each case's project by label. Regressions green:
+  compose-layout, adopt-layout, birth-slots, states-check, custom-guards.
   **For B7:** `sync.sh locks` regenerates `frontend/yarn.lock` when Oliva's side has one (`git cat-file -e
   "$theirs:frontend/yarn.lock"`), so with the frontend absent it would call `run_yarn` (now refused, loudly): the slot
   rule must keep the frontend's lock out, and `locks` skip it.
