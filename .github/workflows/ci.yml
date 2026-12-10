@@ -431,6 +431,10 @@ jobs:
         if: steps.own.outputs.yes == 'true'
         name: Compose by slot from the marker, identity with 1.14.2, absent combinations, the crossing (tests/compose-slots.sh)
         run: tests/compose-slots.sh "$RUNNER_TEMP/compose-slots"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The gateway by slot, every state on every stack, live (tests/gateway-slots.sh)
+        run: tests/gateway-slots.sh "$RUNNER_TEMP/gateway-slots"
 
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía

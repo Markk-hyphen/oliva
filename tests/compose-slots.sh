@@ -42,7 +42,7 @@ born() {
   fi
   ( cd "$d" && ./oliva init "Slots App" ${kind:+--backend=custom} >/dev/null 2>&1 ) || return 1
 }
-canon() { sed "s#$W/$1/#$W/APP/#g; s#$W/$1\"#$W/APP\"#g" | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True, indent=1))"; }
+canon() { sed "s#$W/$1/#$W/APP/#g; s#$W/$1\"#$W/APP\"#g" | python3 "$SRC/tests/lib/canon-b2.py"; }   # B2's gateway additions left out: asserted below
 # cfg <dir> <stack> <all|default> → the canonical config through the helper
 cfg() {
   local prof=(); [[ "$3" == all ]] && prof=(--profile '*')
@@ -53,6 +53,15 @@ echo "── setup: apps born from $REF and from this tree"
 born old "$REF" && born new wt && born oldc "$REF" custom && born newc wt custom || { echo "birth failed"; exit 1; }
 ( cd "$W/old" && ./oliva env init >/dev/null 2>&1 && ./oliva env init --staging >/dev/null 2>&1 ) || { echo "env init failed"; exit 1; }
 for a in new oldc newc; do cp "$W/old/.env" "$W/old/.env.staging" "$W/$a/"; rm -rf "$W/$a/secrets"; cp -a "$W/old/secrets" "$W/$a/"; done
+
+echo "── B2: the gateway's slot states are the only addition to $REF's gateway (their effect: tests/gateway-slots.sh)"
+for st in dev prod staging; do
+  g="$( for a in old new; do ( cd "$W/$a" && source scripts/lib/compose-files.sh && oliva_compose "$st" && "${OLIVA_COMPOSE[@]}" -p app config --format json 2>/dev/null ) \
+        | python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["gateway"].get("environment",{}); print(json.dumps(e, sort_keys=True))'; done )"
+  added="$(python3 -c 'import json,sys; o,n=[json.loads(l) for l in sys.stdin.read().splitlines()]; print(" ".join(f"{k}={n[k]}" for k in sorted(set(n)-set(o))), "|", [k for k in o if o[k]!=n.get(k)])' <<< "$g")"
+  [[ "$added" == "OLIVA_GATEWAY_BACKEND=present OLIVA_GATEWAY_BACKEND_EXTERNAL= OLIVA_GATEWAY_FRONTEND=present OLIVA_GATEWAY_FRONTEND_EXTERNAL= OLIVA_GATEWAY_REALTIME=present OLIVA_GATEWAY_REALTIME_EXTERNAL= | []" ]] \
+    && ok "$st: the gateway gains exactly the six states (three present, no knob), nothing else changed" || bad "$st: gateway env vs $REF: $added"
+done
 
 echo "── identity with $REF, an all-default app"
 for st in dev prod shared staging; do for p in all default; do

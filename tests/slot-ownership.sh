@@ -61,6 +61,10 @@ drift_of() { sed -n "/── Drift/,/^$/p" "$1.sync.log"; }
 # The dev config, the x- extension fields dropped (YAML anchors, not applied to any service by themselves).
 devcfg() { ( cd "$1" && docker compose -p slotapp --profile '*' config 2>/dev/null ) | sed "s#$1#<root>#g" \
   | awk '/^x-[a-z-]+:/ { s = 1; next } s && /^[^ ]/ { s = 0 } !s'; }
+# The same, to compare with an older Oliva: JSON, B2's gateway additions (the slot states, dev's bind of
+# gateway/slots) left out (tests/compose-slots.sh asserts them), the x- fields dropped.
+cmpcfg() { ( cd "$1" && docker compose -p slotapp --profile '*' config --format json 2>/dev/null ) | sed "s#$1#<root>#g" \
+  | python3 "$SRC/tests/lib/canon-b2.py" --drop-x; }
 
 BE="migrate backend worker realtime-relay scheduler"
 backend_mounts() {   # services among the five with a bind of backend/ in the dev config
@@ -72,14 +76,14 @@ echo "── O1 a born app resolves the same dev config as at 1.13.2"
 for kind in default custom; do
   o="$(born_or_die "o1old$kind" v1.13.2 "$kind")" || exit 1; n="$(born_or_die "o1new$kind" oliva-wt "$kind")" || exit 1
   cp "$o/.env" "$n/.env"   # the same generated secrets on both sides: a value compared, never printed
-  oc="$(devcfg "$o")"; nc="$(devcfg "$n")"
-  check "$kind: both resolve (${#oc} and ${#nc} bytes)" '[[ -n "$oc" && -n "$nc" ]]'
-  check "$kind: the same dev config as 1.13.2, values included" '[[ "$oc" == "$nc" ]]'
+  oc="$(devcfg "$o")"; nc="$(devcfg "$n")"; ocj="$(cmpcfg "$o")"; ncj="$(cmpcfg "$n")"
+  check "$kind: both resolve (${#oc} and ${#nc} bytes)" '[[ -n "$oc" && -n "$nc" && -n "$ocj" && -n "$ncj" ]]'
+  check "$kind: the same dev config as 1.13.2, values included (B2's gateway states aside)" '[[ "$ocj" == "$ncj" ]]'
   [[ "$kind" == default ]] && check "default: the five services mount backend/ (control: the next check can fail)" '[[ "$(tr " " "\n" <<< "$(backend_mounts "$nc")" | sort | xargs)" == "$(tr " " "\n" <<< "$BE" | sort | xargs)" ]]'
   [[ "$kind" == custom ]] && check "custom: no mount of backend/ on the five services" '[[ -z "$(backend_mounts "$nc")" ]]'
 done
 cp "$WORK/o1newdefault/compose/backend/dev.yml" "$WORK/o1newcustom/compose/backend/dev.yml"
-check "💥 the default's backend dev file in a custom app: its config is not 1.13.2's, PHP mounts back" '[[ "$(devcfg "$WORK/o1newcustom")" != "$oc" && -n "$(backend_mounts "$(devcfg "$WORK/o1newcustom")")" ]]'
+check "💥 the default's backend dev file in a custom app: its config is not 1.13.2's, PHP mounts back" '[[ "$(cmpcfg "$WORK/o1newcustom")" != "$ocj" && -n "$(backend_mounts "$(devcfg "$WORK/o1newcustom")")" ]]'
 
 echo "── O2 a sync that touches no slot: silent"
 for kind in default custom; do
