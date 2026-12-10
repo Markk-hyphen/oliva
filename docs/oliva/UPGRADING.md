@@ -99,6 +99,12 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   `--realtime=default`, `--scheduler=default` turn their profile on in `.env`; without a flag a present opt-in slot
   stays off, as before. `--demo` needs the default backend and frontend and the hub. A born app changes nothing;
   changing a slot after birth is `./oliva slot` (later in 1.15.0).
+- The sync keeps an absent slot absent (scaffolding B7): after the merge, its files (the same list) go back to how
+  the app had them, that is not there, even when Oliva changed or added one (a modify/delete conflict is settled, and
+  said: `── Absent slots …`). The drift report and the dependencies line skip them; `sync.sh locks` says `SKIP yarn
+  (frontend absent)` and `SKIP composer (backend absent)`. A custom backend's `.env.backend` is the app's from now on:
+  the sync no longer brings Oliva's changes to it (they were FrankenPHP's, and every one was a conflict). Nothing
+  changes for an app with every slot and the default backend.
 
 ## 1.14.2 — 2026-12-09
 

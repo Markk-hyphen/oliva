@@ -179,6 +179,9 @@ also takes `custom` (see "Your own backend" below).
 - **`--queue=default`, `--realtime=default`, `--scheduler=default`** ask for an opt-in slot: its profile is turned on
   in `.env` (`queues`; `realtime`, plus `realtime-relay` under the default backend; `cron`). Without the flag the slot
   is present and off, as before 1.15.0.
+- **Every sync keeps it so:** an absent slot's files never come back with a merge, even when Oliva changed them
+  (`sync.sh start` lists what it left out); `sync.sh locks` skips yarn with the frontend absent, composer with the
+  backend absent.
 - After birth, a slot changes with `./oliva slot <slot> <state>` (later in 1.15.0), never by editing `.oliva-app`.
 
 ### The gateway follows the slots (since 1.15.0)

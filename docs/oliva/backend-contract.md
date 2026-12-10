@@ -312,8 +312,8 @@ should know before choosing it:
 - **Yours from then on:** everything inside `backend/`: the backend's dependencies and their
   security updates, its tests, its schema and migrations, the safety of its seed. Oliva's
   dependency cycle, CVE audit and syncs do not reach inside it. A sync never writes in
-  `backend/` (the slot rule of `sync.sh`, `scripts/oliva/slot-paths.txt`): what Oliva changed
-  there is listed, not applied.
+  `backend/` nor in `.env.backend` (since 1.15.0) (the slot rule of `sync.sh`,
+  `scripts/oliva/slot-paths.txt`): what Oliva changed there is listed, not applied.
 - **Still Oliva's:** the gateway (routing, security headers), the database and the broker,
   deploys and staging, and testing your backend **from outside** against this contract: the
   image gate on every deploy, before anything is stopped, and `./oliva conformance`.
