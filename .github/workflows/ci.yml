@@ -462,6 +462,10 @@ jobs:
         if: steps.own.outputs.yes == 'true'
         name: Birth flags, every combination class and every refusal (tests/birth-slots.sh)
         run: tests/birth-slots.sh "$RUNNER_TEMP/birth-slots"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Verify stops on an app not crossed to the compose layout (tests/verify-layout-stop.sh, X49)
+        run: tests/verify-layout-stop.sh "$RUNNER_TEMP/verify-layout-stop"
 
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía
