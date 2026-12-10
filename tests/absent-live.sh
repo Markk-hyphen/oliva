@@ -61,11 +61,17 @@ born() {
     sed -i "s#^DATABASE_URL=.*#DATABASE_URL=postgresql://s_user:$(openssl rand -hex 16)@postgres:5432/s_db#" "$d/.env.staging"
 }
 FE="$WORK/${P}fe"; API="$WORK/${P}api"; LEAN="$WORK/${P}lean"   # real directories: deploy.sh names the project after it
-# vrun <app> <port> <log> [VAR=value…]: the full verify on that app's dev stack.
+# vrun <app> <port> <log> [VAR=value…]: the full verify on that app's dev stack. The dev backend runs as
+# ${HOST_UID:-1000} (compose/backend/dev.yml): on a machine whose user is not 1000 (GitHub's runner) it cannot write
+# the checkout's bind mounts, `migrate` exits 1 and every backend step goes red. As ci.yml's `tests` job does.
 vrun() { local a="$1" port="$2" log="$3"; shift 3
-  ( cd "$WORK/$P$a" && env "$@" COMPOSE_PROJECT_NAME="$P$a-dev" GATEWAY_PORT="$port" DB_PORT=$((port + 37000)) \
-      timeout 1800 scripts/oliva/verify.sh ) > "$log" 2>&1; }
+  ( cd "$WORK/$P$a" && env HOST_UID="$(id -u)" HOST_GID="$(id -g)" "$@" COMPOSE_PROJECT_NAME="$P$a-dev" \
+      GATEWAY_PORT="$port" DB_PORT=$((port + 37000)) timeout 1800 scripts/oliva/verify.sh ) > "$log" 2>&1; }
 summary() { sed -n '/── verify:/,$p' "$1" | grep -E '^   (PASS|FAIL|SKIP|WARN) '; }
+# no_red <log>: verify printed its summary and no step in it is red. A verify that died before its summary (a `die`
+# inside a step, `set -e`) has no FAIL line to find: without the first half, "no step red" would hold on it.
+# Captured, not piped into `grep -q` (under pipefail an early exit can kill the writer: 141, and `!` made it a pass).
+no_red() { local s; s="$(summary "$1")"; [[ -n "$s" ]] && ! grep -q "^   FAIL" <<< "$s"; }
 res() { summary "$1" | awk -v s="$2" '$2 == s { $1 = $1; print; exit }'; }   # res <log> <step> → "SKIP mercure (realtime absent)"
 
 echo "── setup: three apps, one per combination class"
@@ -78,7 +84,7 @@ check "lean: the backend image's crontab kept (backend/scheduler/crontab), no co
 echo "── V1 fe (frontend only): verify"
 vrun fe 18201 "$WORK/v-fe.log"; rc=$?
 check "verify rc 0 ($rc)" '(( rc == 0 ))'
-check "no step red" '! summary "$WORK/v-fe.log" | grep -q "^   FAIL"'
+check "no step red" 'no_red "$WORK/v-fe.log"'
 for s in php-version health worker-mode dev-cache migrations schema tests gate prod-worker ci-build; do
   check "$s: SKIP (backend absent)" '[[ "$(res "$WORK/v-fe.log" $s)" == "SKIP $s (backend absent)" ]]'
 done
@@ -109,7 +115,7 @@ sed -i '/^GATEWAY_BACKEND_UPSTREAM=/d' "$FE/.env"
 
 echo "── V2 api (API only): verify"
 vrun api 18202 "$WORK/v-api.log"; rc=$?
-check "verify rc 0 ($rc), no step red" '(( rc == 0 )) && ! summary "$WORK/v-api.log" | grep -q "^   FAIL"'
+check "verify rc 0 ($rc), no step red" '(( rc == 0 )) && no_red "$WORK/v-api.log"'
 check "the backend's steps run (health, migrations, tests, gate PASS)" \
   '[[ "$(res "$WORK/v-api.log" health) $(res "$WORK/v-api.log" migrations) $(res "$WORK/v-api.log" tests) $(res "$WORK/v-api.log" gate)" == "PASS health PASS migrations PASS tests PASS gate" ]]'
 check "gateway PASS: /health 200 JSON, / the gateway's 404" 'grep -q "^/gateway-health ok; /health 200 JSON; / 404;" "$WORK/v-api.log"'
@@ -125,7 +131,7 @@ cp "$WORK/frontend.absent.bak" "$API/gateway/slots/frontend.absent.caddy"
 
 echo "── V3 lean (the default backend alone): verify, then the guards that read a state"
 vrun lean 18203 "$WORK/v-lean.log"; rc=$?
-check "verify rc 0 ($rc), no step red" '(( rc == 0 )) && ! summary "$WORK/v-lean.log" | grep -q "^   FAIL"'
+check "verify rc 0 ($rc), no step red" '(( rc == 0 )) && no_red "$WORK/v-lean.log"'
 check "mercure: SKIP (realtime absent); health PASS" \
   '[[ "$(res "$WORK/v-lean.log" mercure)" == "SKIP mercure (realtime absent)" && "$(res "$WORK/v-lean.log" health)" == "PASS health" ]]'
 ( cd "$LEAN" && COMPOSE_PROJECT_NAME="${P}lean-dev" docker compose --profile '*' down -v --remove-orphans >/dev/null 2>&1 )
@@ -173,5 +179,16 @@ r="$(edge "${P}api-gateway" /health) | $(edge "${P}api-gateway" /)"
 check "api served: /health 200 JSON, / the gateway's 404 ($r)" '[[ "$r" == "200 application/json | 404"* ]]'
 
 echo
-if (( FAILS )); then echo "absent-live: $FAILS assertion(s) failed (work dir kept: $WORK)"; exit 1; fi
+if (( FAILS )); then
+  # What each run said, so a red in CI can be read without the work dir (left on the runner): verify's summary, or
+  # the log's end when it died before printing one; the end of each deploy's log.
+  for f in "$WORK"/v-*.log "$WORK"/d*-*.log; do
+    [[ -f "$f" ]] || continue
+    echo "── ${f##*/}"
+    if [[ "${f##*/}" == v-* ]] && grep -q '^── verify:' "$f"; then sed -n '/^── verify:/,$p' "$f"
+      grep -E '^!!|^ERROR|didn.t complete|unhealthy' "$f" | tail -15 | sed 's/^/   | /'
+    else tail -25 "$f" | sed 's/^/   | /'; fi
+  done
+  echo "absent-live: $FAILS assertion(s) failed (work dir kept: $WORK)"; exit 1
+fi
 echo "absent-live: every assertion held"

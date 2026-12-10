@@ -1111,3 +1111,13 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   test needed. Cleanup now by the project's label. `cron-guard.sh` called the reader without loading it (A2's scan
   red; a missing reader would have read as "present"): it sources it. `adopt-layout`'s skip list did not know
   `step_present` lines: fixed.
+  **CI red, then fixed (run 48463714337):** `absent-slots` failed V2 and V3 (6 assertions), the only classes running the default
+  backend's **dev** stack; fe and the deploys (production runs as root) passed. Reproduced (measured): the same born `api`
+  and the full `verify` with `HOST_UID=1001` against a checkout owned by 1000 → `migrate` exit 1, `FAIL up` and every
+  backend step after it; the control with the owner's uid → green. GitHub's runner is not uid 1000; `vrun` passed no
+  `HOST_UID` (ci.yml's `tests` job and `tests/app-layer/ci.sh` do). Fixed in the test: `vrun` passes `id -u`/`id -g`.
+  Two holes of the test found on the way: "no step red" held on a verify that died before its summary (shown on the
+  real log cut before it: old predicate PASS, new FAIL; it was also piped into `grep -q` under pipefail, #68), now
+  `no_red` captures and demands a summary; a red printed nothing of verify's output in CI, now each run's summary
+  (or its log's end) and each deploy's tail are dumped. absent-live 41/41 locally. The product side is friction T11
+  (`env init` does not write `HOST_UID`; `doctor` cannot see the mismatch while the backend never starts): open.
