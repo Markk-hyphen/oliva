@@ -16,7 +16,7 @@ keeps honouring it on every sync.
 **State (2026-12-09):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
 after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-B, step B4 (B3 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+B, step B5 (B4 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -161,10 +161,10 @@ and the scheduler's crontab are not Oliva's code but are the slot's.
 |---|---|---|---|---|
 | backend | default, fastapi, custom, absent | `backend/`, `docs/examples/`, `compose/backend/dev.yml` and `compose/backend/dev.*.yml` only (R23, R24), **`.env.backend`** (R4) | the same, plus every joint with the backend | absent takes its joints with it |
 | frontend | default, custom, absent | `frontend/`, `compose/frontend/`, `.env.frontend` (OM13) | the same | frontend kinds later (OS7) |
-| database | default, absent | — | `compose/database/`, joints with the database | "external" stays a topology (OS13) |
-| queue | default, absent | — | `compose/queue/`, `compose/joints/backend+queue/` | |
+| database | default, absent | — | `compose/database/`, joints with the database, `compose/backend/dev.*+database.yml` (B4) | "external" stays a topology (OS13) |
+| queue | default, absent | — | `compose/queue/`, `compose/joints/backend+queue/`, `compose/backend/dev.queue.yml` (B4) | |
 | realtime | default, absent | — | `realtime/`, `compose/realtime/` | |
-| scheduler (OS12) | default, absent | — | `compose/scheduler/`, `compose/joints/scheduler+database/`, `backend/scheduler/` | the crontab is the app's content (not in `owned-paths.txt`): seeded empty at birth, never overwritten (R5) |
+| scheduler (OS12) | default, absent | — | `compose/scheduler/`, `compose/joints/scheduler+database/`, `compose/backend/dev.scheduler*.yml` (B4: **not** `backend/scheduler/`, the backend image copies its crontab) | the crontab is the app's content (not in `owned-paths.txt`): seeded empty at birth, never overwritten (R5) |
 | gateway | default | — | — (never absent) | the root `compose.base.yml` (OM8) |
 
 Joints (OM8): `backend+database` (the `migrate→database` edge), `backend+queue` (`worker`),
@@ -629,7 +629,7 @@ trace of what it left out; an all-default app's stacks stay byte-identical.
 | verify `queue` (queue guard, realtime guard) | queue / realtime | the guard reads the state: absent + real use (async routes, Mercure in `src`) → red naming `./oliva slot <slot> default` |
 | verify `names` (shared networks) | — | only loaded services |
 | deploys: image gate, conformance state, `up --wait` | backend | skipped when absent; `up --wait` waits for what is loaded |
-| deploys: cron guard | scheduler | absent + a non-empty crontab cannot exist (the path is removed); a crontab restored by hand → red |
+| deploys: cron guard | scheduler | absent + a crontab with tasks → red naming `./oliva slot scheduler default` (B4: the crontab stays, the backend image copies it) |
 | doctor: migrations, image vs source, worker | backend | one line "backend absent" |
 | `deps.sh` (B5) | per slot | SKIP lines |
 
@@ -1074,3 +1074,40 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   alone: the skip widened to the backend → 11 red; absent slots not skipped → 8; realtime's exception gone → 3;
   the key pair made with no backend → 1; one loop's empty-row guard gone → 3 (the crash); `env init` on the old
   skip → 3; the absent line not printed → 4.
+  **CI green** (run 48453596337; `env-absent` on Compose 2.26.0 and the runner's). Found in B4: the absent line
+  printed the names twice (`${names:-…}` expands to the names) and realtime appeared twice (`default ok` and absent);
+  the test's grep was not anchored. Fixed with B4; the anchored test is red on B3's code (run), green on the fix.
+- **B4 — every check on an absent slot** (`feat/scaffolding`, 2026-12-10). `verify`: `step_present <slot>` (health,
+  migrations, tests, gate), `step_default` says `SKIP (backend absent)` (never "outside Oliva's net"), mercure
+  `SKIP (realtime absent)`, prod-build names only present services, ci-build skipped; the gateway step asserts an
+  absent route's own 404 (JSON on `/health`), and says "not checked" when a knob sends it elsewhere (read from
+  `OLIVA_GATEWAY_<SLOT>_EXTERNAL`: `GATEWAY_*_UPSTREAM` always resolves to Oliva's default, so it says nothing —
+  the first version read it and silently skipped every 404; caught by the run, then by mutation M4). Guards: queue
+  (async routes) and realtime (Mercure in `backend/src`, R8) with the slot absent → red naming `./oliva slot <slot>
+  default` (the command lands in phase F, before 1.15.0 ships); a crontab task with the scheduler absent → red in
+  verify's queue step and in the deploys' cron guard. `doctor`: `SKIP (backend absent)` on its backend checks.
+  Deploys: image gate `SKIP (backend absent)` (in `image-gate.sh`, the reader's error stops it), staging's seeding
+  skipped out loud, a failed `up` shows only existing services' logs (read after the slots' check).
+  **Runbook corrections, found by running:** (1) `require_repo_root` demanded `backend/` and `frontend/`: every
+  Oliva command died in an app without one ("run this from the project's root"); now the compose file and
+  `scripts/oliva/`. (2) The scheduler absent must NOT remove `backend/scheduler/` — `backend/Dockerfile` COPYs its
+  crontab (the build failed: "/scheduler/crontab: not found"); the table says so now. (3) A queue, scheduler or
+  database absent also removes the backend's dev files for it (`compose/backend/dev.queue.yml`,
+  `dev.scheduler*.yml`, `dev.*+database.yml`): the layout guard demanded it; the table says so. B6 inherits the
+  corrected list; `tests/lib/absent.sh` simulates it (with `secrets/jwt*` for the backend) until then.
+  **Proof:** `tests/absent-live.sh` (41, about 25 minutes, CI job `absent-slots`): three classes (frontend only;
+  API only; the default backend alone) through the full `verify` (every step PASS or SKIP with its exact reason),
+  fe's doctor, 💥 an absent snippet answering 200 (fe and api: gateway red, the mutation asserted applied — the
+  first version's `sed` did not apply and the test did not notice: fixed), a knob (said, not judged), 💥 R8
+  (LiveController restored), 💥 an async route, 💥 a crontab task, the control; fe and api deployed in the
+  shared-infra simulation (gate SKIP, `/health` 404 JSON and `/` 200 from proxy_net; api's gate ran), fe's staging
+  (seeding SKIP). Product mutations, each alone with its control (the probe on the unmutated tree says not seen):
+  `step_present` gone from health → seen (the runbook's 💥); the absent branch of `step_default` → seen; the gate's
+  skip → seen; `gw_knob` on `GATEWAY_*_UPSTREAM` → seen; R8's absent branch → seen; the cron check out of verify →
+  seen; the root check back to backend/frontend → seen; the seed skip → seen (control first red: the harness had no
+  `.env.staging`, then an uppercase project name; both fixed, control clean).
+  **Found while proving it:** `tests/gateway-slots.sh` leaked its dev gateway on every green run (the success path
+  removed `$WORK` before the EXIT trap's `cd "$A" && compose down`): five stacks left up, one holding a port a later
+  test needed. Cleanup now by the project's label. `cron-guard.sh` called the reader without loading it (A2's scan
+  red; a missing reader would have read as "present"): it sources it. `adopt-layout`'s skip list did not know
+  `step_present` lines: fixed.

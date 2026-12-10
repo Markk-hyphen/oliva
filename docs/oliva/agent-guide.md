@@ -178,6 +178,18 @@ Each of the gateway's three routes belongs to a slot, and its state picks the ro
 - `/gateway-health` answers 200 in every state. The realtime slot present with its `realtime` profile off still
   answers 502 (no upstream), as before; the realtime guard covers that case.
 
+### Checks on an absent slot (since 1.15.0)
+
+A check that needs a slot's services says `SKIP (<slot> absent)` when the slot is absent, never silent and never
+red: `verify` (health, migrations, tests, gate and the default backend's steps with the backend absent; mercure
+with realtime absent), `doctor` (one `SKIP (backend absent)` line per backend check), both deploys (the image gate;
+staging's seeding). The gateway step checks what an absent route answers: `/health` the gateway's 404 JSON without a
+backend, `/` its 404 without a frontend (unless a knob sends the route elsewhere: then said, not judged).
+
+Red, naming the fix `./oliva slot <slot> default`: Mercure used in `backend/src` with realtime absent, a message
+routed asynchronously with the queue absent, a task in `backend/scheduler/crontab` with the scheduler absent (the
+file stays: the backend image copies it).
+
 ### Pointing the gateway elsewhere (since 1.13.0)
 
 The gateway routes `/api` and `/health` to the backend, `/.well-known/mercure` to the hub and the
