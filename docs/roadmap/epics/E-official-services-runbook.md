@@ -9,14 +9,16 @@ Markers: **⚠** a dangerous point · **🔍 re-check** an assumption to measure
 **💥** a deliberate break that MUST turn red; if it stays green, the step is not done.
 
 **In one line:** an app is born choosing, for every slot but the gateway, one state — Oliva's default, an
-official kind (FastAPI first), its own (`custom`) or nothing (`absent`) — and every tool of Oliva (compose,
+official kind (the mechanism only: no official kind ships with this epic, OS19), its own (`custom`) or nothing
+(`absent`) — and every tool of Oliva (compose,
 gateway, guards, env, deps, sync, CI) honours that choice, refuses the combinations that cannot work, and
 keeps honouring it on every sync.
 
 **State (2026-12-10):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
-after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
-below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-B, step B7 (B6 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
+below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
+(the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
+with an executable test kind. Next: phase B, step B8 (B7 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -56,14 +58,15 @@ if `generate` dies inside the substitution, `env_set` writes an empty value (�
 | OS8 | **Kinds travel materialized.** A kind's sources live in Oliva's `main` under `scripts/oliva/kinds/<slot>/<kind>/` (owned, so they reach every app by the normal merge), with a manifest classing every file. Birth copies them into the slot's paths; every sync applies the difference between the kind at the app's previous version and at the new one, file by file, by class. Discarded: one `release` branch per combination (grows as a product, N×M branches nobody tests) and an overlay branch per kind (git's rename detection, #57, measured in phase D). |
 | OS9 | **The sync hands off to the destination's engine** (`sync.sh start` only, N13), released alone as **1.14.2** before anything else: from then on every hop runs the code of the version it goes to. |
 | OS10 | **Four states per slot, designed together:** `default`, an official kind (by its name, e.g. `fastapi`), `custom`, `absent`. **The gateway is not absentable** (the maintainer, 2026-12-05): it is the only published port and what makes one origin. |
-| OS11 | **Build order:** the state model first, then absent for every slot, then kinds (FastAPI). Whether 1.15.0 ships all three or splits is decided by size at the end of phase B, never by cutting the design. |
+| OS11 | **Build order:** the state model first, then absent for every slot, then kinds (FastAPI; the kind itself left the epic by OS19, the mechanism stays). Whether 1.15.0 ships all three or splits is decided by size at the end of phase B, never by cutting the design. |
 | OS12 (Q1) | **The scheduler is a slot of its own**, states `default`/`absent`, backend-tied (C3, C7); N11 settles its overlap with `backend/`. Maintainer, 2026-12-09. |
 | OS13 (Q2) | **Shared infra is not a birth flag.** It stays a property of the host (its `.env` and the script it runs); "external database/broker" is not a slot state; the roadmap's `--shared-infra` is corrected in phase G. The crossing onto shared infra moves no data today: recorded as T10, owed to the future `oliva-shared-infra` kit, which automates it for an Oliva-based app. Maintainer, 2026-12-09. |
-| OS14 (Q3) | **FastAPI v1 supports no joint** (no queue, no realtime publishing, no scheduler); birth refuses those combinations naming the reason and that they are planned. Official kinds are not being polished now. Maintainer, 2026-12-09. |
+| OS14 (Q3) | *(carried to the official-kinds track by OS19)* **FastAPI v1 supports no joint** (no queue, no realtime publishing, no scheduler); birth refuses those combinations naming the reason and that they are planned. Official kinds are not being polished now. Maintainer, 2026-12-09. |
 | OS15 (Q4) | **`./oliva slot` is in scope, restricted, and must read clearly for the user**: `./oliva slot` alone prints every slot, its state, one line of what it means and the states it can move to; a transition first says what it will do (files, variables, services, profile to switch on) and asks; a refusal names the concrete evidence (`src/Message/Foo.php` is routed async in `messenger.yaml`), not the rule number. absent ↔ default for queue, realtime, scheduler and frontend; backend, database and kind changes refused. Maintainer, 2026-12-09. |
-| OS16 (Q5) | **FastAPI's docs live at `/api/docs` (schema `/api/openapi.json`), Swagger UI's assets served from the kind's image in dev and staging, docs off in prod (`docs_url=None`); the gateway's CSP is never loosened.** Measured 2026-12-09: FastAPI 0.115 loads `swagger-ui-bundle.js`/`.css` from `cdn.jsdelivr.net` and its favicon from `fastapi.tiangolo.com` (both outside `'self'`); the three files of `swagger-ui-dist@5` weigh 1.9 MB against 118 MB for `python:3.13-slim` (≈1.6 %, the maintainer's threshold for "relatively little"). Staging cannot end up calling production through the docs: the served schema has no `servers` (or a relative one, `[{"url": "/api"}]` with `root_path`, measured from a staging host), so "Try it out" calls the page's own origin. Rule for the kind: never an absolute URL in `servers`, never one read from a variable staging could inherit from `.env`. 🔍 OM12 still measures the blank page in a browser behind the gateway. |
+| OS16 (Q5) | *(carried to the official-kinds track by OS19)* **FastAPI's docs live at `/api/docs` (schema `/api/openapi.json`), Swagger UI's assets served from the kind's image in dev and staging, docs off in prod (`docs_url=None`); the gateway's CSP is never loosened.** Measured 2026-12-09: FastAPI 0.115 loads `swagger-ui-bundle.js`/`.css` from `cdn.jsdelivr.net` and its favicon from `fastapi.tiangolo.com` (both outside `'self'`); the three files of `swagger-ui-dist@5` weigh 1.9 MB against 118 MB for `python:3.13-slim` (≈1.6 %, the maintainer's threshold for "relatively little"). Staging cannot end up calling production through the docs: the served schema has no `servers` (or a relative one, `[{"url": "/api"}]` with `root_path`, measured from a staging host), so "Try it out" calls the page's own origin. Rule for the kind: never an absolute URL in `servers`, never one read from a variable staging could inherit from `.env`. 🔍 OM12 still measures the blank page in a browser behind the gateway. |
 | OS17 (Q6) | **1.15.0 bumps `compose_layout`, written by the 1.15.0 engine during the sync** (reached through OS9), which also renders `state.yml`. Not bumping would leave the guard saying "adopted" on an app that never crossed (a silent green) and lose the only signal that tells crossed apps from the rest. Plus N14. Maintainer, 2026-12-09. |
 | OS18 (Q7) | **With queue, realtime or scheduler absent, the default backend keeps its joint code** (AMQP transports, Mercure bundle, supercronic), inert: its files stay identical in every default app (owned hash, 3-way, drift); the absent slot's services, images, ports, secrets and directories go. Revisit when a backend kind makes the joints per state. Maintainer, 2026-12-09. |
+| OS19 | **Official kinds are not part of this epic: they are an open track that never closes.** Phases D (the FastAPI kind) and E (its net) leave the epic; OS14, OS16 and OM12 travel with them as the design of the first candidate. Oliva takes on a kind when it is sustainable and a community stands behind it, one at a time, each with its own phase 0 (roadmap, "Official kinds: an open track"). The epic ships the **mechanism** (C1–C5) and proves it with fidelity, not with files alone: the test kind is executable (its files are the control backend of `tests/custom-backend/backend`, which already passes conformance), born with `--backend=testkind`, built, `./oliva conformance` and `verify` green at v1 and again after each sync (v2, v3, with app edits inside the slot), and it carries a small lockfile for C5's `lock` class. Until an official kind ships, `--backend=<name>` for a name that is not one refuses saying no official kind exists yet and that `--backend=custom` is available. Maintainer, 2026-12-10. |
 
 ## The questions behind OS12–OS17 (answered 2026-12-09; kept for their origin)
 
@@ -673,7 +676,7 @@ apps' copies on 1.14.2 synced to the branch's release cut by the hand-off: state
 bumped, rc 0, `verify` green; and an app on 1.14.1 synced straight → red naming `init --adopt`, green after (N14,
 R11).
 
-### Phase C — the kind mechanism (with a test kind, before FastAPI)
+### Phase C — the kind mechanism (proven by an executable test kind, OS19)
 
 **C1 — the manifest** (`kind.txt`): classes (`owned`, `shared`, `app`, `lock`), mode, `renamed <old> <new>`; paths
 confined to the slot's lists (refused at load otherwise); `needs database`, `supports queue|realtime|scheduler`;
@@ -688,30 +691,40 @@ modes set explicitly; conflicts seeded in the index (rerere records the text one
 default's" → red naming both.
 **C5 — `sync.sh locks` per kind** (the `lock` class: regenerated, never merged).
 **The test kind** under `tests/` (not shipped), three versions, proves C1–C5: OM10's run (every assertion) as a
-real sync through `sync.sh start`, not the prototype.
+real sync through `sync.sh start`, not the prototype. **Executable (OS19):** its files are the control backend
+(`tests/custom-backend/backend`) plus a small lockfile, so a birth `--backend=testkind` builds and passes `./oliva
+conformance` and `verify`, and so does the app after each sync (v2, v3), with app edits inside the slot kept.
+Without an official kind shipped, `--backend=<name>` that names none refuses: "no official kind yet;
+`--backend=custom` is available".
 - 💥 each of OM10's mutations against the product code, plus: a manifest line `owned compose/frontend/dev.yml` in
   a backend kind → refused at load; the marker's kind version removed → C3 refuses (no base), never merges
   against nothing.
 
-### Phase D — the FastAPI kind, to the contract
+### Phases D and E — carried out of the epic (OS19)
 
-Starts with **OM12** (its table, unchanged). Then the kind's files under `scripts/oliva/kinds/backend/fastapi/`,
-with OM12's choices: three targets; `/health` out of the `/api` router, no database; routes under `/api` (the
-gateway forwards the full path); `oliva-migrate` (Alembic, advisory lock, all-or-nothing, fail fast);
-`oliva-seed` in staging/dev only, its code never copied into prod; `oliva-test` (pytest on a `_test` database it
-derives and refuses otherwise); probes in staging/dev; the error envelope from day one (better than the default,
-X20); proxy headers trusted from the gateway only; `PYTHONDONTWRITEBYTECODE`, the host's UID in dev, the source
-mounted outside `/app/config/jwt`'s parent (X38's shape); docs per OS16; an extension point for system packages
-(`backend/apt-packages.txt`) so an agent never edits the owned Dockerfile; the build inputs' hash baked for
-doctor's "image vs source"; its card filled out of the box; `kind.txt` declares `supports` nothing (OS14).
-Proof: `./oliva conformance` every clause, every 💥 of the contract's suite, plus the table's FastAPI rows.
+The FastAPI kind (D) and its net (E) are the first candidate of the open official-kinds track (roadmap,
+"Official kinds: an open track"), not steps of this epic. Their design, as written before the cut, stays here for
+that track's phase 0 (with OS14, OS16 and OM12):
 
-### Phase E — the FastAPI net (what makes it "official")
-
-`deps.sh` for the kind: report, update within ceilings (the ceiling guard for `pyproject.toml`), audit (OM12's
-tool), runtime and EOL for Python, base images; `sync.sh locks` for `uv.lock`; `release.sh` audits every official
-kind's lock (N8). The official tier's promise written so it can be checked, in `docs/oliva/` (a kinds page).
-Proof: the table's "Kind net" and "Runtime" rows.
+> **D — the FastAPI kind, to the contract.**
+>
+> Starts with **OM12** (its table, unchanged). Then the kind's files under `scripts/oliva/kinds/backend/fastapi/`,
+> with OM12's choices: three targets; `/health` out of the `/api` router, no database; routes under `/api` (the
+> gateway forwards the full path); `oliva-migrate` (Alembic, advisory lock, all-or-nothing, fail fast);
+> `oliva-seed` in staging/dev only, its code never copied into prod; `oliva-test` (pytest on a `_test` database it
+> derives and refuses otherwise); probes in staging/dev; the error envelope from day one (better than the default,
+> X20); proxy headers trusted from the gateway only; `PYTHONDONTWRITEBYTECODE`, the host's UID in dev, the source
+> mounted outside `/app/config/jwt`'s parent (X38's shape); docs per OS16; an extension point for system packages
+> (`backend/apt-packages.txt`) so an agent never edits the owned Dockerfile; the build inputs' hash baked for
+> doctor's "image vs source"; its card filled out of the box; `kind.txt` declares `supports` nothing (OS14).
+> Proof: `./oliva conformance` every clause, every 💥 of the contract's suite, plus the table's FastAPI rows.
+>
+> **E — the FastAPI net (what makes it "official").**
+>
+> `deps.sh` for the kind: report, update within ceilings (the ceiling guard for `pyproject.toml`), audit (OM12's
+> tool), runtime and EOL for Python, base images; `sync.sh locks` for `uv.lock`; `release.sh` audits every official
+> kind's lock (N8). The official tier's promise written so it can be checked, in `docs/oliva/` (a kinds page).
+> Proof: the table's "Kind net" and "Runtime" rows.
 
 ### Phase F — states after birth (OS15)
 
@@ -733,11 +746,12 @@ Proof: the table's "Kind net" and "Runtime" rows.
 
 ### Phase G — CI, docs, release
 
-CI (Oliva's only, "nothing to do" in an app): one job per official kind (birth from the checkout, conformance,
-verify, negatives, as `custom-backend` does) and one per combination class (births of the valid classes,
+CI (Oliva's only, "nothing to do" in an app): one job for the test kind (birth from the checkout, conformance,
+verify, the syncs v1 → v2 → v3, as `custom-backend` does; an official kind adds its own job when the open track
+ships one, OS19) and one per combination class (births of the valid classes,
 refusals of the invalid ones); the scaffolding probes stay in `compose-ends`. Measure the tree's growth from the
 kinds (R20). Docs: agent guide (slots, states, `./oliva slot`), README, roadmap item 3 corrected (absent; no
-shared-infra flag, OS13), backend contract (official kinds), `UPGRADING.md` 1.15.0 (no action for an app already
+shared-infra flag, OS13), the backend contract (what a kind is, none official yet, OS19), `UPGRADING.md` 1.15.0 (no action for an app already
 on 1.14.2: the engine renders the state file; from 1.14.0/1.14.1, sync to `v1.14.2` first, else `init --adopt`;
 a custom app's `.env.backend` is the app's from now on). Release with method item 7.
 
@@ -1209,6 +1223,38 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   checked, read only). Release's lint refused `guard: states` (it knew only steps written `step <id>` at a line's
   start; verify's is `else step states …`): the detector accepts that form; `birth-slots` asserts the lint passes
   (mutation: the old detector → seen; `stat` and `nope` still refused).
+- **B7 — the sync keeps absent slots absent; `.env.backend` follows a custom backend** (`feat/scaffolding`,
+  2026-12-10). The slot rule generalized: `keep_as_pre` (the custom rule's body, now shared) puts every path an
+  absent slot covers (`slot-absent-paths.txt`, globs read as git pathspecs, from the ref being merged, else this
+  checkout's) back as it was before the merge, existence included: absent stays absent; a modify/delete conflict
+  there is settled and said (`── Absent slots: …  [queue=absent]  compose/queue (N file(s) changed upstream, left
+  out)`). An absent slot the data names nothing for stops the sync (it would keep nothing, silently). `in_kept_slot`
+  (custom or absent) replaces `in_custom_slot` in the drift report and the dependencies line. `sync.sh locks`: `SKIP
+  yarn (frontend absent)` (closes B5's note), `SKIP composer (backend absent)`. `.env.backend` joins the custom list
+  (R4); the backend contract and UPGRADING say so (no action).
+  **Proof:** `tests/sync-slot-rule.sh` S11–S16 (77 in the file, about 3 minutes): apps born from this tree's release
+  cut with the flags, synced to a synthetic 1.15.1 (handed off to its engine) that changes every slot's files and
+  rewrites the layout's sums. S11 frontend-only: no conflict left, nothing of five absent slots back, each said, the
+  frontend received its change, drift silent on them, compose-layout green. S12 API: no frontend back, the
+  dependencies line without `yarn.lock`, `locks` rc 0 and `SKIP yarn`. S13 R4 replayed on a custom backend: the
+  `.env.backend` conflict settled by the rule (before: `[MANUAL] combinar`), the app's file untouched. S14 control: a
+  default app receives every change. S15 💥 the destination's engine with the absent list emptied: `compose/queue`
+  comes back and compose-layout is red naming it (R13). S16 💥 the data naming nothing for the absent queue: the sync
+  stops, saying so. Product mutations, each alone on a copy, control clean: drift custom-only → 1; the dependencies
+  line custom-only → 1; locks without the frontend skip → 1; `.env.backend` out of the custom list → 3; `keep_as_pre`
+  without restoring the pre-merge files → 6 (S2, S5, S6: a custom backend loses its own files); no data check → 1;
+  the absent block not said → 1.
+  **Found while proving it:** (1) A2's scan (`slot-state.sh`) went red on the first version: `oliva_state … 2>/dev/null`
+  in the absent list; now the absent slots are read once with `oliva_states`, the error shown. (2) S15 as first
+  written emptied the list before the data check, so the engine stopped on "names nothing" and the reappearance was
+  never exercised (it passed on the aborted merge's conflict); the mutation now empties it after the check, and the
+  test asserts the engine went past it. (3) The control of the mutation run failed once on `git show | grep -q` under
+  pipefail (#68, four runs in parallel): read into a variable. (4) S14's "no absent block" matched B7's own UPGRADING
+  bullet in the printed notes: anchored at the line's start. (5) S13 first demanded no `CONFLICT` in the log: git
+  reports it, then the rule settles it; the assertion is "none left, settled by rule".
+  Battery (rc 0 after the fixes above): every test of B6's list plus `tests/custom-backend/ci.sh` (32, now in the
+  local battery: B6's CI red came from it) and sync-slot-rule 77; sync-handoff, slot-ownership, adopt-layout re-run
+  after the last `sync.sh` change. **Not run:** the four `*-live.sh` (no deploy guard added).
   **For B7:** `sync.sh locks` regenerates `frontend/yarn.lock` when Oliva's side has one (`git cat-file -e
   "$theirs:frontend/yarn.lock"`), so with the frontend absent it would call `run_yarn` (now refused, loudly): the slot
   rule must keep the frontend's lock out, and `locks` skip it.

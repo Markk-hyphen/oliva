@@ -160,6 +160,14 @@ nothing.
 and help keep its net alive; that is where outside help counts most (a framework's major versions
 are the part no automation understands).
 
+**Official kinds: an open track** (decided 2026-12-10, OS19 of the scaffolding epic). Taking on kinds is
+not an epic with an end: Oliva stays open to supporting more of them for as long as it lasts, one at a
+time, each when it is sustainable to keep its net alive and a community stands behind it. The scaffolding
+epic ships the mechanism (a kind's files materialized at birth and merged on every sync) and proves it with
+an executable test kind; it ships no official kind. FastAPI is the first candidate, with its design already
+written (the scaffolding runbook, "Phases D and E — carried out of the epic"). Each kind starts with its
+own phase 0: what its net needs, measured, before a line of it is written.
+
 ### The slots
 
 | Role | Default | Contract | Kind | Today |

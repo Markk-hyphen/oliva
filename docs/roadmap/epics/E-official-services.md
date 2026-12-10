@@ -3,8 +3,10 @@
 > **Status:** planned (2026-12-05). Scope widened to the whole scaffolding (roadmap item 3): four
 > states per slot — default, official kind, custom, absent — chosen at birth (OS10). Decisions
 > OS6–OS11 taken; the runbook is [`E-official-services-runbook.md`](E-official-services-runbook.md)
-> (1.14.2: the sync hand-off; 1.15.0: the state model, absent slots, the kind mechanism, FastAPI).
-> Nothing built yet. Next: 1.14.2, step P1. · **Origin:** the
+> (1.14.2: the sync hand-off; 1.15.0: the state model, absent slots, the kind mechanism).
+> **Scope cut (OS19, 2026-12-10):** no official kind ships with this epic; the FastAPI kind and its net
+> are the first candidate of the open official-kinds track (roadmap), and the mechanism is proven by an
+> executable test kind. Progress: the runbook's State line. · **Origin:** the
 > backend-slot epic's phase C, which made every slot declared and tested from outside, and the
 > maintainer's question that followed: now that nothing depends on anything, can Oliva offer more
 > than one robust backend and frontend?
@@ -155,6 +157,7 @@ read (the marker's readers, the sync's slot rule, the compose assembly, every gu
 | OS9 | **The sync hands off to the destination's engine** (`sync.sh start` only), released alone as 1.14.2: #55 made every change to the sync's own logic arrive one hop late, and cost 1.13.2 and phase D's manual `init --adopt` step |
 | OS10 | **Four states per slot** (`default`, an official kind by name, `custom`, `absent`), designed together. **The gateway is not absentable**: it is the only published port and what makes one origin |
 | OS11 | **Build order:** the state model, then absent for every slot, then kinds (FastAPI). Release split decided by size, never by cutting the design |
+| OS19 | **Official kinds leave the epic: an open track that never closes** (2026-12-10). The epic ships the kind mechanism, proven with fidelity by an executable test kind (the control backend as its files: conformance and `verify` green at birth and after each sync). FastAPI (OS6, OS14, OS16, OM12) is the first candidate of the track, taken on when it is sustainable and a community stands behind it; so is every later kind, one at a time, each with its own phase 0. Details: the runbook's OS19 |
 
 Findings H1–H6, the combination rules C1–C10, measurements OM1–OM6 (Compose `include` and
 `depends_on` semantics on 2.26.0, `git merge-file` and seeded conflicts) and the questions Q1–Q6
