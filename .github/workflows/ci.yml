@@ -719,9 +719,10 @@ jobs:
           fi
 
   deps-script:
-    # Cheap guard (no build, no Docker). `deps.sh` decides which images Trivy scans; a stage
+    # Cheap guard (no build). `deps.sh` decides which images Trivy scans; a stage
     # rename once made it scan an image called `prod`, and every audit ended red (friction X22).
-    name: deps.sh hands Trivy only registry images
+    # Scaffolding B5: with a slot absent it once handed Trivy only part of the present slots' images, rc 0.
+    name: deps.sh hands Trivy only registry images, every present slot's
     runs-on: ubuntu-latest
     steps:
       -
@@ -731,6 +732,16 @@ jobs:
       -
         name: Test the image list
         run: scripts/oliva/tests/deps-base-images.sh
+
+      -
+        # Oliva's own test (tests/ never reaches an app): deps.sh by the slots' states, offline (P2, B5).
+        name: deps.sh by slot state (tests/deps-slot.sh)
+        run: |
+          if [ ! -f tests/deps-slot.sh ]; then
+            echo "::notice::not Oliva's own repository (no tests/deps-slot.sh): nothing to do"
+            exit 0
+          fi
+          tests/deps-slot.sh "$RUNNER_TEMP/deps-slot"
 
   lint:
     name: Docker Lint
