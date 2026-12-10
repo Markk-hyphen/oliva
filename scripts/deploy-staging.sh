@@ -84,6 +84,9 @@ if ! oliva_states_check; then
 EOF
   exit 1
 fi
+# A failed `up` shows these services' logs: the backend's only while the slot is present (B4; an absent one
+# is "no such service"). Read after the slots' check above: the marker is valid here.
+UP_LOG_SERVICES=(gateway); _bp=0; slot_present backend || _bp=$?; (( _bp == 1 )) || UP_LOG_SERVICES=(migrate backend gateway)
 
 # The stack's command (scripts/lib/compose-files.sh): its list follows the marker the check above accepted.
 oliva_compose staging -p "$STAGING_PROJECT" || { echo "!! DEPLOY ABORTED: the stack's compose list cannot be built (above). Nothing was stopped." >&2; exit 1; }
@@ -185,15 +188,19 @@ echo ">> down"
 # follow is gone: the one-shot `migrate` service does it before anything else starts.
 echo ">> up -d --no-build --wait (target backend/scheduler/migrate: staging)"
 if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout "${OLIVA_DEPLOY_WAIT_TIMEOUT:-300}"; then
-  echo "!! up failed. Last lines of migrate, backend and gateway:" >&2
-  "${COMPOSE[@]}" logs --no-color --tail 25 migrate backend gateway >&2 || true
+  echo "!! up failed. Last lines of ${UP_LOG_SERVICES[*]}:" >&2
+  "${COMPOSE[@]}" logs --no-color --tail 25 "${UP_LOG_SERVICES[@]}" >&2 || true
   exit 1
 fi
 
 # The backend contract's Seed hook. It exists only in the staging and dev images (the
 # production image has no seed capability at all), and it replaces the staging data.
-echo ">> seeding (oliva-seed: staging fixtures)"
-docker exec "${STAGING_PROJECT}-backend-1" oliva-seed
+if (( _bp == 1 )); then
+  echo ">> seeding: SKIP (backend absent: no backend to seed)"
+else
+  echo ">> seeding (oliva-seed: staging fixtures)"
+  docker exec "${STAGING_PROJECT}-backend-1" oliva-seed
+fi
 
 echo ">> estado:"
 "${COMPOSE[@]}" ps

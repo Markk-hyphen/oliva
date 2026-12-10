@@ -81,6 +81,9 @@ if ! oliva_states_check; then
 EOF
   exit 1
 fi
+# A failed `up` shows these services' logs: the backend's only while the slot is present (B4; an absent one
+# is "no such service"). Read after the slots' check above: the marker is valid here.
+UP_LOG_SERVICES=(gateway); _bp=0; slot_present backend || _bp=$?; (( _bp == 1 )) || UP_LOG_SERVICES=(migrate backend gateway)
 
 # The stack's command (scripts/lib/compose-files.sh): its list follows the marker the check above accepted.
 oliva_compose shared -p "$APP_NAME" || { echo "!! DEPLOY ABORTED: the stack's compose list cannot be built (above). Nothing was stopped." >&2; exit 1; }
@@ -241,8 +244,8 @@ if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout "${OLIVA_DEPLOY_WAIT
   # The reason is in the containers' logs, not in the output of `up` (a failed migration,
   # the backend refusing to start on a public secret, a bad Caddyfile in the gateway, which
   # makes the whole stack look down even when the backend is fine): bring them here.
-  echo "!! up failed: the stack is NOT serving. Last lines of migrate, backend and gateway:" >&2
-  "${COMPOSE[@]}" logs --no-color --tail 25 migrate backend gateway >&2 || true
+  echo "!! up failed: the stack is NOT serving. Last lines of ${UP_LOG_SERVICES[*]}:" >&2
+  "${COMPOSE[@]}" logs --no-color --tail 25 "${UP_LOG_SERVICES[@]}" >&2 || true
   exit 1
 fi
 

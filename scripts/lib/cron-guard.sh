@@ -12,6 +12,14 @@
 # Uso: warn_if_cron_inactive "${COMPOSE[@]}"  → 1 si avisó. Los deploys lo llaman vía
 # run_upgrade_guards (lib/upgrade-guards.sh), que nunca aborta.
 
+# cron_scheduler_absent → 0 when the marker says scheduler=absent (the reader's error is shown, counts as present).
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/slot-state.sh"   # the marker's one reader (A2: a file that calls it loads it)
+cron_scheduler_absent() { local rc=0; slot_present scheduler || rc=$?; (( rc == 1 )); }
+
+# cron_absent_guard → 1 (with the message) when the scheduler is absent and the crontab has tasks; verify's queue step.
+cron_absent_guard() { cron_scheduler_absent || return 0; warn_if_cron_inactive; }
+
 warn_if_cron_inactive() {
   local crontab="backend/scheduler/crontab"
   [[ -f "$crontab" ]] || return 0
@@ -20,6 +28,22 @@ warn_if_cron_inactive() {
   local tasks
   tasks="$(grep -cvE '^[[:space:]]*(#|$)|^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=' "$crontab" || true)"
   [[ "$tasks" -gt 0 ]] || return 0
+
+  # The scheduler slot absent (scaffolding B4): the crontab stays (the backend image bakes it) but nothing runs it.
+  if cron_scheduler_absent; then
+    cat >&2 <<EOF
+
+!! ================================================================
+!! CRONTAB WITH NO SCHEDULER: $crontab has $tasks task(s), but
+!! .oliva-app says scheduler=absent: nothing runs them.
+!!
+!! Fix: give the app its scheduler:  ./oliva slot scheduler default
+!! or empty $crontab (keep the file: the backend image copies it).
+!! ================================================================
+
+EOF
+    return 1
+  fi
 
   # Si Compose no puede resolver la config, no hay nada confiable que afirmar: no avisar.
   local services

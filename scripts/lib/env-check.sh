@@ -87,6 +87,8 @@ oliva_manifest_skip_slots() {
   done <<< "$states"
   echo "${out[*]}"
 }
+# _ec_absent <slot> → 0 when the marker says absent. The reader's error is shown (its stderr), and counts as not absent.
+_ec_absent() { local rc=0; slot_present "$1" || rc=$?; (( rc == 1 )); }
 # The rows an absent slot's skip leaves out, for env check's one line per slot: NAME… (Oliva's manifest only).
 oliva_manifest_skipped_names() {
   awk -v s="$1" '/^[[:space:]]*(#|$)/ { next } $2 == s { printf "%s%s", (n++ ? " " : ""), $1 }' "${OLIVA_MANIFESTS[0]}"
@@ -1028,6 +1030,10 @@ env_check() {
       else [[ "$mode" == full ]] || continue; state="the app's service  ok"; fi
     elif [[ "$slot" == backend && "$bphp" == no ]]; then
       state="$bslot ($(if slot_owned_by_app backend; then echo "your own backend"; else echo "not Oliva's default backend"; fi)): Oliva's backend variables (APP_SECRET, JWT_PASSPHRASE, SYMFONY_TRUSTED_HOSTS) and JWT keys are the default backend's, not checked; your backend's own come from env.manifest"
+    elif _ec_absent "$slot"; then
+      # Realtime under Oliva's default backend (B3): absent, its rows still read.
+      state="absent, its keys still checked: Oliva's default backend signs Mercure tokens with MERCURE_JWT_SECRET"
+      [[ -n "${SLOT_ERR[$slot]:-}${SLOT_WARN[$slot]:-}" || "$mode" == full ]] || continue
     elif [[ -n "${REPLACED[$slot]:-}" ]]; then
       state="REPLACED (points at \"${REPLACED[$slot]}\", not Oliva's $(_ec_slot_service "$slot") service): its credentials and data are not checked by Oliva"
     elif [[ -n "${SLOT_ERR[$slot]:-}${SLOT_WARN[$slot]:-}" ]]; then state="default"
@@ -1041,17 +1047,14 @@ env_check() {
   done
   # Absent slots (B3): said once, in the full report only (a deploy's quiet run has nothing to act on).
   if [[ "$mode" == full ]]; then
-    local sk names prc
+    local sk names
     for sk in $skipset; do
-      prc=0; slot_present "$sk" || prc=$?          # the marker was read above: an error here is shown, not hidden
-      (( prc == 1 )) || continue
+      _ec_absent "$sk" || continue
       names="$(oliva_manifest_skipped_names "$sk")"
-      printf '   %-9s %s\n' "$sk" "absent: ${names:+its variables are not read nor generated ($names)}${names:-nothing to check}"; printed=1
+      if [[ -n "$names" ]]; then state="absent: its variables are not read nor generated ($names)"
+      else state="absent: nothing to check"; fi
+      printf '   %-9s %s\n' "$sk" "$state"; printed=1
     done
-    prc=0; slot_present realtime || prc=$?
-    if (( prc == 1 )) && [[ " $skipset " != *" realtime "* ]]; then
-      printf '   %-9s %s\n' realtime "absent, its keys still checked: Oliva's default backend signs Mercure tokens with MERCURE_JWT_SECRET"; printed=1
-    fi
   fi
   for line in "${share_lines[@]}"; do printf '   %-9s %s\n' share "$line"; printed=1; done
   for line in "${global_err[@]}";  do echo "   !! $line" >&2; printed=1; done

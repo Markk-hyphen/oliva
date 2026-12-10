@@ -145,6 +145,8 @@ _qg_read() {
   done < <(_qg_yaml; _qg_attributes)
 }
 
+# _qg_absent <slot> → 0 when the marker says absent (the reader's error is shown, and counts as present).
+_qg_absent() { local rc=0; slot_present "$1" || rc=$?; (( rc == 1 )); }
 _qg_is_amqp() { [[ "${1%%:*}" == amqp || "${1%%:*}" == amqps ]]; }
 
 queue_guard() {
@@ -185,6 +187,22 @@ queue_guard() {
     return 0
   fi
 
+  if (( ${#async[@]} )) && [[ "$services" != *" worker "* ]] && _qg_absent queue; then
+    cat >&2 <<EOF
+
+!! ================================================================
+!! QUEUES USED, QUEUE SLOT ABSENT: messages are routed to ${async[*]}
+!! (asynchronous${QG_DECL:+: backend/CONTRACT.md says 'Uses queues: yes'}), but .oliva-app says
+!! queue=absent: this app has no broker and no worker. Every dispatch fails.
+!!
+!! Fix: give the app its queue:  ./oliva slot queue default
+!! or route those messages synchronously (sync://) in messenger.yaml.
+!! If they are consumed outside this stack on purpose: OLIVA_QUEUE_CONSUMER=external
+!! ================================================================
+
+EOF
+    return 1
+  fi
   if (( ${#async[@]} )) && [[ "$services" != *" worker "* ]]; then
     cat >&2 <<EOF
 
@@ -327,6 +345,24 @@ EOF
   fi
   [[ -n "$ext" ]] && { _rt_external_note "$ext"; return 0; }
   [[ "$services" == *" realtime "* ]] && return 0
+  if _qg_absent realtime; then
+    cat >&2 <<'EOF'
+
+!! ================================================================
+!! REALTIME USED, REALTIME SLOT ABSENT: the app publishes to Mercure
+!! (code in backend/src uses Symfony\Component\Mercure) but .oliva-app
+!! says realtime=absent: there is no hub, the gateway answers 404 on
+!! /.well-known/mercure and the updates go nowhere.
+!!
+!! Fix: give the app its hub:  ./oliva slot realtime default
+!! or remove the Mercure publishing from backend/src. A hub outside
+!! this stack: GATEWAY_REALTIME_UPSTREAM and MERCURE_URL (this guard
+!! then lets it through).
+!! ================================================================
+
+EOF
+    return 1
+  fi
   cat >&2 <<'EOF'
 
 !! ================================================================

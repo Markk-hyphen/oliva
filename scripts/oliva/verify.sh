@@ -117,9 +117,21 @@ step() {
     if (( STEP_WARN )); then RESULTS+=("WARN  $name"); else RESULTS+=("PASS  $name"); fi
   else RESULTS+=("FAIL  $name"); FAILED=1; fi
 }
-# A step that reads the default backend (PHP, Symfony, FrankenPHP): skipped, out loud, under a custom one.
+# slot_absent <slot> → 0 when the marker says absent (the reader's error is shown, and counts as present).
+slot_absent() { local rc=0; slot_present "$1" || rc=$?; (( rc == 1 )); }
+# step_present <slot> <name> <function>: a step that needs the slot's services, skipped out loud when the slot is
+# absent (scaffolding B4, R16). A present slot runs the step as before.
+step_present() {
+  local slot="$1"; shift
+  only_off "$1" && return 0
+  if slot_absent "$slot"; then RESULTS+=("SKIP  $1 ($slot absent)"); return 0; fi
+  step "$@"
+}
+# A step that reads the default backend (PHP, Symfony, FrankenPHP): skipped, out loud, under a custom one, and
+# with no backend at all.
 step_default() {
   only_off "$1" && return 0
+  if slot_absent backend; then RESULTS+=("SKIP  $1 (backend absent)"); return 0; fi
   if (( ! BACKEND_PHP )); then
     RESULTS+=("SKIP  $1 (backend=$BACKEND_STATE: outside Oliva's net)"); CUSTOM_OWN+=("$1"); return 0
   fi
@@ -146,6 +158,7 @@ do_env() {
 do_queue() {
   queue_guard "${DEV[@]}" || return 1
   realtime_guard "${DEV[@]}" || return 1
+  cron_absent_guard || return 1
   echo "queues: nothing routed asynchronously without a consumer (worker or realtime relay)"
 }
 # An app carries the marker written by `./oliva init`. A repo that received Oliva 1.7.0 and
@@ -220,6 +233,9 @@ gw_base() {
   [[ -n "$hp" ]] || { warn "this stack's gateway publishes no port for 80 (is it up?)"; return 1; }
   echo "http://localhost:${hp##*:}"
 }
+# gw_knob <SLOT> → "-external" when the dev stack's gateway sends that slot's route to its knob (the suffix the
+# gateway itself reads, B2); empty otherwise. Not GATEWAY_<SLOT>_UPSTREAM: it always resolves (to Oliva's default).
+gw_knob() { "${DEV[@]}" config 2>/dev/null | _ec_service_env gateway | awk -F'\t' -v n="OLIVA_GATEWAY_$1_EXTERNAL" '$1 == n { print $2 }'; }
 do_gateway() {
   local base code ct body hdr
   base="$(gw_base)" || return 1
@@ -227,18 +243,32 @@ do_gateway() {
   read -r code ct < <(curl -s -o /tmp/v-gw.out -w '%{http_code} %{content_type}' "$base/gateway-health")
   body="$(cat /tmp/v-gw.out)"
   [[ "$code" == 200 && "$body" == "ok" ]] || { warn "/gateway-health = $code $body"; return 1; }
-  # /health, must be JSON (the regression step 1 of the phase fixes)
+  # /health, must be JSON (the regression step 1 of the phase fixes). The backend absent (B4): the gateway's own
+  # 404, JSON too, unless a knob sends the route elsewhere (then not Oliva's to judge: said).
+  local want_be=200 want_fe=200 said=""
+  if slot_absent backend; then
+    if [[ -n "$(gw_knob BACKEND)" ]]; then want_be=""; said+="; /health goes to GATEWAY_BACKEND_UPSTREAM (not checked)"
+    else want_be=404; fi
+  fi
+  if slot_absent frontend; then
+    if [[ -n "$(gw_knob FRONTEND)" ]]; then want_fe=""; said+="; / goes to GATEWAY_FRONTEND_UPSTREAM (not checked)"
+    else want_fe=404; fi
+  fi
   read -r code ct < <(curl -s -o /tmp/v-gw.out -w '%{http_code} %{content_type}' "$base/health")
-  [[ "$code" == 200 && "$ct" == application/json* ]] \
-    || { warn "/health through the gateway = $code $ct (expected 200 application/json)"; return 1; }
-  # /, must be HTML (frontend upstream reachable)
+  [[ -z "$want_be" || ( "$code" == "$want_be" && "$ct" == application/json* ) ]] \
+    || { warn "/health through the gateway = $code $ct (expected $want_be application/json$([[ $want_be == 404 ]] && echo ": the backend is absent, the gateway answers"))"; return 1; }
+  # /, must be HTML (frontend upstream reachable); the frontend absent: the gateway's 404.
   read -r code ct < <(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$base/")
-  [[ "$code" == 200 && "$ct" == text/html* ]] \
-    || { warn "/ through the gateway = $code $ct (expected 200 text/html; is the frontend upstream reachable?)"; return 1; }
+  if [[ "$want_fe" == 200 ]]; then
+    [[ "$code" == 200 && "$ct" == text/html* ]] \
+      || { warn "/ through the gateway = $code $ct (expected 200 text/html; is the frontend upstream reachable?)"; return 1; }
+  elif [[ -n "$want_fe" ]]; then
+    [[ "$code" == 404 ]] || { warn "/ through the gateway = $code (expected 404: the frontend is absent, the gateway answers)"; return 1; }
+  fi
   # CSP header present (missing = the gateway stopped owning the policy).
   hdr="$(curl -sI "$base/" | tr -d '\r' | grep -i '^content-security-policy:' | sed -n 1p)"
   [[ -n "$hdr" ]] || { warn "no Content-Security-Policy header through the gateway"; return 1; }
-  echo "/gateway-health ok; /health JSON; / HTML; CSP present (this stack's gateway, $base)"
+  echo "/gateway-health ok; /health ${want_be:-elsewhere}$([[ $want_be ]] && echo " JSON"); / ${want_fe:-elsewhere}$([[ $want_fe == 200 ]] && echo " HTML"); CSP present (this stack's gateway, $base)$said"
 }
 # The app's compose layer (scripts/lib/layer-guard.sh), dev and production: PASS with what it adds, FAIL on
 # anything a layer may not do, SKIP (set below) when compose.app.yml and compose.override.yml add nothing.
@@ -310,7 +340,13 @@ do_conformance() {
   echo "$out"
   case $rc in 0) return 0 ;; 2) STEP_WARN=1; return 0 ;; *) return 1 ;; esac
 }
-do_prod_build() { "${PROD[@]}" build backend frontend gateway; }
+# The images this production stack builds, of the present slots: naming an absent slot's service fails
+# ("no such service"), and the app's layer builds its own in the deploys.
+do_prod_build() {
+  local svc=() s
+  for s in backend frontend; do slot_absent "$s" || svc+=("$s"); done
+  "${PROD[@]}" build "${svc[@]}" gateway
+}
 # The default: every profile, since its image carries every command a backend-image service can
 # run. A custom backend: the profiles this checkout turns on, like the deploys, since its image only
 # needs the commands of the services it uses (what the card declares; the guards check they match).
@@ -427,18 +463,20 @@ step backend     do_backend
 step mounts      do_mounts
 step up          do_up
 step_default php-version do_php_version
-step health      do_health
+step_present backend health do_health
 step_default worker-mode do_worker_mode
 step_default dev-cache   do_dev_cache
 step gateway     do_gateway
 # The hub is its own service (profile `realtime`). No hub in this stack, nothing to test.
-if grep -qx realtime <<< "$("${DEV[@]}" ps --services 2>/dev/null)"; then step mercure do_mercure
-elif ! only_off mercure; then RESULTS+=("SKIP  mercure (realtime profile off)"); fi
-step migrations  do_migrations
+if only_off mercure; then :
+elif slot_absent realtime; then RESULTS+=("SKIP  mercure (realtime absent)")
+elif grep -qx realtime <<< "$("${DEV[@]}" ps --services 2>/dev/null)"; then step mercure do_mercure
+else RESULTS+=("SKIP  mercure (realtime profile off)"); fi
+step_present backend migrations do_migrations
 step_default schema do_schema
-step tests       do_tests
+step_present backend tests do_tests
 step prod-build  do_prod_build
-step gate        do_gate
+step_present backend gate do_gate
 step layer       do_layer
 (( LAYER_EMPTY )) && RESULTS[-1]="SKIP  layer (compose.app.yml adds nothing)"
 NAMES_SKIP=0
@@ -446,6 +484,7 @@ step names       do_names
 (( NAMES_SKIP )) && RESULTS[-1]="SKIP  names (no shared network on this machine)"
 step_default prod-worker do_prod_worker
 if only_off ci-build; then :
+elif slot_absent backend; then RESULTS+=("SKIP  ci-build (backend absent)")
 elif (( ! BACKEND_PHP )); then RESULTS+=("SKIP  ci-build (backend=$BACKEND_STATE: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
 elif fork_has_extensions; then step ci-build do_ci_build
 else RESULTS+=("SKIP  ci-build (php-extensions.txt vacío)"); fi

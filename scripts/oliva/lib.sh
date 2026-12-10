@@ -24,8 +24,9 @@ warn() { echo "!! $*" >&2; }
 require_repo_root() {
   # The project's root, in either compose layout: sync.sh runs on a pre-1.14.0 tree too (it is what brings
   # 1.14.0). Whatever runs compose refuses the old layout itself (scripts/lib/compose-files.sh), naming
-  # `./oliva init --adopt`.
-  [[ ( -f compose.base.yml || -f docker-compose.yml ) && -d backend && -d frontend ]] \
+  # `./oliva init --adopt`. Not backend/ nor frontend/: either can be an absent slot since 1.15.0 (scaffolding B4);
+  # scripts/oliva/ is in every Oliva tree.
+  [[ ( -f compose.base.yml || -f docker-compose.yml ) && -d scripts/oliva ]] \
     || die "run this from the project's root (where compose.base.yml is)."
 }
 
