@@ -83,6 +83,11 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   in `verify`, `doctor` and the deploys; the queue, realtime and cron guards are red when the app uses a slot it
   left out. The project root no longer needs `backend/` and `frontend/` (either can be absent). Nothing changes for
   an app with every slot.
+- Dependency upkeep follows the slots (scaffolding B5): `deps.sh report`, `audit`, `update` and `scan-images` neither
+  scan nor report an absent slot's images, runtime or packages (EOL, yarn, composer, Trivy), and say so once
+  (`SKIP  absent: …`, `SKIP (frontend absent)`). A present slot whose Dockerfile is missing now makes the scan red,
+  naming it, instead of a shorter list. They stop first on a broken `.oliva-app`. Nothing changes for an app with
+  every slot (the same six base images).
 
 ## 1.14.2 — 2026-12-09
 

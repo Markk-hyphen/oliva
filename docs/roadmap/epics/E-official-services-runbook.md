@@ -13,10 +13,10 @@ official kind (FastAPI first), its own (`custom`) or nothing (`absent`) — and 
 gateway, guards, env, deps, sync, CI) honours that choice, refuses the combinations that cannot work, and
 keeps honouring it on every sync.
 
-**State (2026-12-09):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
+**State (2026-12-10):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
 after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-B, step B5 (B4 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+B, step B6 (B5 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -1121,3 +1121,43 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   `no_red` captures and demands a summary; a red printed nothing of verify's output in CI, now each run's summary
   (or its log's end) and each deploy's tail are dumped. absent-live 41/41 locally. The product side is friction T11
   (`env init` does not write `HOST_UID`; `doctor` cannot see the mismatch while the backend never starts): open.
+- **B5 — `deps.sh` on an absent slot** (`feat/scaffolding`, 2026-12-10). `dep_absent <slot>` (the reader's
+  `slot_present`; its error counts as present, so a missing file is loud) in `deps.sh`; `report`, `audit`, `update`
+  and `scan-images` check the marker first (`deps_marker_ok`). Base images: the Dockerfiles of the present slots only,
+  each read on its own, the compose images of the files in the tree (an absent slot's are removed with it; the layout
+  guard is red otherwise); one line says what is absent (`SKIP  absent: queue realtime`). EOL: nodejs, postgresql,
+  rabbitmq `SKIP (<slot> absent)`; php/symfony, composer, runtime `SKIP (backend absent)` (`skip_php` said "backend=absent:
+  outside Oliva's net"); yarn (`report`, `audit`, its summary row, `update`) `SKIP (frontend absent)`. supercronic still
+  reported with the scheduler absent while the backend is the default (OS18: its image carries it). `run_yarn` reads its
+  image first (no `docker run ""`, P2's class).
+  **Found by measuring before writing (a probe on three absent apps, the old code):** the runbook expected noise; the
+  real failure was worse. `base_images` ran one `awk` over the four Dockerfiles: at the first missing one awk exited 2
+  and `set -e` ended the group before the compose images' `grep`. Trivy was handed only part of the **present** slots'
+  images, rc 0: lean (database present) without pgvector; api without caddy, mercure, pgvector, rabbitmq; fe nothing.
+  No app can be born with an absent slot yet (B6), so no app was exposed. Also: `report` cut silently (the last line
+  of `report_eol` was `[[ -n "$rabbit" ]] && …`, rc 1 with the queue absent; `sc_cur=$(awk … backend/Dockerfile)` with
+  the backend absent); a false `⛔ no hay frontend/yarn.lock` with the frontend absent; postgresql's EOL reported with
+  the database absent; `audit` reported "yarn audit reporta CVEs" from `docker run ""`. A present slot whose Dockerfile
+  is missing is now red, naming the file; the scan still scans what it could and says the list is incomplete.
+  **Proof:** `tests/deps-slot.sh` D6 (21, offline, about 15 s; 44 in the file): fe, api, lean against the default app
+  (its six images): the exact image list and what Trivy is handed per class, the absent said once, each layer called
+  as deps.sh's commands call it (set -e on, not under `if`/`||`, which turns set -e off in the function and would hide
+  a silent cut: the first harness did exactly that, caught before running), audit's rows, 💥 a present slot's
+  Dockerfile missing (base list rc 1 naming it, scan red, `run_yarn` refused, docker never run), a broken marker
+  (scan-images stops, nothing scanned). Harness bugs found on the way, each fixed before trusting a result: `"$@"`
+  inside a `check` expression is check's own arguments; D2/D4 leave the default app's `backend/Dockerfile` mutated (the
+  control list came from it); an fe assertion expected yarn skipped with the frontend present. Product mutations, each
+  alone on a copy, control clean first: the old single awk → 11 red; `run_yarn` without its image check → 1; `skip_php`
+  without the absent branch → 2; `report_eol` ending on `[[ … ]] &&` → 3; `scan_images` dropping the base list's
+  failure → 1 (a first version mutated only the loop's source while the failure was still captured above it: not seen,
+  the mutation was wrong, redone); `report_yarn` without the skip → 1; `audit` running yarn with the frontend absent →
+  1; scan-images without the marker check → 1; the absent line gone → 3.
+  Battery (rc 0, no FAIL, nothing left running): slot-state 63, deps-slot 44, deps-base-images 5, ci-helpers 29,
+  states-check 50, compose-layout 129, compose-slots 72, slot-ownership 30, adopt-layout 60, init-custom 38,
+  custom-guards 37, sync-slot-rule 55, sync-handoff 30, env-secrets 91, env-absent 27, layer-guard 77, image-identity
+  15, image-gate 23, probes 13, gateway-upstreams 50, bind-mounts 35, verify-slot 72, compose-semantics-probe (done),
+  gateway-slots 56, absent-live 41. **Not run:** app-layer-live, gateway-upstreams-live, shared-names-live,
+  staging-secrets-live (B5 adds no deploy guard and none of them reaches `deps.sh` or `run_yarn`).
+  **For B7:** `sync.sh locks` regenerates `frontend/yarn.lock` when Oliva's side has one (`git cat-file -e
+  "$theirs:frontend/yarn.lock"`), so with the frontend absent it would call `run_yarn` (now refused, loudly): the slot
+  rule must keep the frontend's lock out, and `locks` skip it.

@@ -190,6 +190,11 @@ Red, naming the fix `./oliva slot <slot> default`: Mercure used in `backend/src`
 routed asynchronously with the queue absent, a task in `backend/scheduler/crontab` with the scheduler absent (the
 file stays: the backend image copies it).
 
+`scripts/oliva/deps.sh` (`report`, `audit`, `update`, `scan-images`) does the same: an absent slot's base images,
+runtime EOL and packages are not scanned nor reported, and one line says which (`SKIP  absent: queue realtime`). A
+present slot whose Dockerfile is missing is red, naming the file: the scan never passes on a shorter list.
+supercronic is still reported with the scheduler absent, since the default backend's image carries it.
+
 ### Pointing the gateway elsewhere (since 1.13.0)
 
 The gateway routes `/api` and `/health` to the backend, `/.well-known/mercure` to the hub and the
