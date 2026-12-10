@@ -458,6 +458,10 @@ jobs:
         if: steps.own.outputs.yes == 'true'
         name: An absent slot's environment, env init and env check on every stack (tests/env-absent.sh)
         run: tests/env-absent.sh "$RUNNER_TEMP/env-absent"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Birth flags, every combination class and every refusal (tests/birth-slots.sh)
+        run: tests/birth-slots.sh "$RUNNER_TEMP/birth-slots"
 
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía
