@@ -161,6 +161,23 @@ hub; a custom backend that posts straight to the hub needs the hub only.
   (the relay reads the app's own database; nothing is shared). `./oliva init --demo` turns on the
   `realtime` and `realtime-relay` profiles, since the live canvas publishes through Mercure.
 
+### The gateway follows the slots (since 1.15.0)
+
+Each of the gateway's three routes belongs to a slot, and its state picks the route's snippet:
+`gateway/slots/<slot>.<state><external>.caddy` (Oliva's files, baked into the image, bind-mounted in dev).
+
+- **Present** while the slot's compose files are loaded: `compose/<slot>/base.yml` sets
+  `OLIVA_GATEWAY_<SLOT>=present` on the gateway, and nothing else does. **Absent** (unset): the route answers
+  404, as JSON for `/api*`, `/health` and `/.well-known/mercure` (`{"error":"no backend in this app",…}`),
+  even if a stray container of the slot still runs.
+- **`-external`** while the slot's knob below is set (`STAGING_` in staging): the route goes there, present or
+  absent. An absent backend with `GATEWAY_BACKEND_UPSTREAM` set is a frontend-only app talking to an API elsewhere.
+- **Never set a state by hand.** The layer guard refuses `OLIVA_GATEWAY_*` in `compose.app.yml` and in the app's
+  `env.manifest`. A typo or an empty value makes the gateway refuse to start, naming the file
+  (`File to import not found: /etc/caddy/slots/backend.presnt.caddy`), never a silent "absent".
+- `/gateway-health` answers 200 in every state. The realtime slot present with its `realtime` profile off still
+  answers 502 (no upstream), as before; the realtime guard covers that case.
+
 ### Pointing the gateway elsewhere (since 1.13.0)
 
 The gateway routes `/api` and `/health` to the backend, `/.well-known/mercure` to the hub and the

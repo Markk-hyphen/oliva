@@ -71,6 +71,11 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   are Oliva's (the contract every backend runs under) and arrive with the sync. An app born custom on 1.15.0
   gets its dev setup in three files (backend services; the worker; the scheduler); an older custom app keeps
   its one `compose/backend/dev.yml`, which still works.
+- The gateway follows the slots (scaffolding B2): each route's snippet is `gateway/slots/<slot>.<state>.caddy`,
+  picked by `OLIVA_GATEWAY_<SLOT>`, which the slot's own compose file sets. Nothing changes for an app with
+  every slot (identical routes; `gateway/app.d/` untouched). An absent slot's route answers 404 (JSON on the
+  backend's and the hub's paths) instead of 502; a knob (`GATEWAY_*_UPSTREAM`, `STAGING_` in staging) still
+  sends it elsewhere. `OLIVA_GATEWAY_*` are Oliva's: the layer guard refuses them in `compose.app.yml`.
 
 ## 1.14.2 — 2026-12-09
 

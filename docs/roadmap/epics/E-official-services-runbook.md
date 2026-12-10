@@ -16,7 +16,7 @@ keeps honouring it on every sync.
 **State (2026-12-09):** 1.14.2 released (P1–P3, ledger below). 1.15.0: step 0 done (OM7–OM10, OM13; OM11
 after phase B, OM12 at the start of phase D), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). Next: phase
-B, step B2 (B1 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+B, step B3 (B2 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -1019,3 +1019,30 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   sets; 💥 without the archive the pending list drops 47 → 22 lines), `release.sh` refuses past 48 KB (💥 51 KB
   → refused), the 1.15.0 note no longer sends 1.14.0/1.14.1 through 1.14.2 (whose 87 KB notes kill their
   engines with a recent git; a tag cannot change).
+  **CI green** on the branch after the archive (run 48435020645, 17 jobs, N14 included on git 2.56).
+- **B2 — the gateway by slot** (`feat/scaffolding`, 2026-12-09). OM7 with R3, as designed: twelve snippets
+  `gateway/slots/<slot>.<present|absent>[-external].caddy` (Oliva's, baked into the image, bind-mounted read-only in
+  dev, in `owned-paths.txt`); the Caddyfile imports `<slot>.{$OLIVA_GATEWAY_<SLOT>:absent}{$OLIVA_GATEWAY_<SLOT>_EXTERNAL}`.
+  Presence set only by `compose/{backend,realtime,frontend}/base.yml`; the `-external` suffix by `compose.base.yml`
+  from `GATEWAY_*_UPSTREAM` and by `compose/gateway/staging.yml` from `STAGING_GATEWAY_*` (R3: never a presence
+  there). An absent route answers 404 (JSON on `/api*`, `/health`, the hub's path), `handle_errors` kept. The six
+  `OLIVA_GATEWAY_*` reserved in `layer-data.txt`.
+  **Proof:** `tests/gateway-slots.sh` (56, live, CI `compose-ends` on both Compose ends): the 8 combinations of the
+  three slots absent × dev, prod, shared, staging through each stack's real list into the real image, stubs of every
+  slot always running (an absent route 404 with its container up, R22); the knobs present and absent on each stack,
+  staging on its own (production's knob never reaches it); 💥 R3 (the presence in the gateway's staging file → `/api`
+  404, seen); a typo and an empty state → the gateway refuses to start naming `slots/backend.presnt.caddy` /
+  `backend..caddy`; the layer setting a state → refused, also with the backend absent and its files gone (phase B as
+  it will be) while the app's `env.manifest` declares it; dev's bind mount and the gateway's own 502 JSON. Product
+  mutations, each alone: Caddyfile back to an unconditional backend → 23 red; presence line gone → 22; no `-external`
+  in the base → 3; no `COPY slots/` → 47 (every gateway down); the reservation gone → 1 (first not seen: the
+  simulation kept the absent slot's files; fixed to remove them, then seen); staging's own suffix gone → 4; dev's
+  bind gone → 1. Identity with v1.14.2/1.13.2 (`compose-slots`, `slot-ownership`) now leaves out exactly B2's
+  additions (`tests/lib/canon-b2.py`) and asserts them: the six variables, three `present`, three empty, nothing else.
+  **Found while proving it:** `./oliva conformance` starts Oliva's gateway image outside any stack list, so its
+  gateways had no presence: K1/K10 red (404). Fixed (`conformance.compose.yml`: the backend present); probes 13/13,
+  verify-slot 72/72. The test's first run on a clean tree (CI) would have failed on an empty `git apply`: fixed.
+  Battery: compose-layout 129, compose-slots 72, slot-ownership 30, adopt-layout 60, layer-guard 77, env-secrets
+  90, gateway-upstreams 50, states-check 50, image-identity 15, probes 13, shared-names-live 22,
+  staging-secrets-live 22, verify-slot 72, the rest unchanged; `gateway-upstreams-live` (21) and `app-layer-live`
+  (43) on a copy with production's port moved (crypto-pulse holds :80 here).
