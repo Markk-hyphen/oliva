@@ -52,6 +52,10 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   the way: with a recent git (2.56 measured; 2.43 is not affected) the old engines' `sync.sh start
   v1.14.2` ends silently with exit 141 right after creating its branch (X46: 1.14.2's notes are past the
   pipe buffer). If that happened, delete the branch it made and sync straight to 1.15.0.
+- [merge, guard: states] An app born `--backend=custom` whose `backend/CONTRACT.md` answers `Uses queues: no` or
+  `Runs scheduled tasks: no` while the queue or the scheduler is present: until now this was announced; now that a
+  slot can be left out, `verify` (step `states`), `doctor` and both deploys stop on it. Answer `yes` in the card if the
+  backend does use it, or leave the slot out: `./oliva slot queue absent` (or `scheduler`).
 - [decision] A script or a document of your own that names `compose.prod.yml`, `compose.staging.yml` or
   `compose.shared-infra.yml` stops working (Compose: "no such file"). Use `$(./oliva compose-files
   <dev|prod|shared|staging>)` instead: the list, in its order, for this app's slots.

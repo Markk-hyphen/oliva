@@ -129,6 +129,11 @@ EOF
 out="$( cd "$ALL" && ./oliva init --adopt --queue=absent 2>&1 )"; rc=$?   # refused at parsing, before --adopt looks at the app
 check "💥 --adopt with a slot flag other than --backend=custom: refused, a birth flag" '(( rc != 0 )) && grep -q "is a birth flag" <<< "$out"'
 
+echo "── release's lint of UPGRADING 1.15.0 (B6's action names the states step as its guard)"
+lint="$( cd "$ALL" && bash -c 'source scripts/oliva/lib.sh; source scripts/lib/upgrade-guards.sh; lint_upgrade_actions 1.15.0' 2>&1 )"; rc=$?
+check "the lint passes (rc $rc), the guard \`states\` known" '(( rc == 0 )) && grep -q "guard: states" "$ALL/docs/oliva/UPGRADING.md"'
+[[ $rc == 0 ]] || echo "$lint" | sed 's/^/      /'
+
 echo
 if (( FAILS == 0 )); then echo "birth-slots: every assertion held"; rm -rf "$WORK"; exit 0; fi
 echo "birth-slots: $FAILS assertion(s) failed (work dir kept: $WORK)"

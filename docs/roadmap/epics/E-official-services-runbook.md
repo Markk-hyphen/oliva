@@ -1199,6 +1199,16 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   probes 13, gateway-upstreams 50, bind-mounts 35, verify-slot 72, compose-semantics-probe (done), gateway-slots 56,
   birth-slots 66, absent-live 41. **Not run:** the four `*-live.sh` (B6 adds no deploy guard; `init`'s path is born in
   CI by the app-layer and custom-backend jobs).
+  **CI red, then fixed (run 48611627588, 16/17):** job `custom-backend`, verify `FAIL states`: the control backend's
+  card answers `Uses queues: no` / `Runs scheduled tasks: no`, and it was born `--backend=custom` with both present.
+  Until B6 C5/C7 only announced that (absent was pending); with absent running they refuse, as designed. Not caught
+  locally: the battery does not run `tests/custom-backend/ci.sh`. Fixed in the test (born `--queue=absent
+  --scheduler=absent`, as its card says; ci.sh then CONFORMANT and verify green locally). The same red reaches any app
+  born custom on 1.13/1.14 with such a card: UPGRADING 1.15.0 has the action `[merge, guard: states]` (answer `yes`, or
+  `./oliva slot <slot> absent`: one more reason phase F lands before the release). No real app is custom (their markers
+  checked, read only). Release's lint refused `guard: states` (it knew only steps written `step <id>` at a line's
+  start; verify's is `else step states …`): the detector accepts that form; `birth-slots` asserts the lint passes
+  (mutation: the old detector → seen; `stat` and `nope` still refused).
   **For B7:** `sync.sh locks` regenerates `frontend/yarn.lock` when Oliva's side has one (`git cat-file -e
   "$theirs:frontend/yarn.lock"`), so with the frontend absent it would call `run_yarn` (now refused, loudly): the slot
   rule must keep the frontend's lock out, and `locks` skip it.

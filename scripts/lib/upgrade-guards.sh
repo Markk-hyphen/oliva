@@ -133,7 +133,8 @@ run_upgrade_guards() {
 upgrade_guard_exists() {
   local id="$1" g
   for g in "${UPGRADE_GUARDS[@]}"; do [[ "$g" == "$id" ]] && return 0; done
-  grep -qE "^step +$id( |$)" "$(dirname "${BASH_SOURCE[0]}")/../oliva/verify.sh" 2>/dev/null
+  # A step is a line that runs `step <id> …`, at its start or after `else` (the states step: `else step states …`).
+  grep -qE "^[[:space:]]*(else[[:space:]]+)?step +$id( |$)" "$(dirname "${BASH_SOURCE[0]}")/../oliva/verify.sh" 2>/dev/null
 }
 
 # ── Acciones pendientes ─────────────────────────────────────────────────────────
