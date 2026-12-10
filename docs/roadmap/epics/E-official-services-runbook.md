@@ -18,7 +18,7 @@ keeps honouring it on every sync.
 after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
 (the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
-with an executable test kind. Next: phase B, step B8 (B7 done: ledger). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+with an executable test kind. Phase B done (B8: ledger). Next: OM11 (the three apps' copies across the hand-off), then the release split (OS11). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -1255,6 +1255,31 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   Battery (rc 0 after the fixes above): every test of B6's list plus `tests/custom-backend/ci.sh` (32, now in the
   local battery: B6's CI red came from it) and sync-slot-rule 77; sync-handoff, slot-ownership, adopt-layout re-run
   after the last `sync.sh` change. **Not run:** the four `*-live.sh` (no deploy guard added).
+- **B8 — the layer guard on absent slots** (`feat/scaffolding`, 2026-12-10). 🔍 first, as the step asks: the
+  unchanged guard on the split layout was green (layer-guard 77 in B5–B7's batteries). **Measured before writing**, on
+  born apps (frontend-only; queue absent): a whole service named `backend` in `compose.app.yml` with the backend absent
+  was **green** (`+ backend  python:3.13-slim …`): the slot replaced through the layer, with no declaration, card or
+  image gate. `backend: depends_on: pdf`, an app service `depends_on: [backend]`, `worker:` and `rabbitmq:` keys with the
+  queue absent were red, but with Compose's words only ("has neither an image nor a build context", "depends on
+  undefined service"), naming no slot and no fix. Now: a service the layer adds under one of Oliva's service names
+  (`slot-services.txt`) is refused; a `config` failure whose service is one of Oliva's names is translated (both
+  `compose.app.yml` and `compose.override.yml`): the absent slot named (its own slot when absent, else the absent ones
+  it needs: `worker` → the queue), with the fix (`./oliva slot <slot> default` for queue, realtime, scheduler,
+  frontend; "chosen at birth" for the backend and the database, OS15). Any other Compose error is passed as before.
+  `OLIVA_GATEWAY_*` reserved: done in B2 (layer-data `var` lines), unchanged. `layer-guard.sh` now sources the reader
+  itself (A2).
+  **Proof:** `tests/layer-guard.sh` B8 (10, 87 in the file): the runbook's 💥 (`backend: depends_on: pdf`, dev and
+  prod), the reverse dependency, the whole service named `backend`, the same in `compose.override.yml`, `worker` and
+  `rabbitmq` with the queue absent, each refused for its reason and never with Compose's words; controls: an app
+  service in the frontend-only app passes; a `depends_on` on a name that is not Oliva's keeps Compose's error. Product
+  mutations, each alone, control clean: the app file's translation gone → 6; the name check gone → 1; the override's
+  translation gone → 1; `depends_on` not recognized → 2; the fix naming every absent slot → 6; every unresolved name
+  treated as Oliva's → 1 (the control).
+  Battery (rc 0, no FAIL, 27 tests): as B7's, layer-guard 87. **Not run:** the four `*-live.sh` (the deploys call the
+  same `layer_guard`; no new deploy step).
+  **End of phase B.** Phase B's steps B1–B8 done. Next, as the runbook orders: OM11, then the release split (OS11):
+  whether 1.15.0 ships A+B (+F, which the guards and UPGRADING already name, +G) and the kind mechanism (C) goes to
+  1.16.0.
   **For B7:** `sync.sh locks` regenerates `frontend/yarn.lock` when Oliva's side has one (`git cat-file -e
   "$theirs:frontend/yarn.lock"`), so with the frontend absent it would call `run_yarn` (now refused, loudly): the slot
   rule must keep the frontend's lock out, and `locks` skip it.

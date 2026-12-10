@@ -105,6 +105,10 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   (frontend absent)` and `SKIP composer (backend absent)`. A custom backend's `.env.backend` is the app's from now on:
   the sync no longer brings Oliva's changes to it (they were FrankenPHP's, and every one was a conflict). Nothing
   changes for an app with every slot and the default backend.
+- The layer guard knows absent slots (scaffolding B8): a key on, a `depends_on` on, or a whole service named like one
+  of Oliva's services this app's stack does not have (`backend:` with the backend absent, `worker:` with the queue
+  absent) is refused naming the absent slot and how to bring it back, instead of Compose's "has neither an image nor
+  a build context". Nothing changes for an app with every slot.
 
 ## 1.14.2 — 2026-12-09
 

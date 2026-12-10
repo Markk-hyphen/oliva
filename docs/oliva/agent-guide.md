@@ -410,6 +410,7 @@ fix:
 | `container_name:`, `name:` on a network or volume, `external:` | global to the Docker daemon: they collide with the next app, and with this app's staging |
 | `network_mode:`, a service off `app_network`, a service on `proxy_net`/`data_net` | off the app's network nothing reaches it; on a shared one its name answers for every app (X35) |
 | a service named `postgres` or `rabbitmq` | infra's names on `data_net` (layer-data.txt `reserved`) |
+| a key on, a `depends_on` on, or a service named like one of Oliva's services this app's stack does not have (its slot absent: `backend:` with the backend absent, `worker:` with the queue absent) | Compose would answer "has neither an image nor a build context"; a whole service of that name would replace the slot through the layer, with no declaration, card or image gate. The message names the absent slot and how to bring it back (since 1.15.0) |
 | a building service without exactly `image: ${COMPOSE_PROJECT_NAME}-<service>:${OLIVA_STACK:-dev}` | without it dev and production builds share one tag; any other name is host-wide |
 | a restart policy with no healthcheck (compose's or the image's) | a crash loop passes `up --wait` as healthy |
 | a writable bind of the checkout, in staging (announced in production) | production and staging on one host would write the same directory (`:ro`, or a named volume) |
