@@ -19,6 +19,7 @@
 # memory and never printed, hashed or quoted (they may be secrets): only keys, names and image refs.
 # Requires bash, awk (POSIX: hosts run mawk) and docker compose; no jq. Self-contained, like every file
 # of scripts/lib (the deploys source them without scripts/oliva/lib.sh).
+source "$(dirname "${BASH_SOURCE[0]}")/slot-state.sh"   # the marker's one reader (A2: a file that calls it loads it)
 
 source "$(dirname "${BASH_SOURCE[0]}")/compose-files.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/backend-slot.sh"
@@ -269,10 +270,13 @@ _lg_judge() {
   done <<< "$facts"
 
   # ── services the file adds ──
-  local s reserved
+  local s reserved onames
   reserved=" $(awk '$1 == "reserved" { printf "%s ", $2 }' "$LG_DATA" 2>/dev/null)"
+  onames=" $(_lg_oliva_names | tr '\n' ' ')"
   for s in "${LG_ADDED[@]:${LG_ADDED_FROM:-0}}"; do
     local desc health=""
+    # Added, yet named like one of Oliva's services: that service is not in this stack (its slot is absent).
+    [[ "$onames" == *" $s "* ]] && LG_ERR+=("$(_lg_absent_msg "$s" "$f" "a service of that name")")
     [[ -n "${cname[$s]:-}" ]] && LG_ERR+=("$s: container_name in $f: global to the Docker daemon, it collides with the next app (and with this app's staging). Drop it: Compose names the container")
     [[ -n "${nmode[$s]:-}" ]] && LG_ERR+=("$s: network_mode in $f takes it out of the app's network (OD7). Use networks: [app_network]")
     [[ "$reserved" == *" $s "* ]] && LG_ERR+=("$s: a reserved name (an infra service on data_net): a layer service called \"$s\" would take that name over in this app's own connection strings (OD7, M19). Rename it")
@@ -421,9 +425,42 @@ oliva_service_slot() {   # the slot a service belongs to (scripts/oliva/slot-ser
 # The first line of Compose's error that is not one of its warnings (an unset variable is warned first).
 _lg_compose_error() { grep -v 'level=warning' "$1" | sed -n 1p; }
 
+# A service of Oliva's that this app's stack does not have, because a slot it needs is absent (scaffolding B8).
+# The layer cannot touch it (Compose: "has neither an image nor a build context", or "depends on undefined
+# service"), and must not define one of that name: that would replace the slot through the layer, without its
+# declaration, its card or the image gate.
+_lg_oliva_names() { awk '!/^[[:space:]]*#/ && NF { for (i = 2; i <= NF; i++) print $i }' scripts/oliva/slot-services.txt 2>/dev/null; }
+# _lg_absent_msg <svc> <file> <what the file does with it>
+_lg_absent_msg() {
+  local svc="$1" f="$2" what="$3" owner gone fix="" s
+  owner="$(oliva_service_slot "$svc")"
+  gone="$(oliva_states | sed -n 's/=absent$//p' | tr '\n' ' ')"
+  # Its own slot absent: that one is the reason. Else (worker, its slot present) one of the others it needs.
+  local why="$gone"; [[ " $gone " == *" $owner "* ]] && why="$owner"
+  for s in $why; do
+    case "$s" in
+      queue|realtime|scheduler|frontend) fix+="${fix:+, }./oliva slot $s default" ;;
+      *) fix+="${fix:+, }the $s is chosen at birth (./oliva init --$s=…)" ;;
+    esac
+  done
+  echo "$svc: $what in $f, but it is one of Oliva's services ($owner slot) and this app's stack has no $svc: $([[ "$why" == "$owner" ]] && echo "the $owner is absent" || echo "a slot it needs is absent (absent here: ${gone% })"). Remove it from $f; to have it: ${fix:-.oliva-app says nothing absent}"
+}
+# _lg_absent_from_error <error file> <file>: Compose's error names one of those services → the message above.
+_lg_absent_from_error() {
+  local line svc what
+  line="$(_lg_compose_error "$1")"
+  if [[ "$line" =~ service\ \"([^\"]+)\"\ has\ neither\ an\ image\ nor\ a\ build ]]; then
+    svc="${BASH_REMATCH[1]}"; what="a key on it"
+  elif [[ "$line" =~ depends\ on\ undefined\ service\ \"([^\"]+)\" ]]; then
+    svc="${BASH_REMATCH[1]}"; what="named in a depends_on"
+  else return 1; fi
+  grep -qx -- "$svc" <<< "$(_lg_oliva_names)" || return 1
+  _lg_absent_msg "$svc" "$2" "$what"
+}
+
 layer_guard() {
   local mode="${1:-verify}" stack="${2:-}"; shift 2 || true
-  local prev cur cfg_o cfg_a cfg_d err proj
+  local prev cur cfg_o cfg_a cfg_d err proj msg
   LG_ERR=(); LG_NOTE=(); LG_LINES=(); LG_ADDED=(); LG_NMOD=0; LG_WARN=0; LG_SUMMARY=""
   oliva_compose_views "$stack" "$@" || return 1
   err="$(mktemp)"
@@ -431,10 +468,14 @@ layer_guard() {
     echo "!! layer: Oliva's $stack stack does not resolve: $(_lg_compose_error "$err")" >&2; rm -f "$err"; return 1
   fi
   if ! cfg_a="$("${OLIVA_VIEW_APP[@]}" --profile '*' config 2>"$err")"; then
-    echo "!! layer: compose.app.yml does not resolve in the $stack stack: $(_lg_compose_error "$err")" >&2; rm -f "$err"; return 1
+    if msg="$(_lg_absent_from_error "$err" compose.app.yml)"; then echo "!! $msg" >&2
+    else echo "!! layer: compose.app.yml does not resolve in the $stack stack: $(_lg_compose_error "$err")" >&2; fi
+    rm -f "$err"; return 1
   fi
   if (( ${#OLIVA_VIEW_DEV[@]} )) && ! cfg_d="$("${OLIVA_VIEW_DEV[@]}" --profile '*' config 2>"$err")"; then
-    echo "!! layer: compose.override.yml does not resolve: $(_lg_compose_error "$err")" >&2; rm -f "$err"; return 1
+    if msg="$(_lg_absent_from_error "$err" compose.override.yml)"; then echo "!! $msg" >&2
+    else echo "!! layer: compose.override.yml does not resolve: $(_lg_compose_error "$err")" >&2; fi
+    rm -f "$err"; return 1
   fi
   rm -f "$err"
   proj="$(awk '/^name:/ { print $2 }' <<< "$cfg_a")"
