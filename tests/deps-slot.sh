@@ -92,9 +92,8 @@ check "gen:hex16 accepted and generated" '[[ "$(rule gen:hex16)" =~ ^rc=0\ BADX=
 ( cd "$cust" && sed -i '/^BADX /d' env.manifest )
 
 echo "── D6 absent slots (scaffolding B5): their images and runtimes not scanned nor reported, said; the present ones all"
-source "$SRC/tests/lib/absent.sh"
-# absent_app <name> <slot>…: a default app born like the others, those slots made absent as birth will (until B6).
-absent_app() { local d; d="$(app "$1")" || return 1; shift; oliva_test_make_absent "$d" "$@" >/dev/null 2>&1 || return 1; echo "$d"; }
+# absent_app <name> <slot>…: an app born like the others, with --<slot>=absent for each (B6).
+absent_app() { local n="$1"; shift; app "$n" $(printf -- '--%s=absent ' "$@"); }
 fe="$(absent_app fe backend database queue realtime scheduler)" || { echo "could not birth fe"; exit 1; }
 api="$(absent_app api frontend)" || { echo "could not birth api"; exit 1; }
 lean="$(absent_app lean realtime queue scheduler)" || { echo "could not birth lean"; exit 1; }

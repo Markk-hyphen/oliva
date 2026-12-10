@@ -30,7 +30,6 @@ wtdiff="$(cd "$SRC" && git diff HEAD --binary)"   # empty on a clean tree (CI): 
 ( cd "$A" && git add -A && git commit -qm wt --allow-empty \
   && git rm -rq --ignore-unmatch $(grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt) && git commit -qm "cut like release" \
   && ./oliva init "Env Absent" >/dev/null 2>&1 ) || { echo "!! birth failed"; exit 2; }
-sed -i '/^pending /d' "$A/scripts/oliva/slot-states.txt"   # phase B simulated: absent is a state the reader accepts
 cp "$A/.oliva-app" "$WORK/marker"
 
 # fresh <absent slot>…: that marker, compose.state.yml rendered, no .env, no .env.staging, no key pairs; then

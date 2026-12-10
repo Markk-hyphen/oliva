@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Every check on an absent slot (scaffolding B4: R8, R16), live. Three apps born from this working tree, one per
-# combination class, their slots made absent as birth will (tests/lib/absent.sh, until B6):
+# combination class, born with `./oliva init --<slot>=absent` (B6):
 #   fe    a frontend-only app: backend database queue realtime scheduler absent
 #   api   an API-only app: frontend absent
 #   lean  the default backend alone: realtime queue scheduler absent
@@ -16,7 +16,6 @@
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 source "$SRC/tests/lib/workdir.sh"
-source "$SRC/tests/lib/absent.sh"
 for n in proxy_net data_net; do
   docker network inspect "$n" >/dev/null 2>&1 && { echo "!! the network $n exists on this host: not touching a real shared infra." >&2; exit 2; }
 done
@@ -43,7 +42,7 @@ cleanup() {
 }
 trap 'r=$?; cleanup; oliva_test_src_check "$r"' EXIT
 
-# born <name> <absent slot>…: an app born from this working tree (cut like release), those slots made absent,
+# born <name> <absent slot>…: an app born from this working tree (cut like release) with --<slot>=absent for each,
 # `env init` (production and staging). Its directory is named "$P<name>" so deploy.sh takes that project name.
 born() {
   local name="$1" d="$WORK/$P$1"; shift
@@ -53,8 +52,7 @@ born() {
   ( cd "$SRC" && git ls-files --others --exclude-standard -z ) | ( cd "$SRC" && xargs -0 -r cp --parents -t "$d" )
   ( cd "$d" && git add -A && git commit -qm wt --allow-empty \
     && git rm -rq --ignore-unmatch $(grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt) && git commit -qm "cut like release" \
-    && ./oliva init "Absent $name" >/dev/null 2>&1 ) || return 1
-  oliva_test_make_absent "$d" "$@" || return 1
+    && ./oliva init "Absent $name" $(printf -- '--%s=absent ' "$@") >/dev/null 2>&1 ) || return 1
   ( cd "$d" && ./oliva env init >/dev/null 2>&1 && ./oliva env init --staging >/dev/null 2>&1 ) || return 1
   # Staging's own database, as a person provisions it (verify's env step checks staging where .env.staging exists).
   [[ " $* " == *" database "* ]] || \

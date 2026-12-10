@@ -85,8 +85,8 @@ mkdir -p "$WORK/sentinel"; printf 'services:\n  sentinel:\n    image: busybox:1.
 docker compose -p "$app" --project-directory "$d" -f "$WORK/sentinel/compose.yml" up -d >/dev/null 2>&1
 SENTINEL="$(docker compose -p "$app" --project-directory "$d" -f "$WORK/sentinel/compose.yml" ps -q sentinel)"
 check "the sentinel runs, as a service of the project" '[[ -n "$SENTINEL" && "$(docker inspect -f "{{.State.Running}}" "$SENTINEL" 2>/dev/null)" == true ]]'
-marker "$d" "$WORK/dflt.marker" database=absent
-refused "$d" "pending" "database=absent: this version of Oliva knows the state but does not run it yet"
+marker "$d" "$WORK/dflt.marker" frontend=custom
+refused "$d" "pending" "frontend=custom: this version of Oliva knows the state but does not run it yet"
 check "the sentinel still runs after both refused deploys" '[[ "$(docker inspect -f "{{.State.Running}}" "$SENTINEL" 2>/dev/null)" == true ]]'
 # The control: the sentinel is something a down of this project removes (else the assertion proves nothing).
 printf 'services:\n  other:\n    image: busybox:1.36\n' > "$WORK/control.yml"

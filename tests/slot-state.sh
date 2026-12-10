@@ -104,11 +104,17 @@ says() { local w; for w in "$@"; do grep -qF -- "$w" "$W/err" || return 1; done;
 no_rule_numbers() { ! grep -qE '\bC[0-9]+\b' "$W/err"; }
 marker name=app adopted_on=1.14.0 date=2026-12-05 compose_layout=1.14.0
 chk && [[ ! -s "$W/err" ]] && ok "the three real apps' marker (identity only): valid, silent" || bad "real marker: $(cat "$W/err")"
-for st in "backend=absent" "frontend=custom" "frontend=absent" "database=absent" "queue=absent" "realtime=absent" "scheduler=absent"; do
+# Since B6 every absent runs; frontend=custom is the one state still pending.
+marker name=app frontend=custom
+if ! chk && says "frontend=custom: this version of Oliva knows the state but does not run it yet" "remove the line \`frontend=custom\`"; then ok "not run yet, refused with its fix: frontend=custom"
+else bad "pending frontend=custom: $(cat "$W/err")"; fi
+OLIVA_STATES_FIX=flags chk; says "leave out --frontend=custom" && ok "with OLIVA_STATES_FIX=flags (birth) the fix is the flag" || bad "flags fix: $(cat "$W/err")"
+for st in "queue=absent" "realtime=absent"; do
   marker name=app "$st"
-  if ! chk && says "$st: this version of Oliva knows the state but does not run it yet" "remove the line \`$st\`"; then ok "not run yet, refused with its fix: $st"
-  else bad "pending $st: $(cat "$W/err")"; fi
+  chk && ok "B6: $st runs (no pending line): valid" || bad "$st after B6: $(cat "$W/err")"
 done
+marker name=app scheduler=absent
+chk && ok "B6: scheduler=absent runs (no pending line): valid" || bad "scheduler=absent after B6: $(cat "$W/err")"
 marker name=app gateway=absent
 ! chk && says "gateway=absent is not a state of the gateway slot" && ok "gateway=absent refused (the data gives the gateway one state)" || bad "gateway=absent: $(cat "$W/err")"
 # The rules, with every state running (phase B simulated).
@@ -134,7 +140,8 @@ marker name=app backend=custom
 card yes yes; chkB && [[ ! -s "$W/err" ]] && ok "custom, card yes/yes: valid, silent" || bad "custom yes: $(cat "$W/err")"
 card no yes;  ! chkB && says "queue is present, but the backend (custom) does not use it (backend/CONTRACT.md says 'Uses queues: no')" "add \`queue=absent\`" "Uses queues: yes" && ok "custom, card 'Uses queues: no', phase B: refused, both fixes named" || bad "C5 custom: $(cat "$W/err")"
 card yes no;  ! chkB && says "scheduler is present, but the backend (custom)" "Runs scheduled tasks: no" && ok "custom, card 'Runs scheduled tasks: no', phase B: refused" || bad "C7 custom: $(cat "$W/err")"
-card no no;   chk && says "!  queue is present but the backend (custom) does not use it" "!  scheduler is present" "is not run by this version of Oliva yet" && ok "custom, card no/no, today: announced (its only fix is not run yet), not refused" || bad "C5/C7 today: $(cat "$W/err")"
+card no no;   ! chk && says "queue is present, but the backend (custom) does not use it" "scheduler is present, but the backend (custom)" && ok "custom, card no/no, since B6 (absent runs): refused, not just announced" || bad "C5/C7 since B6: $(cat "$W/err")"
+card no no;   ! OLIVA_STATES_FIX=flags chk && says "add --queue=absent" "add --scheduler=absent" && ok "… with OLIVA_STATES_FIX=flags: the fixes are flags" || bad "C5/C7 flags: $(cat "$W/err")"
 card pending pending; chkB && ok "custom, card pending: not refused here (the card guard asks for the answer)" || bad "pending card: $(cat "$W/err")"
 marker name=app backend=custom queue=absent scheduler=absent
 card no no; chkB && ok "custom, card no/no with queue and scheduler absent: valid" || bad "custom absent: $(cat "$W/err")"
