@@ -19,7 +19,8 @@
 #   [compose-layout] static: the app is on the current compose layout (1.15.0: by slot, compose.state.yml) and keeps it (scripts/lib/compose-layout.sh):
 #                 no docker-compose*.yml left, .oliva-app records the adopted layout, compose.app.yml and
 #                 compose/backend/dev.yml present, Oliva's compose files as Oliva ships them, no COMPOSE_FILE
-#                 in .env. Fix: what each line says, almost always ./oliva init --adopt
+#                 in .env. Fix: what each line says, almost always ./oliva init --adopt. Red because the app has not
+#                 crossed (layout line, compose.state.yml, compose.app.yml) stops verify, like states (X49)
 #   [env]         el entorno que Compose resuelve es sano: ningún secreto faltante, placeholder
 #                 o públicamente conocido, ninguno en un archivo trackeado ni en el frontend
 #                 (scripts/lib/env-check.sh). Fix habitual: ./oliva env init
@@ -455,7 +456,15 @@ BACKEND_STATE="$(oliva_state backend)" || die "fix .oliva-app first."
 slot_is_oliva_default backend && BACKEND_PHP=1 || BACKEND_PHP=0
 slot_tested_from_outside backend && BACKEND_OUTSIDE=1 || BACKEND_OUTSIDE=0
 step compose oliva_compose_version_guard
+CL_STOP=0
 step compose-layout do_compose_layout
+# Not crossed to this compose layout (X49): every later step would resolve another stack, or none, and fail in a
+# cascade whose advice fixes nothing. The step above names the one command.
+if (( CL_STOP )); then
+  echo; echo "── verify: $(basename "$PWD") ──"; printf '   %s\n' "${RESULTS[@]}"
+  echo "   stopped: this app has not crossed to the $OLIVA_COMPOSE_LAYOUT compose layout: ./oliva init --adopt (the lines above), then verify again. Every other step reads the stack it renders."
+  exit 1
+fi
 step env         do_env
 step app         do_app
 step queue       do_queue

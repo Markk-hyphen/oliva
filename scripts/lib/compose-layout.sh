@@ -21,7 +21,9 @@
 # Self-contained (deploys source scripts/lib without scripts/oliva/lib.sh): bash + POSIX tools,
 # sha256sum. Run from the project's root.
 #
-#   compose_layout_guard   → 0 green; 1 red, with CL_ERR (one line per finding, each naming its fix)
+#   compose_layout_guard   → 0 green; 1 red, with CL_ERR (one line per finding, each naming its fix), and
+#                            CL_STOP=1 when the app has not crossed to this layout (layout line, compose.state.yml,
+#                            compose.app.yml): every stack is then another one, or none (X49: verify stops there)
 #   compose_layout_print   → the guard's lines, `!!` prefixed, on stderr; same return code
 #   compose_layout_sums    → the checksum lines of Oliva's compose files in this tree (for the data file)
 
@@ -85,7 +87,7 @@ _cl_app_owned() {
 }
 
 compose_layout_guard() {
-  CL_ERR=()
+  CL_ERR=(); CL_STOP=0
   local f want have ver
   ver="$(cat OLIVA_VERSION 2>/dev/null || echo '?')"
   local adopted=0 layout="" readable=1
@@ -104,6 +106,8 @@ compose_layout_guard() {
       CL_ERR+=("$f is a file of the layout before 1.14.0 (now compose.base.yml and compose/): ./oliva init --adopt")
     fi
   done
+  # Not crossed yet: what follows describes a stack the crossing changes (X49).
+  if (( readable && ! adopted )) && { [[ -f .oliva-app ]] || ! _cl_is_oliva; }; then CL_STOP=1; fi
   if [[ -f .oliva-app && "$layout" == 1.14.0 ]] && (( readable )); then
     CL_ERR+=(".oliva-app records the 1.14.0 compose layout: since $OLIVA_COMPOSE_LAYOUT Oliva's compose files are split by slot, and this app's list is compose.state.yml, rendered from .oliva-app. ./oliva init --adopt renders it and records the layout (nothing of yours moves)")
   elif [[ -f .oliva-app ]] && (( readable && ! adopted )); then
@@ -111,11 +115,12 @@ compose_layout_guard() {
   elif [[ ! -f .oliva-app ]] && ! _cl_is_oliva; then
     CL_ERR+=("no .oliva-app: this app was never adopted. ./oliva init --adopt (the identity and the $OLIVA_COMPOSE_LAYOUT compose layout, in one run)")
   fi
-  [[ -f compose.app.yml ]] || CL_ERR+=("compose.app.yml is missing, and compose.yaml includes it: ./oliva init --adopt writes it (Oliva's empty template)")
+  [[ -f compose.app.yml ]] || { CL_STOP=1; CL_ERR+=("compose.app.yml is missing, and compose.yaml includes it: ./oliva init --adopt writes it (Oliva's empty template)"); }
   # The state file (R11): what a bare `docker compose` loads must be what the tools load, from the marker.
   if (( readable )) && [[ -f .oliva-app ]] || _cl_is_oliva; then
     local want_state
     if [[ ! -f compose.state.yml ]]; then
+      CL_STOP=1
       CL_ERR+=("compose.state.yml is missing, and compose.yaml includes it: a bare \`docker compose\` fails. ./oliva init --adopt renders it from .oliva-app")
     elif ! want_state="$(oliva_render_state --print)"; then
       # Never green on a list that cannot be made: the comparison below would not run.
