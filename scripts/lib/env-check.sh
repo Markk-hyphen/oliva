@@ -67,6 +67,31 @@ oliva_manifest_rows() {
   return $rc
 }
 
+# The slots whose rows of OLIVA'S manifest are not this app's concern (scaffolding B3, N5): a backend that is not
+# Oliva's default (its variables are the replacement's, from the app's env.manifest), and every absent slot, except
+# realtime under Oliva's default backend: that backend signs Mercure tokens with MERCURE_JWT_SECRET whether a hub
+# runs or not, and its entrypoint refuses a placeholder in production (measured in B3). Prints the list, one line.
+oliva_manifest_skip_slots() {
+  local line s rc bdef=0 out=()
+  local states; states="$(oliva_states)" || return 1
+  slot_is_oliva_default backend || bdef=$?
+  (( bdef == 2 )) && return 1
+  (( bdef == 1 )) && out+=(backend)
+  while IFS= read -r line; do
+    s="${line%%=*}"; [[ -n "$s" && "$s" != backend ]] || continue
+    rc=0; slot_present "$s" || rc=$?
+    (( rc == 2 )) && return 1
+    (( rc == 1 )) || continue                          # present
+    [[ "$s" == realtime ]] && (( bdef == 0 )) && continue
+    out+=("$s")
+  done <<< "$states"
+  echo "${out[*]}"
+}
+# The rows an absent slot's skip leaves out, for env check's one line per slot: NAME… (Oliva's manifest only).
+oliva_manifest_skipped_names() {
+  awk -v s="$1" '/^[[:space:]]*(#|$)/ { next } $2 == s { printf "%s%s", (n++ ? " " : ""), $1 }' "${OLIVA_MANIFESTS[0]}"
+}
+
 # ── What counts as "no secret at all" ────────────────────────────────────────────
 oliva_is_public() {
   [[ -f "$OLIVA_PUBLIC_LIST" ]] || return 1
@@ -271,6 +296,7 @@ _ec_staging_checks() {
 
   local -A done_=()
   while IFS=$'\t' read -r name slot kind rule; do
+    [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
     [[ "$kind" == share || -n "${done_[$name]:-}" ]] && continue
     done_[$name]=1
     svc="$(_ec_slot_service "$slot")"
@@ -379,11 +405,8 @@ env_check() {
   # Whether the backend is Oliva's PHP (its variables, JWT keys, Symfony's rules apply): a capability of
   # the state, read once (scaffolding A2), never a comparison with a state's name.
   local bphp=no; slot_is_oliva_default backend && bphp=yes
-  if [[ "$bphp" == no ]]; then
-    rows="$(OLIVA_MANIFEST_SKIP_SLOTS=backend oliva_manifest_rows)" || { echo "!! env: fix the manifest errors above and run again." >&2; return 1; }
-  else
-    rows="$(oliva_manifest_rows)" || { echo "!! env: fix the manifest errors above and run again." >&2; return 1; }
-  fi
+  local skipset; skipset="$(oliva_manifest_skip_slots)" || { echo "!! env: fix .oliva-app first." >&2; return 1; }
+  rows="$(OLIVA_MANIFEST_SKIP_SLOTS="$skipset" oliva_manifest_rows)" || { echo "!! env: fix the manifest errors above and run again." >&2; return 1; }
   # A configuration Compose cannot resolve is an ERROR, never "not checked": until 1.14.0 this returned 0
   # and every guard after it did the same, so a deploy reached its build with nothing checked (N1 of
   # E-backend-slot phase D: the previous deploy.sh crossing to a renamed layout). The first guard of
@@ -482,8 +505,9 @@ env_check() {
   local -a SEC_N=() SEC_V=()
   local -A OLIVA_SECRET=()
   local orows
-  orows="$(OLIVA_MANIFESTS=("${OLIVA_MANIFESTS[0]}"); [[ "$bphp" == no ]] && export OLIVA_MANIFEST_SKIP_SLOTS=backend; oliva_manifest_rows 2>/dev/null)"
+  orows="$(OLIVA_MANIFESTS=("${OLIVA_MANIFESTS[0]}"); export OLIVA_MANIFEST_SKIP_SLOTS="$skipset"; oliva_manifest_rows 2>/dev/null)"
   while IFS=$'\t' read -r name slot kind rule; do
+    [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
     case "$kind" in secret|stateful|derived) ;; *) continue ;; esac
     OLIVA_SECRET[$name]=1
     val="${RES[$name]:-}"
@@ -502,6 +526,7 @@ env_check() {
   local -A SHARE=()
   local -a share_lines=()
   while IFS=$'\t' read -r name slot kind rule; do
+    [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
     [[ "$kind" == share ]] || continue
     if [[ "$name" != secrets/* && -z "${OLIVA_SECRET[$name]:-}" ]]; then
       global_err+=("env.manifest: \"$name $slot share\" names $name, which is not one of Oliva's secrets ($(printf '%s ' "${!OLIVA_SECRET[@]}" | tr ' ' '\n' | sort | paste -sd, - | sed 's/,/, /g')): a share row is for those, or a directory under secrets/ → fix the row, or declare the app's own variable with its kind")
@@ -622,6 +647,7 @@ env_check() {
   _ec_row_val() { if [[ -n "${APPSVC[$1]:-}" ]]; then printf '%s' "${AENV[$1|$2]:-}"; else printf '%s' "${RES[$2]:-}"; fi; }
 
   while IFS=$'\t' read -r name slot kind rule; do
+    [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
     [[ "$kind" == share ]] && continue
     svc="$(_ec_slot_service "$slot")"
     # Absent: the slot's service isn't in this stack and nothing points elsewhere. Silent.
@@ -900,6 +926,7 @@ env_check() {
     while IFS= read -r f; do
       [[ -f "$f" ]] || continue
       while IFS=$'\t' read -r name slot kind rule; do
+        [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
         [[ "$kind" == secret || "$kind" == stateful ]] || continue
         val="$(sed -nE "s/^$name=//p" "$f" | tail -1)"
         if [[ "$val" =~ ^\"(.*)\"$ || "$val" =~ ^\'(.*)\'$ ]]; then val="${BASH_REMATCH[1]}"; fi
@@ -975,6 +1002,7 @@ env_check() {
   # Every manifest variable needs its placeholder in .env.example (what `env init` copies).
   if [[ -f .env.example ]]; then
     while IFS=$'\t' read -r name slot kind rule; do
+      [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
       [[ "$kind" == share ]] && continue
       grep -qE "^$name=" .env.example || global_warn+=("$name is in a manifest but not in .env.example → add it there with a placeholder")
     done <<< "$rows"
@@ -1011,6 +1039,20 @@ env_check() {
     [[ -n "${SLOT_ERR[$slot]:-}" ]]  && printf '%s' "${SLOT_ERR[$slot]}"  | sed 's/^/      !! /' >&2
     [[ -n "${SLOT_WARN[$slot]:-}" ]] && printf '%s' "${SLOT_WARN[$slot]}" | sed 's/^/      !  /' >&2
   done
+  # Absent slots (B3): said once, in the full report only (a deploy's quiet run has nothing to act on).
+  if [[ "$mode" == full ]]; then
+    local sk names prc
+    for sk in $skipset; do
+      prc=0; slot_present "$sk" || prc=$?          # the marker was read above: an error here is shown, not hidden
+      (( prc == 1 )) || continue
+      names="$(oliva_manifest_skipped_names "$sk")"
+      printf '   %-9s %s\n' "$sk" "absent: ${names:+its variables are not read nor generated ($names)}${names:-nothing to check}"; printed=1
+    done
+    prc=0; slot_present realtime || prc=$?
+    if (( prc == 1 )) && [[ " $skipset " != *" realtime "* ]]; then
+      printf '   %-9s %s\n' realtime "absent, its keys still checked: Oliva's default backend signs Mercure tokens with MERCURE_JWT_SECRET"; printed=1
+    fi
+  fi
   for line in "${share_lines[@]}"; do printf '   %-9s %s\n' share "$line"; printed=1; done
   for line in "${global_err[@]}";  do echo "   !! $line" >&2; printed=1; done
   for line in "${global_warn[@]}"; do echo "   !  $line" >&2; printed=1; done
