@@ -396,6 +396,68 @@ hc_missing="$(hc_scan "$d")"; echo "$hc_missing" > "$OUT"
 check "D2 💥 the frontend without HEALTHCHECK: named in dev and prod, nothing else" '[[ "$hc_missing" == " dev:frontend prod:frontend" ]]'
 ( cd "$d" && git checkout -q -- frontend/Dockerfile )
 
+echo "── B8 a key on a service of an absent slot (scaffolding): refused naming the slot, never a half service"
+fe="$(cutapp fe)"; ( cd "$fe" && ./oliva init "Layer FE" --backend=absent --database=absent --queue=absent --realtime=absent --scheduler=absent >/dev/null 2>&1 )
+nq="$(cutapp nq)"; ( cd "$nq" && ./oliva init "Layer NQ" --queue=absent >/dev/null 2>&1 )
+PDF='  pdf:
+    image: busybox:1.36
+    command: ["sleep", "infinity"]
+    restart: unless-stopped
+    networks: [app_network]
+    healthcheck: { test: ["CMD", "true"], interval: 10s }'
+nohalf() { ! has "has neither an image" && ! has "depends on undefined service"; }   # Compose's words never reach the user
+for st in dev prod; do
+  layer "$fe" "services:
+$PDF
+  backend:
+    depends_on: { pdf: { condition: service_healthy } }"
+  lg "$fe" verify "$st" -p lgfe
+  check "B8 💥 $st: backend: depends_on: pdf with the backend absent → refused, naming the slot and the birth" \
+    '(( RC )) && has "backend: a key on it in compose.app.yml" && has "the backend is absent" && has "./oliva init --backend=" && nohalf'
+  layer "$fe" "services:
+$PDF
+    depends_on: [backend]"
+  lg "$fe" verify "$st" -p lgfe
+  check "B8 💥 $st: an app service depending on the absent backend → refused, naming the slot" '(( RC )) && has "backend: named in a depends_on in compose.app.yml" && has "the backend is absent" && nohalf'
+done
+layer "$fe" "services:
+  backend:
+    image: busybox:1.36
+    command: [\"sleep\", \"infinity\"]
+    restart: unless-stopped
+    networks: [app_network]
+    healthcheck: { test: [\"CMD\", \"true\"] }"
+lg "$fe" verify prod -p lgfe
+check "B8 💥 a whole service named backend with the backend absent (green before B8: the slot replaced through the layer) → refused" \
+  '(( RC )) && has "backend: a service of that name in compose.app.yml" && has "the backend is absent"'
+layer "$fe" "services:
+$PDF" "services:
+  backend:
+    environment: { X: \"1\" }"
+lg "$fe" verify dev -p lgfe
+check "B8 💥 the same in compose.override.yml (dev only): refused too, naming that file" '(( RC )) && has "backend: a key on it in compose.override.yml" && nohalf'
+layer "$nq" "services:
+  worker:
+    environment: { APP_X: \"1\" }"
+lg "$nq" verify prod -p lgnq
+check "B8 💥 worker with the queue absent (its own slot present): refused, naming the queue and ./oliva slot" \
+  '(( RC )) && has "worker: a key on it" && has "a slot it needs is absent (absent here: queue)" && has "./oliva slot queue default" && nohalf'
+layer "$nq" "services:
+  rabbitmq:
+    environment: { APP_X: \"1\" }"
+lg "$nq" verify prod -p lgnq
+check "B8 💥 rabbitmq with the queue absent: refused, the queue named" '(( RC )) && has "rabbitmq: a key on it" && has "the queue is absent" && nohalf'
+layer "$fe" "services:
+$PDF"
+lg "$fe" verify prod -p lgfe
+check "B8 control: a service of the app's own in the frontend-only app passes" '(( RC == 0 )) && has "+ pdf"'
+layer "$fe" "services:
+  pdf:
+    image: busybox:1.36
+    depends_on: [nothere]"
+lg "$fe" verify prod -p lgfe
+check "B8 control: a depends_on on a name that is not Oliva's keeps Compose's own error" '(( RC )) && has "depends on undefined service \"nothere\"" && ! has "one of Oliva'"'"'s services"'
+
 echo
 if (( FAILS )); then echo "layer-guard: $FAILS assertion(s) FAILED (workdir kept: $WORK)"; exit 1; fi
 echo "layer-guard: every assertion held"
