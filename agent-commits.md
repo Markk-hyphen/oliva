@@ -1647,3 +1647,33 @@ Phase 2 (realtime hub, target 1.10.0) starts at the runbook's step 1 and must de
 - **Found by running, not by reading:** three rules of the kind rule (EOL, one-hop renames, owned-edited-unchanged left as drift); a custom app's `.env.backend` conflicting on every Oliva change (S5).
 - **Found by doubting the plan (R1–R22):** the state file inside the Oliva-owned `compose/` (moved to the root); the layer guard's views parsing `compose.yaml` (would stop every app); the gateway's presence set by a staging file loaded after the slot's (a silent 404 on staging) — split into presence and external variables; the crontab is the app's content; the rule file obsolete after OS9. Six suspicions dismissed with their evidence, kept so they are not reopened blind.
 - **Not done here:** no product code; OM11 waits for phase B, OM12 for phase D.
+
+## [scaffolding · 1.15.0] absent slots, `./oliva slot`, the compose layout by slot (phases A, B, F, G; X48, X49)
+**Hash:** merge `9546f5f`, release `40ba7d9` (main), `b76effc` (release, tag `v1.15.0`); the steps from `87bc6ae` to `217445c`; this entry in the next commit
+**Branch:** `feat/scaffolding` → `main`
+**Date:** 2026-12-10
+
+### Changes
+| File | Type | Description |
+|---|---|---|
+| `compose.base.yml`, `compose/<slot>/<level>.yml`, `compose/joints/`, `compose.yaml`, `scripts/lib/compose-files.sh` | new/modified | The compose files split by slot and level (B1); each stack's list built from `.oliva-app`; `compose.state.yml` rendered, never edited. |
+| `scripts/lib/slot-state.sh`, `scripts/oliva/slot-absent-paths.txt` | new | The single reader and writer of slot states; the states check (C1–C7); an absent slot's files as data. |
+| `gateway/slots/*.caddy`, gateway Caddyfile | new/modified | Each route follows its slot's state; an absent route answers 404 JSON (B2). |
+| `scripts/oliva/env*.sh`, `scripts/lib/*guard*.sh`, `scripts/oliva/verify.sh`, `oliva`, `scripts/deploy*.sh`, `scripts/oliva/deps.sh` | modified | An absent slot's variables neither generated nor demanded (B3); every check says `SKIP (<slot> absent)` or names `./oliva slot <slot> default` (B4); deps by slot (B5); `doctor` names orphan containers (F4). |
+| `scripts/oliva/init.sh`, `scripts/oliva/birth-lib.sh` | modified/new | Birth flags `--<slot>=<state>`, checked before anything is written (B6); `render` and the custom dev writer shared with `slot`. |
+| `scripts/oliva/sync.sh` | modified | The slot rule keeps absent slots absent across a handed-off sync (B7); a ref that is not here stops with the fetch to run (X48). |
+| `scripts/lib/layer-guard.sh` | modified | Names an absent slot instead of Compose's error (B8). |
+| `scripts/lib/compose-layout.sh`, `scripts/oliva/verify.sh` | modified | `verify` stops after `compose-layout` when the app has not crossed (X49). |
+| `scripts/oliva/slot.sh` | new | `./oliva slot`: list, move queue/realtime/scheduler/frontend; judged by verify's checks, undone whole when red (F1–F3). |
+| `tests/*.sh` (compose-slots, gateway-slots, env-absent, absent-live, deps-slot, birth-slots, verify-layout-stop, slot-cmd, …), `.github/workflows/ci.yml` | new/modified | The proof of each step; `absent-slots` one job per combination class (G1). |
+| `docs/oliva/agent-guide.md`, `docs/oliva/UPGRADING.md`, `docs/oliva/backend-contract.md` | modified | Every step for an app's agent; 1.15.0 notes, known CVEs deferred; the absent row and what a kind is. |
+| `README.md`, `docs/roadmap.md`, `docs/friction-log.md`, `docs/roadmap/epics/E-official-services*.md` | modified | Item 3 corrected (OS13); X48–X50; the ledger of every step. |
+| `OLIVA_VERSION` | modified | 1.15.0 (release.sh). |
+| `agent-commits.md` | modified | This entry. |
+
+### Why
+- *Nothing an app did not ask for is present to turn off* (roadmap item 2, step 2): a slot left out at birth is not in the tree, its services are never defined, its variables never generated, and every sync keeps it so.
+- **One source per fact:** the states live in `.oliva-app`, read and written by one library; the stack lists come from one builder; a move after birth is judged by the same checks `verify` runs, so no rule is written twice.
+- **Measured, not argued:** every step with its 💥 cases, each alone with a clean control; the twins (a slot moved back vs an app born with it) equal in their whole trees; the battery (29 tests) and OM11 on the three apps' copies on the final code.
+- **Found by running:** X48 (a sync to a ref never fetched passed silently), X49 (14 reds hiding the one fix), the move that the upfront states check blocked, the marker order, a `while` under `pipefail` failing silently.
+- **Scope kept (OS19, OS20):** the kind mechanism (C) goes to 1.16.0; official kinds are an open track. The deps cycle (base images' CVEs, supercronic's checksum X50) deferred past the release by the maintainer, and said in the notes.

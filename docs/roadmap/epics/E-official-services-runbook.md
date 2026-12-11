@@ -18,7 +18,7 @@ keeps honouring it on every sync.
 after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
 (the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
-with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49 and phase F done (ledger). Next: phase G (CI, docs, release 1.15.0). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). Next: the deferred deps cycle (1.15.1: Debian's updates in the backend image, supercronic v0.2.52 with a checksum, Mercure v1.1.8), then phase C (1.16.0). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -1349,6 +1349,20 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   - **Not reachable in 1.15.0, kept:** a slot's file of another slot still absent (`compose/joints/scheduler+database`
     with the database absent): a custom backend needs a database (C4) and no backend takes the scheduler with it (C3);
     it matters for the kinds (1.16.0).
+- **Phase G — CI, docs, release 1.15.0** (2026-12-10). **G1** (`ef5b0c4`): `absent-slots` became a matrix, one job
+  per combination class (fe, api, lean); `tests/absent-live.sh` picks them with `ABSENT_CLASSES` and refuses an
+  unknown one (each class alone, measured: lean 9, fe 25 assertions; api in CI). **Docs** (`02a66cb`): roadmap item 3
+  and its principle corrected (absent slots shipped; shared infra is not a birth flag, OS13; kinds in 1.16.0), the
+  README's direction, the contract's absent row and what a kind is. **Audit** (2026-12-10): composer clean; the base
+  images carry CVEs with a fix (measured: FrankenPHP 1.14.1 carries the same 172 as 1.14.0, 161 of them
+  `linux-libc-dev`, all fixed by Debian: an `apt-get upgrade` in the build leaves 0; 15 Go `stdlib` in supercronic
+  v0.2.46, v0.2.52 clean; Mercure v1.1.8 10 → 7). The cycle was deferred past the release by the maintainer; the 1.15.0
+  notes say so ("Known, not fixed in this version"), and X50 records supercronic's unverified download. **Method item
+  7 on the final code** (`217445c`): the battery, 29 tests, every one green; CI green (run 48692403625, 19 jobs); OM11
+  again from a cut of the final code: the three apps cross on both paths with no red their baseline lacked, and the
+  straight path stops on one red (`compose-layout`) before the adopt, X49 measured on the real apps. Merged to `main`
+  (`9546f5f`); `release.sh 1.15.0` (composer audit clean, audit fresh, actions lint 0): `40ba7d9` on `main`, the
+  `release` cut `b76effc`, tag `v1.15.0`. Pushed by the maintainer.
   **For B7:** `sync.sh locks` regenerates `frontend/yarn.lock` when Oliva's side has one (`git cat-file -e
   "$theirs:frontend/yarn.lock"`), so with the frontend absent it would call `run_yarn` (now refused, loudly): the slot
   rule must keep the frontend's lock out, and `locks` skip it.
