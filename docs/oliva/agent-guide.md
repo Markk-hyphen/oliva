@@ -182,7 +182,39 @@ also takes `custom` (see "Your own backend" below).
 - **Every sync keeps it so:** an absent slot's files never come back with a merge, even when Oliva changed them
   (`sync.sh start` lists what it left out); `sync.sh locks` skips yarn with the frontend absent, composer with the
   backend absent.
-- After birth, a slot changes with `./oliva slot <slot> <state>` (later in 1.15.0), never by editing `.oliva-app`.
+- After birth, a slot changes with `./oliva slot <slot> <state>`, never by editing `.oliva-app` (next section).
+
+### Slots after birth: `./oliva slot` (since 1.15.0)
+
+`./oliva slot` lists every slot, its state, one line of what it means, whether its profile is on in `.env`, and the
+state it can move to. `./oliva slot <slot> <default|absent>` moves **queue, realtime, scheduler and frontend**. The
+backend and the database are chosen at birth (another backend is other code owning the data; Oliva never creates or
+drops a database under a running app), and the gateway is always there: those are refused, with the reason.
+
+- **A move prints what it will do and asks.** With no terminal (an agent, a script) it needs `--yes`: without it, it
+  prints the plan and changes nothing. It needs a clean tree (untracked files included), and is **one commit of its
+  own** (`slot: queue absent`).
+- **It reads the tag of the app's Oliva version** (`vX.Y.Z` of `OLIVA_VERSION`), never the tree nor `release`'s tip.
+  The sync does not fetch tags: without it, the command refuses and prints `git fetch oliva-upstream tag vX.Y.Z
+  --no-tags`.
+- **absent → default** gives exactly what a birth with the slot gives at that version: the same files (from the tag;
+  the starter pages rendered with the app's name when it was born without the demo; a custom backend's
+  `compose/backend/dev.<slot>.yml` from its template), no marker line, `compose.state.yml` rendered, then `env init`
+  (staging too, where `.env.staging` exists) and the slot's profile turned on in `.env`. The next sync brings Oliva's
+  changes to the slot again.
+- **default → absent** refuses on evidence that the app uses the slot, naming it: a file of the slot the app edited
+  or added (compared with what a birth gives), a custom card answering `yes` or `pending`, or the check `verify` and
+  the deploys run on the stack as it would be (a message routed asynchronously, Mercure in `backend/src`, a task in
+  the crontab). Otherwise it removes the slot's files, writes `<slot>=absent`, takes its profile out of `.env`,
+  **stops and removes the slot's containers** in this project, and **keeps its volumes**, naming each with the
+  command that deletes it. Ignored files left on disk (`frontend/node_modules`) are named, not deleted.
+- **Every move is judged by the checks verify runs first** (the slot combination, the compose layout) and undone
+  whole when one is red: nothing half-done stays. A custom backend whose card answers `no` for a present queue or
+  scheduler is red until `./oliva slot <slot> absent`: the move is the fix.
+- **`README.md` is the app's:** a move never edits it (a born app's table lists the hub; the output says so).
+- **Other machines:** a move is a commit. On each host, after `git pull`: `./oliva env init` and the profile in that
+  host's `.env` (the command prints which), then its deploy, which removes containers no stack defines. In a dev
+  checkout that pulled a move, `./oliva doctor` names such containers (`orphan containers`) with the fix.
 
 ### The gateway follows the slots (since 1.15.0)
 

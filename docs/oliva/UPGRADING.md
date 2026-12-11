@@ -98,13 +98,19 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   combination is checked before anything is written; a refusal names the flag to change. `--queue=default`,
   `--realtime=default`, `--scheduler=default` turn their profile on in `.env`; without a flag a present opt-in slot
   stays off, as before. `--demo` needs the default backend and frontend and the hub. A born app changes nothing;
-  changing a slot after birth is `./oliva slot` (later in 1.15.0).
+  changing a slot after birth is `./oliva slot`.
 - The sync keeps an absent slot absent (scaffolding B7): after the merge, its files (the same list) go back to how
   the app had them, that is not there, even when Oliva changed or added one (a modify/delete conflict is settled, and
   said: `── Absent slots …`). The drift report and the dependencies line skip them; `sync.sh locks` says `SKIP yarn
   (frontend absent)` and `SKIP composer (backend absent)`. A custom backend's `.env.backend` is the app's from now on:
   the sync no longer brings Oliva's changes to it (they were FrankenPHP's, and every one was a conflict). Nothing
   changes for an app with every slot and the default backend.
+- `./oliva slot` (scaffolding F): lists the slots, and moves queue, realtime, scheduler and frontend between default
+  and absent after birth. Moving to default gives what a birth with the slot gives at the app's version (read from its
+  tag: `git fetch oliva-upstream tag vX.Y.Z --no-tags` if it is not here); moving to absent refuses on evidence of use
+  and keeps the slot's volumes. One commit each, judged by verify's checks and undone whole when red; `--yes` without
+  a terminal. `doctor` names containers of the project that no stack defines (after a move pulled from elsewhere).
+  The states check now names `./oliva slot <slot> absent` as the fix for a custom card answering `no`.
 - `verify` stops after `compose-layout` when the app has not crossed to this layout (the layout line in `.oliva-app`,
   `compose.state.yml`, `compose.app.yml`), like it does after `states` (X49). Before, an app synced straight from
   1.14.x saw 14 red steps after the one that names `./oliva init --adopt`, each failing on a stack the crossing changes

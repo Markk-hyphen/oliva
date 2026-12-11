@@ -18,7 +18,7 @@ keeps honouring it on every sync.
 after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
 (the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
-with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48 and X49 done (ledger). Next: phase F (`./oliva slot`). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49 and phase F done (ledger). Next: phase G (CI, docs, release 1.15.0). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -1314,6 +1314,41 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   mutation run left a half-started stack (the mutant ran `up` on L3, :80 taken by another app's dev stack): removed,
   and the test now runs on its own ports and removes each case's project by label. Regressions green:
   compose-layout, adopt-layout, birth-slots, states-check, custom-guards.
+- **Phase F — `./oliva slot`** (2026-12-10; `tests/slot-cmd.sh`, in CI: apps born in a clone of the branch cut as
+  1.15.0 and tagged `v1.15.0`). **Design:** a move is made in the tree, judged by the checks `verify` runs (the states
+  check, the compose layout; to absent also the slot's own guard: queue, realtime, cron) and undone whole when one is
+  red, so no rule is written twice; one commit per move; `--yes` without a terminal; the tag of the app's version is
+  required (R17, and X48: the sync does not fetch tags). What a birth gives is one list (`born_list`: the tag's files of
+  the slot minus those of slots still absent, a custom backend's `dev.<slot>.yml` from its template, the starter pages
+  rendered with the app's name) used both to write (to default) and to compare (to absent). `render` and the custom
+  dev writer moved to `scripts/oliva/birth-lib.sh`, shared with `init`. The marker writer got `oliva_marker_unset`.
+  - **F1** (`a866a27`): listing (state, meaning, profile on/off, the move), refusals with the reason (backend, database,
+    gateway, other states, unknown slot, usage), the tag missing, a marker Oliva cannot read. 15 assertions, 4
+    mutations seen (the 4th, the states check removed, was not seen until a broken-marker case was added). CI green,
+    run 48663918893.
+  - **F2** (`100f745`): absent → default. Six twins (moved vs born with it, the same name): **whole trees equal**
+    (paths, modes, blobs, `.oliva-app` included) and `docker compose config` equal with the same `.env`; queue,
+    realtime, scheduler, frontend; scheduler and queue under a custom backend. Found on the way: `git ls-tree`
+    expands no glob (the slot data are globs: filtered in bash); the README differs on realtime (init drops the hub's
+    row): the move does not edit the app's README and says so. The next sync brings the queue's changes to an app
+    whose queue came back, and keeps it out of one where it is still absent. 9 mutations seen. CI green, run
+    48669780425.
+  - **F3** (`e593705`): default → absent. Four twins and back to default; the custom card answering `no` (C5 red
+    until the move: **found** that the upfront states check blocked the very move that fixes it; now a move needs a
+    readable marker only, the result is judged after, and C5/C7 name `./oliva slot <slot> absent`); refusals by
+    evidence: an edited page, an added file, a crontab task (cron guard), an async message (queue guard), Mercure in
+    `backend/src` (realtime guard), a card answering `yes` or `pending`; live: rabbitmq's container removed, its volume
+    kept and named. **Found:** the marker written by a move had another line order than a birth (`set` appends):
+    rewritten in birth order through the one writer; the realtime guard was run before the move's profile change and
+    saw "relay with no hub": it now runs with the profiles the move leaves. A `while` feeding `xargs` under `pipefail`
+    failed on its last non-matching file, silently (an array now). 7 mutations seen; the card check is only seen by
+    the `pending` case (with `yes` the queue guard refuses too: two layers). CI green, run 48678000182.
+  - **F4** (`cbe073b`; CI green, run 48680020126): `doctor` names the project's containers no stack (dev or prod, every profile) defines, with the fix. Proof:
+    the move made in another checkout and pulled here, rabbitmq still running: named; none after `down
+    --remove-orphans`. 1 mutation seen.
+  - **Not reachable in 1.15.0, kept:** a slot's file of another slot still absent (`compose/joints/scheduler+database`
+    with the database absent): a custom backend needs a database (C4) and no backend takes the scheduler with it (C3);
+    it matters for the kinds (1.16.0).
   **For B7:** `sync.sh locks` regenerates `frontend/yarn.lock` when Oliva's side has one (`git cat-file -e
   "$theirs:frontend/yarn.lock"`), so with the frontend absent it would call `run_yarn` (now refused, loudly): the slot
   rule must keep the frontend's lock out, and `locks` skip it.
