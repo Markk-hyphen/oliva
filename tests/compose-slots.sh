@@ -210,7 +210,7 @@ echo "── the crossing by sync (OS17): apps on 1.14.2 sync to a test 1.15.0 (
 UP="$W/up"; rm -rf "$UP"; git clone -q "$SRC" "$UP"
 ( cd "$UP" && ( cd "$SRC" && git diff HEAD --binary ) | git apply --whitespace=nowarn 2>/dev/null
   ( cd "$SRC" && git ls-files --others --exclude-standard -z ) | ( cd "$SRC" && xargs -0 -r cp --parents -t "$UP" )
-  echo 1.15.0 > OLIVA_VERSION; git add -A && git commit -qm "1.15.0 (test, working tree)" && git branch -qf wt
+  echo 1.15.0 > OLIVA_VERSION; git add -A && git commit -qm "1.15.0 (test, working tree)" --allow-empty && git branch -qf wt
   git switch -q -C release "$REF" && git merge -q --no-ff --no-commit wt >/dev/null 2>&1
   git rm -rqf --ignore-unmatch $(grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt) >/dev/null 2>&1
   [[ -z "$(git diff --name-only --diff-filter=U)" ]] && git add -A && git commit -qm "release: Oliva 1.15.0 (test)" ) \
