@@ -1,0 +1,46 @@
+# Oliva's compose file: the scheduler slot (Oliva's default: supercronic, in the backend's image), base level (every stack: dev, prod, shared, staging).
+# Loaded while the scheduler slot is present (no `scheduler=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+# Every service built from the backend image (migrate, backend, scheduler, worker, relay) shares this build.
+# `oliva` is a named build context: Oliva's list of publicly known secret values lives in scripts/oliva/ (since
+# 1.12.0), so an app replacing the backend keeps a working `env check` and a buildable hub. The level files add
+# only `target:`. A YAML anchor is local to its file: this block is copied in each file whose services build
+# the backend image (compose/backend/base.yml, compose/scheduler/base.yml, compose/joints/backend+queue/base.yml),
+# and tests/compose-slots.sh fails when the copies differ (R9).
+x-backend-build: &backend-build
+  context: ./backend
+  dockerfile: Dockerfile
+  additional_contexts:
+    oliva: ./scripts/oliva
+
+services:
+
+  scheduler:
+    build: *backend-build
+    # Opt-in: solo arranca si se activa el profile `cron` (--profile cron o
+    # listándolo explícito en `up`). Una app sin tareas periódicas no lo levanta
+    # y no paga un container corriendo un crontab vacío. Mismo criterio que
+    # `rabbitmq` (profile `queues`). Cada fork que necesite cron activa el
+    # profile y llena `backend/scheduler/crontab`.
+    profiles: ["cron"]
+    restart: unless-stopped
+    env_file:
+      - .env
+      - .env.backend
+    # Until 1.11.0 only `database`: a scheduled command could run against an unmigrated schema.
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # Healthcheck propio, en el base para que lo hereden todos los overlays. Sin esto
+    # hereda el HEALTHCHECK de la imagen (curl :2019/metrics), que solo pasa donde corre
+    # FrankenPHP: acá corre supercronic, así que el check fallaba siempre y el scheduler
+    # de prod quedaba `unhealthy` sin que nada lo dijera (el deploy no usa --wait).
+    # PID 1 es el proceso mismo (el entrypoint hace exec): "PID 1 vivo" es el mínimo honesto.
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1 2>/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - app_network

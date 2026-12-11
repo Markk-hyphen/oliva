@@ -1,0 +1,24 @@
+# Oliva's compose file: the scheduler slot (Oliva's default: supercronic, in the backend's image), staging level (staging only).
+# Loaded while the scheduler slot is present (no `scheduler=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  scheduler:
+    image: ${COMPOSE_PROJECT_NAME}-backend:staging
+    build:
+      target: staging
+    environment:
+      - APP_ENV=staging
+    env_file: !override
+      - .env
+      - .env.backend
+      - .env.staging
+    # Staging's own JWT key pair (X36, fixed in 1.14.0): mounted over production's on the same target, which
+    # replaces it (M3). Made by `./oliva env init --staging`, encrypted with .env.staging's JWT_PASSPHRASE.
+    # With production's pair, a token staging signs (seeded users, testers) would be valid in production.
+    volumes:
+      - type: bind
+        source: ./secrets/jwt-staging
+        target: /app/config/jwt
+        read_only: true
+        bind: { create_host_path: false }

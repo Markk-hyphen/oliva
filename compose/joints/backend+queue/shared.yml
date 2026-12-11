@@ -1,0 +1,20 @@
+# Oliva's compose file: the joint of the backend and queue slots, shared level (shared infra: the shared and staging stacks).
+# Loaded only while both slots are present: what one needs from the other, so that either can be absent
+# without leaving a service half-defined.
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  # El broker es externo (el RabbitMQ compartido, en data_net): el depends_on del base
+  # apunta a un `rabbitmq` que acá está desactivado y Compose rechazaría el proyecto
+  # ("depends on undefined service"). Queda solo el backend, que es de este project y
+  # sigue siendo la garantía de que el esquema está migrado antes de consumir.
+  # data_net: el broker y la base compartidos (un handler suele usar Doctrine).
+  worker:
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+    networks:
+      app_network:
+      data_net:

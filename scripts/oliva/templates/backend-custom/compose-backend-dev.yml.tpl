@@ -35,23 +35,9 @@
     extra_hosts:
       - host.docker.internal:host-gateway
 
-  # Profile `queues` (your card's "Uses queues: yes"): your image runs oliva-consume.
-  worker:
-    image: ${COMPOSE_PROJECT_NAME}-backend:dev
-    build:
-      target: dev
-
   # Profile `realtime-relay`: only if your backend hands its updates to a relay through a queue
   # (publishing straight to MERCURE_URL needs the `realtime` hub only).
   realtime-relay:
     image: ${COMPOSE_PROJECT_NAME}-backend:dev
     build:
       target: dev
-
-  # Profile `cron` (your card's "Runs scheduled tasks: yes"): supercronic and the crontab at
-  # /etc/supercronic/crontab, both in your image.
-  scheduler:
-    image: ${COMPOSE_PROJECT_NAME}-backend:dev
-    build:
-      target: dev
-    command: ["supercronic", "/etc/supercronic/crontab"]

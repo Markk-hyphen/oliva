@@ -1,0 +1,37 @@
+# Oliva's compose file: the gateway slot (Oliva's default: Caddy), prod level (production: the prod, shared and staging stacks).
+# Always loaded: the gateway is the one slot never absent (C1).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+#
+# Imágenes `<project>-<servicio>:prod`: el project name (-p en el VPS) las hace
+# únicas por app — dos apps en el mismo host no se pisan la imagen de prod.
+services:
+
+  gateway:
+    image: ${COMPOSE_PROJECT_NAME}-gateway:prod
+    environment:
+      # Standalone production: the gateway IS the edge, nothing legitimate sits in front of
+      # it, so it trusts no proxy's X-Forwarded-For (loopback only, where nothing comes from).
+      # Before 1.12.0 it trusted every private address, and on a host where Docker hands the
+      # gateway a bridge address instead of the client's (a userland proxy, rootless Docker),
+      # anyone could forge their IP and login throttling was void (E-backend-slot B-F3,
+      # decision QB4). compose/gateway/shared.yml trusts the private ranges again: there
+      # the edge proxy is in front. A real proxy in front of a standalone stack: set
+      # GATEWAY_TRUSTED_PROXIES in the host's .env (env check warns when it is widened).
+      GATEWAY_TRUSTED_PROXIES: ${GATEWAY_TRUSTED_PROXIES:-127.0.0.1/32}
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      # Caddy stores its admin and automated-CA state here. TLS is terminated at
+      # the edge (shared-infra's reverse proxy) rather than at the gateway, so in
+      # practice these hold mostly the admin config autosave. Preserving them
+      # across restarts keeps the admin API stable.
+      - gateway_caddy_data:/data
+      - gateway_caddy_config:/config
+
+volumes:
+  gateway_caddy_data:
+  gateway_caddy_config:

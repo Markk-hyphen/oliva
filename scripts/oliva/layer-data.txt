@@ -31,6 +31,14 @@ var SYMFONY_VERSION
 var VITE_PROJECT_DIR
 var WORKER_CONSUME_ARGS
 
+# The gateway's slot states (gateway/Caddyfile): only Oliva's compose files set them. Reserved here because the
+# presence of an absent slot is in no file of the app's checkout, so the layer could otherwise declare it.
+var OLIVA_GATEWAY_BACKEND
+var OLIVA_GATEWAY_REALTIME
+var OLIVA_GATEWAY_FRONTEND
+var OLIVA_GATEWAY_BACKEND_EXTERNAL
+var OLIVA_GATEWAY_REALTIME_EXTERNAL
+var OLIVA_GATEWAY_FRONTEND_EXTERNAL
 # Read by the default backend's runtime with no file of Oliva's setting them.
 var APP_DEBUG
 var APP_RUNTIME

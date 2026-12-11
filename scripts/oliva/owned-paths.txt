@@ -22,24 +22,23 @@ backend/Dockerfile
 backend/frankenphp/
 frontend/Dockerfile
 frontend/Caddyfile
-# Gateway: own the Dockerfile and Caddyfile (one line each, not `gateway/`).
+# Gateway: own the Dockerfile, the Caddyfile and the slot snippets (not `gateway/` whole).
 # gateway/app.d/ stays the app's: per-app route snippets live there, and sync.sh
 # must not treat them as drift.
 gateway/Dockerfile
 gateway/Caddyfile
+gateway/slots/
 # Realtime hub: all three files are Oliva's (the app configures it through env vars and the
 # `realtime` profile, not by editing these).
 realtime/Dockerfile
 realtime/Caddyfile
 realtime/docker-entrypoint.sh
-# Compose (since 1.14.0, E-backend-slot phase D): the entry point, the base, the three stack overlays and
-# every slot's dev file. compose/<slot>/ is Oliva's while the slot is in its default state; a replaced
-# slot's files are the app's (slot-paths.txt), whatever this list says.
+# Compose (since 1.14.0, E-backend-slot phase D; split by slot and joint in 1.15.0, scaffolding B1): the entry
+# point, the base (gateway, networks), and compose/: compose/<slot>/<level>.yml, compose/joints/<a>+<b>/,
+# compose/backend/dev.<slot>.yml. A replaced slot's files are the app's (slot-paths.txt), whatever this list
+# says. compose.state.yml is not here: each app renders its own from its .oliva-app.
 compose.yaml
 compose.base.yml
-compose.prod.yml
-compose.staging.yml
-compose.shared-infra.yml
 compose/
 
 # SHARED (informativo, sync.sh no lo usa): backend/composer.json, backend/config/**, frontend/package.json, .env.example,

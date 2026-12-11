@@ -1,0 +1,7 @@
+# Oliva's file (gateway/slots/, imported by gateway/Caddyfile): the backend slot absent, its knob set: its routes go where the knob points (an API elsewhere).
+# The state comes from the compose files: compose/backend/base.yml sets OLIVA_GATEWAY_BACKEND=present while the slot is
+# loaded; the gateway's level files add the -external suffix when its knob (GATEWAY_BACKEND_UPSTREAM, STAGING_GATEWAY_BACKEND_UPSTREAM in staging) is set.
+    @backend path /api /api/* /health
+    handle @backend {
+        reverse_proxy {$GATEWAY_BACKEND_UPSTREAM:backend:80}
+    }

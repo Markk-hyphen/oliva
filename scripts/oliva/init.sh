@@ -4,7 +4,7 @@
 #
 #   git clone -b release https://github.com/Markk-hyphen/oliva.git my-app
 #   cd my-app
-#   ./oliva init "My App" [--origin <url>] [--demo] [--backend=default|custom]
+#   ./oliva init "My App" [--origin <url>] [--demo] [--<slot>=<state>]…
 #
 # It gives the app its identity and nothing else: remotes, its own README.md,
 # AGENTS.md, agent-commits.md and docs/concepts.md (from scripts/oliva/templates/),
@@ -16,6 +16,16 @@
 #                      one-stage Dockerfile to fill and the contract card, backend/CONTRACT.md.
 #                      backend/ is the app's from then on; no sync writes there. Not with --demo
 #                      (the demo publishes from the default backend). --backend=default is a no-op.
+#
+#   --<slot>=absent    the app is born without that slot (scaffolding B6): backend, frontend, database, queue,
+#                      realtime, scheduler (never the gateway). Its files are left out (scripts/oliva/slot-absent-
+#                      paths.txt), its services are never defined, its variables never generated. Checked before
+#                      anything is written: a combination that cannot run (no backend with a database present,
+#                      backend and frontend both absent, …) is refused, naming the flag to change.
+#   --queue=default, --realtime=default, --scheduler=default
+#                      ask for that opt-in slot: its profile is turned on in .env (queues; realtime, plus
+#                      realtime-relay under the default backend; cron). Without the flag the slot is present and
+#                      off, as before.
 #
 #   ./oliva init --adopt ["Name"] [--backend=custom]
 #
@@ -41,30 +51,55 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/../lib/backend-slot.sh"
 source "$(dirname "$0")/adopt-layout.sh"
+source "$(dirname "$0")/birth-lib.sh"   # render, custom_backend_dev_part (shared with ./oliva slot)
 require_repo_root
 
 TPL="scripts/oliva/templates"
 GUIDE_IMPORT="@docs/oliva/agent-guide.md"
-name="" origin="" demo=0 adopt=0 backend=default
+name="" origin="" demo=0 adopt=0
+# The slots, from the data (scripts/oliva/slot-states.txt): one flag each, --<slot>=<state> (or --<slot> <state>).
+SLOTS="$(_ss_slots | awk '{ print $1 }')" || die "cannot read the slots Oliva knows (above)."
+declare -A REQ=()
+slot_flag() {   # slot_flag <--slot> <state>
+  local k="${1#--}"
+  grep -qx -- "$k" <<< "$SLOTS" || die "unknown option: $1 (see ./oliva init --help)"
+  [[ -n "$2" && "$2" != -* ]] || die "$1 needs a state: $1=<state> ($(awk -v s="$k" '$1 == s { $1 = ""; sub(/^ /, ""); gsub(/ kind/, ""); gsub(/ /, ", "); print }' <<< "$(_ss_slots)"))"
+  [[ -z "${REQ[$k]:-}" ]] || die "$1 given twice"
+  REQ[$k]="$2"
+}
 while (( $# )); do
   case "$1" in
-    --backend=*) backend="${1#--backend=}"; shift ;;
-    --backend)   backend="${2:-}"; shift 2 ;;
     --origin) origin="${2:-}"; [[ -n "$origin" ]] || die "--origin needs a URL"; shift 2 ;;
     --demo)   demo=1; shift ;;
     --adopt)  adopt=1; shift ;;
     -h|--help) sed -n '3,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
+    --*=*)    slot_flag "${1%%=*}" "${1#*=}"; shift ;;
+    --*)      slot_flag "$1" "${2:-}"; shift 2 ;;
     -*)       die "unknown option: $1 (see ./oliva init --help)" ;;
     *)        [[ -z "$name" ]] || die "one name only (quote it if it has spaces)"; name="$1"; shift ;;
   esac
 done
 
+backend="${REQ[backend]:-default}"
+if (( adopt )); then
+  # --adopt declares what an app already is; a slot changes after birth with ./oliva slot (phase F), not here.
+  for k in "${!REQ[@]}"; do
+    [[ "$k" == backend && ( "${REQ[$k]}" == custom || "${REQ[$k]}" == default ) ]] && continue
+    die "--$k=${REQ[$k]} is a birth flag: with --adopt only --backend=custom (declaring a backend you already replaced)."
+  done
+fi
 case "$backend" in
-  default|custom) ;;
-  *) die "--backend=$backend: Oliva knows --backend=default (the default backend, Symfony on FrankenPHP) and --backend=custom (your own, honouring docs/oliva/backend-contract.md)." ;;
+  default|custom|absent) ;;
+  *) die "--backend=$backend: Oliva knows --backend=default (the default backend, Symfony on FrankenPHP), --backend=custom (your own, honouring docs/oliva/backend-contract.md) and --backend=absent (no backend: a frontend-only app)." ;;
 esac
 if [[ "$backend" == custom ]] && (( demo )); then
   die "--demo and --backend=custom do not go together: the demo publishes its live canvas from the default backend's PHP (LiveController), which a custom backend does not have. Leave out --demo."
+fi
+# C8: the demo publishes from the default backend's PHP to the hub and shows it in the default frontend.
+if (( demo )); then
+  [[ "$backend" == absent ]] && die "--demo and --backend=absent do not go together: the demo's live canvas is published by the default backend. Leave out --demo."
+  [[ "${REQ[frontend]:-default}" == default ]] || die "--demo and --frontend=${REQ[frontend]} do not go together: the demo's canvas lives in the default frontend. Leave out --demo."
+  [[ "${REQ[realtime]:-default}" == absent ]] && die "--demo and --realtime=absent do not go together: the demo publishes through the realtime hub. Leave out --demo."
 fi
 [[ -d "$TPL" ]] || die "$TPL is missing: this checkout is older than Oliva 1.7.0. Sync first."
 
@@ -94,30 +129,21 @@ custom_price() {
    The contract: docs/oliva/backend-contract.md
 EOF
 }
-# The backend slot's dev file for a custom backend (E-backend-slot, QC8 and phase D's OD5). Since
-# 1.14.0 every slot's dev setup lives in compose/<slot>/dev.yml; in an app whose backend is its own,
-# compose/backend/dev.yml is the APP's (the slot rule keeps it out of every sync), written once from a
-# template that explains itself, without the default's Symfony mounts, user and FrankenPHP options.
-# No other slot's file is touched: a slot's files hold only its own services (R2).
+# The backend slot's dev files for a custom backend (E-backend-slot, QC8 and phase D's OD5; split in 1.15.0,
+# scaffolding R24). In an app whose backend is its own, compose/backend/dev.yml (migrate, backend,
+# realtime-relay), dev.queue.yml (worker, loaded while the queue slot is present) and dev.scheduler.yml
+# (scheduler, while the scheduler slot is) are the APP'S: the slot rule keeps them out of every sync. Written
+# once from templates that explain themselves, without the default's Symfony mounts, user and FrankenPHP options.
 write_custom_backend_dev() {
-  local dst="compose/backend/dev.yml" tmp body
-  tmp="$(mktemp)"; body="$(mktemp)"
-  # Rendered to a file of its own: `render … /dev/stdout` inside the redirection below would reopen
-  # $tmp with O_TRUNC and erase the header already written.
-  render "$TPL/backend-custom/compose-backend-dev.yml.tpl" "$body"
-  {
-    cat <<'HDR'
-# Dev setup of the backend slot: YOUR backend (backend=custom). This file is the app's: a sync never
-# writes it (scripts/oliva/slot-paths.txt). Loaded in dev only, through compose.yaml (a bare
-# `docker compose`) or Oliva's helper (scripts/lib/compose-files.sh). It may hold only the five
-# services that run the backend image (migrate, worker, realtime-relay, scheduler, backend): another
-# slot's service here is refused (tests/compose-layout.sh). The app's other services go in
-# compose.app.yml, dev-only ones in compose.override.yml.
-services:
-HDR
-    cat "$body"
-  } > "$tmp"
-  mkdir -p compose/backend && mv "$tmp" "$dst"; rm -f "$body"
+  local part
+  for part in "" .queue .scheduler; do custom_backend_dev_part "$part" || die "could not write compose/backend/dev$part.yml (above)."; done
+  # The default's other dev extras (dev.<slot>+<slot>.yml: its scheduler waits for the database) describe
+  # Oliva's backend, not this one: removed, so no default behaviour is imposed on the app's image. The app
+  # may write its own (the same slot rule keeps it).
+  local f
+  for f in compose/backend/dev.*.yml; do
+    case "$f" in compose/backend/dev.queue.yml|compose/backend/dev.scheduler.yml) ;; *) [[ -e "$f" ]] && rm -f -- "$f" ;; esac
+  done
 }
 
 # backend/ still holds Oliva's default backend (its Dockerfile names the FrankenPHP stage).
@@ -132,19 +158,15 @@ declare_custom() {   # the marker line and the card, nothing else
   # The card first, the marker line last: a failure in between leaves nothing declared.
   if [[ -f backend/CONTRACT.md ]]; then echo "   kept      backend/CONTRACT.md"
   else render "$TPL/backend-custom/CONTRACT.md.tpl" backend/CONTRACT.md; echo "   created   backend/CONTRACT.md (every clause pending: go through it)"; fi
-  grep -qx 'backend=custom' "$OLIVA_APP_MARKER" 2>/dev/null || echo 'backend=custom' >> "$OLIVA_APP_MARKER"
+  oliva_marker_set backend custom || die "could not write backend=custom to $OLIVA_APP_MARKER (above)."
 }
 
 has_upstream() { git remote get-url "$OLIVA_REMOTE" >/dev/null 2>&1; }
 
-render() {  # render <template> <destination>
-  mkdir -p "$(dirname "$2")"
-  sed -e "s|{{APP_NAME}}|${name//|/\\|}|g" \
-      -e "s|{{OLIVA_VERSION}}|$(local_oliva_version)|g" \
-      -e "s|{{DATE}}|$(date +%F)|g" "$1" > "$2"
-}
 write_marker() {  # write_marker born_on|adopted_on
-  printf 'name=%s\n%s=%s\ndate=%s\n' "$name" "$1" "$(local_oliva_version)" "$(date +%F)" > "$OLIVA_APP_MARKER"
+  rm -f "$OLIVA_APP_MARKER"   # a fresh marker, written through the one writer (scaffolding A1)
+  oliva_marker_set name "$name" && oliva_marker_set "$1" "$(local_oliva_version)" && oliva_marker_set date "$(date +%F)" \
+    || die "could not write $OLIVA_APP_MARKER (above)."
 }
 # The commit that closes an adoption. A refusal (a hook, no identity) leaves the result written but not
 # committed: say so, and how to finish or undo, instead of stopping on git's own message.
@@ -154,7 +176,7 @@ commit_or_explain() {
   echo "   or undo it all (the tree was clean before this run; files that were untracked stay): git reset --hard HEAD" >&2
   exit 1
 }
-layout_adopted() { grep -qx "compose_layout=$OLIVA_COMPOSE_LAYOUT" "$OLIVA_APP_MARKER" 2>/dev/null; }
+layout_adopted() { local l; l="$(oliva_marker_get compose_layout)" || die "fix $OLIVA_APP_MARKER first (above)."; [[ "$l" == "$OLIVA_COMPOSE_LAYOUT" ]]; }
 
 # The compose layout half of --adopt, planned and proven before anything is written (adopt-layout.sh).
 plan_layout() {
@@ -177,8 +199,8 @@ say_layout() {
 if is_app; then
   if (( adopt )) && [[ "$backend" == custom ]]; then
     require_clean_tree
-    [[ "$(oliva_slot backend)" == custom ]] && die "already declared: $OLIVA_APP_MARKER says backend=custom. Nothing to do."
-    name="$(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")"
+    slot_owned_by_app backend && die "already declared: $OLIVA_APP_MARKER says backend=custom. Nothing to do."
+    name="$(oliva_marker_get name)" || die "fix $OLIVA_APP_MARKER first (above)."
     info "declaring '$name' as an app with its own backend (nothing is deleted)"
     declare_custom
     git add -A
@@ -190,22 +212,52 @@ if is_app; then
   if (( adopt )); then
     has_upstream || die "--adopt is for an existing app: no '$OLIVA_REMOTE' remote here."
     [[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] && die "a merge is in progress: resolve it and commit it first, then ./oliva init --adopt."
-    name="$(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")"
+    name="$(oliva_marker_get name)" || die "fix $OLIVA_APP_MARKER first (above)."
     if layout_adopted; then
+      # The state file follows the marker: after a hand edit, or a marker that changed, render it again.
+      if [[ "$(oliva_render_state --print 2>/dev/null)" != "$(cat compose.state.yml 2>/dev/null)" ]]; then   # reader-error-shown: the guard below
+        require_clean_tree
+        oliva_render_state || die "could not render compose.state.yml (above)."
+        if compose_layout_guard; then
+          git add compose.state.yml; commit_or_explain "init: render compose.state.yml from .oliva-app ($name)"
+          info "compose.state.yml rendered from .oliva-app and committed."; exit 0
+        fi
+        git checkout -q -- compose.state.yml 2>/dev/null || rm -f -- compose.state.yml
+      fi
       if compose_layout_guard; then info "nothing to adopt: '$name' is an app on the $OLIVA_COMPOSE_LAYOUT compose layout."; exit 0; fi
       echo "!! '$name' adopted the $OLIVA_COMPOSE_LAYOUT compose layout, but:" >&2
       printf '   - %s\n' "${CL_ERR[@]}" >&2
       exit 1
     fi
     require_clean_tree
+    if [[ "$(oliva_marker_get compose_layout)" == 1.14.0 ]]; then
+      # From 1.14.0: the files are already Oliva's split ones (the merge brought them); what an app adds is its
+      # own list, compose.state.yml, and the layout line. Proven by the guard before anything is committed.
+      info "adopting the $OLIVA_COMPOSE_LAYOUT compose layout for '$name' (from 1.14.0: compose.state.yml from .oliva-app)"
+      oliva_render_state || die "could not render compose.state.yml (above)."
+      oliva_marker_set compose_layout "$OLIVA_COMPOSE_LAYOUT" || die "could not write $OLIVA_APP_MARKER (above)."
+      if ! compose_layout_guard; then
+        echo "!! the result is not on the $OLIVA_COMPOSE_LAYOUT compose layout yet; nothing was committed (undone):" >&2
+        printf '   - %s\n' "${CL_ERR[@]}" >&2
+        git checkout -q -- "$OLIVA_APP_MARKER"; rm -f -- compose.state.yml
+        exit 1
+      fi
+      echo "   write     compose.state.yml (this app's dev list, from .oliva-app)"
+      echo "   record    compose_layout=$OLIVA_COMPOSE_LAYOUT in $OLIVA_APP_MARKER"
+      git add compose.state.yml "$OLIVA_APP_MARKER"
+      commit_or_explain "init: adopt the $OLIVA_COMPOSE_LAYOUT compose layout ($name)"
+      info "done, committed. Next: ./oliva verify"
+      exit 0
+    fi
     plan_layout
     info "adopting the $OLIVA_COMPOSE_LAYOUT compose layout for '$name'"
-    adopt_layout_apply; say_layout; adopt_layout_cleanup
+    adopt_layout_apply; oliva_render_state || die "could not render compose.state.yml (above)."; git add compose.state.yml
+    say_layout; adopt_layout_cleanup
     commit_or_explain "init: adopt the $OLIVA_COMPOSE_LAYOUT compose layout ($name)"
     info "done, committed. Next: ./oliva verify"
     exit 0
   fi
-  die "already initialized: $OLIVA_APP_MARKER exists ($(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")). Nothing to do."
+  die "already initialized: $OLIVA_APP_MARKER exists ($(oliva_marker_get name)). Nothing to do."
 fi
 
 # ── adopt ──────────────────────────────────────────────────────────────────────────
@@ -254,7 +306,8 @@ if (( adopt )); then
   if [[ "$backend" == custom ]]; then declare_custom; fi
   if (( layout )); then
     info "compose layout ($OLIVA_COMPOSE_LAYOUT)"
-    adopt_layout_apply; say_layout; adopt_layout_cleanup
+    adopt_layout_apply; oliva_render_state || die "could not render compose.state.yml (above)."
+    say_layout; adopt_layout_cleanup
   else
     echo "   (this checkout is not on the $OLIVA_COMPOSE_LAYOUT compose layout yet: after the sync that brings it, ./oliva init --adopt again)"
   fi
@@ -279,6 +332,25 @@ fi
 has_upstream && [[ -f README.md ]] \
   && die "this looks like an existing app (it has a README.md and the '$OLIVA_REMOTE' remote). Use: ./oliva init --adopt"
 require_clean_tree
+
+# The slots asked for, checked as the marker will say them, before anything is written (B6): a refusal leaves the
+# clone exactly as it was (remotes, branch, files, no .env). Fixes are named as flags (OLIVA_STATES_FIX=flags).
+# A custom backend answers from its card: the template's (every clause pending), since the card is not written yet.
+check_birth_states() {
+  local dir root card="" k rc=0
+  # The marker is written as "your flags" in a directory of its own, so a message names it so (not a temp path);
+  # Oliva's data is still read from this tree (OLIVA_DATA_ROOT).
+  dir="$(mktemp -d)"; root="$PWD"
+  for k in "${!REQ[@]}"; do [[ "${REQ[$k]}" == default ]] || echo "$k=${REQ[$k]}"; done > "$dir/your flags"
+  if [[ "$backend" == custom ]]; then card="$dir/CONTRACT.md"; render "$TPL/backend-custom/CONTRACT.md.tpl" "$card"; fi
+  # shellcheck disable=SC2034  # read by oliva_states_check, a function of this same subshell
+  ( cd "$dir" && OLIVA_DATA_ROOT="$root" OLIVA_SLOT_MARKER="your flags" OLIVA_STATES_FIX=flags OLIVA_CARD="${card:-$OLIVA_CARD}" \
+      && oliva_states_check ) || rc=1
+  rm -rf -- "$dir"
+  return "$rc"
+}
+check_birth_states || die "nothing was written: change the flags named above and run ./oliva init again."
+ABSENT=(); for k in $SLOTS; do [[ "${REQ[$k]:-}" == absent ]] && ABSENT+=("$k"); done
 
 # remotes: where the clone came from is Oliva, not the app's home
 if ! has_upstream; then
@@ -308,6 +380,7 @@ if (( demo )); then
 else
   info "demo removed (keep it next time with --demo)"
   rm -f backend/src/Controller/LiveController.php frontend/src/js/live.js
+  # N12 holds by order: an absent frontend takes frontend/ with it further down, after this render.
   render "$TPL/frontend/index.html.tpl" frontend/index.html
   render "$TPL/frontend/main.js.tpl" frontend/src/main.js
   render "$TPL/frontend/style.css.tpl" frontend/src/style.css
@@ -327,15 +400,51 @@ if [[ "$backend" == custom ]]; then
     /^docker compose exec backend bin\/console make:entity$/ { print "docker compose up -d --build backend   # your backend: build and start it (backend/Dockerfile)"; next }
     /^docker compose exec backend bin\/console make:migration$/ { print "./oliva conformance           # your backend against the contract (backend/CONTRACT.md)"; next }
     { print }' README.md > README.md.tmp && mv README.md.tmp README.md
-  echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend  compose/backend/dev.yml"
+  echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend  compose/backend/dev{,.queue,.scheduler}.yml"
+fi
+
+# Each absent slot takes its files with it (scripts/oliva/slot-absent-paths.txt): after the custom backend's files, so
+# a custom backend's dev.queue.yml goes with an absent queue. The commit below stages the deletions.
+if (( ${#ABSENT[@]} )); then
+  info "absent: ${ABSENT[*]} (left out)"
+  for k in "${ABSENT[@]}"; do
+    pats="$(oliva_absent_paths "$k")" || die "cannot tell what an absent $k takes with it (above): nothing was committed; git reset --hard && git clean -fd undoes this run."
+    gone=()
+    shopt -s nullglob
+    while read -r pat; do
+      # shellcheck disable=SC2086  # the pattern is a glob on purpose (no spaces in the data)
+      for p in $pat; do [[ -e "$p" || -L "$p" ]] || continue; gone+=("$p"); rm -rf -- "$p"; done
+    done <<< "$pats"
+    shopt -u nullglob
+    echo "   $k: ${gone[*]:-nothing to remove}"
+  done
+  # The README's table and commands name services this app does not have.
+  awk -v nb="$([[ " ${ABSENT[*]} " == *" backend "* ]] && echo 1)" -v nr="$([[ " ${ABSENT[*]} " == *" realtime "* ]] && echo 1)" \
+      -v nd="$([[ " ${ABSENT[*]} " == *" database "* ]] && echo 1)" '
+    nb && (/^\| Backend \|/ || /bin\/console make:/ || /the migrate service applies it/) { next }
+    nr && /^\| Mercure hub \|/ { next }
+    nd && /^\| Database \|/ { next }
+    { print }' README.md > README.md.tmp && mv README.md.tmp README.md
 fi
 
 write_marker born_on
-if [[ "$backend" == custom ]]; then echo 'backend=custom' >> "$OLIVA_APP_MARKER"; fi
-echo "compose_layout=$OLIVA_COMPOSE_LAYOUT" >> "$OLIVA_APP_MARKER"
+for k in $SLOTS; do
+  [[ -n "${REQ[$k]:-}" && "${REQ[$k]}" != default ]] || continue
+  oliva_marker_set "$k" "${REQ[$k]}" || die "could not write $OLIVA_APP_MARKER (above)."
+done
+oliva_marker_set compose_layout "$OLIVA_COMPOSE_LAYOUT" || die "could not write $OLIVA_APP_MARKER (above)."
+oliva_render_state || die "could not render compose.state.yml (above)."   # this app's dev list, from its marker
 [[ -f .env ]] || scripts/oliva/env.sh init
-# With --demo, enable the realtime profiles in .env (gitignored) so the live canvas works: each one
-# that is missing is added (the hub, and the relay that delivers what the demo dispatches).
+# The profiles to turn on in .env (gitignored): the demo's (the hub, and the relay that delivers what it dispatches),
+# and each opt-in slot asked for by its flag (--queue=default …, B6). Without a flag a present slot stays off.
+asked=()
+[[ "${REQ[queue]:-}" == default ]] && { demo_profiles="${demo_profiles:-} queues"; asked+=(--queue=default); }
+if [[ "${REQ[realtime]:-}" == default ]]; then
+  demo_profiles="${demo_profiles:-} realtime"; asked+=(--realtime=default)
+  # The default backend publishes through the bus: the relay delivers to the hub. A custom one posts to it itself.
+  [[ "$backend" == default ]] && demo_profiles+=" realtime-relay"
+fi
+[[ "${REQ[scheduler]:-}" == default ]] && { demo_profiles="${demo_profiles:-} cron"; asked+=(--scheduler=default); }
 if [[ -n "${demo_profiles:-}" ]] && [[ -f .env ]]; then
   for prof in $demo_profiles; do
     current="$(sed -n 's/^COMPOSE_PROFILES=//p' .env | sed -n '$p')"
@@ -346,7 +455,7 @@ if [[ -n "${demo_profiles:-}" ]] && [[ -f .env ]]; then
       printf 'COMPOSE_PROFILES=%s\n' "$prof" >> .env
     fi
   done
-  info "realtime profiles enabled in .env: $(sed -n 's/^COMPOSE_PROFILES=//p' .env) (the demo publishes through Mercure)"
+  info "profiles enabled in .env: $(sed -n 's/^COMPOSE_PROFILES=//p' .env) ($( (( demo )) && echo "the demo publishes through Mercure")$( (( demo )) && (( ${#asked[@]} )) && echo "; ")$( (( ${#asked[@]} )) && echo "asked with ${asked[*]}"))"
 fi
 git add -A
 git commit -q -m "init: $name on Oliva $(local_oliva_version)"

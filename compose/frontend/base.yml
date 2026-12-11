@@ -1,0 +1,27 @@
+# Oliva's compose file: the frontend slot (Oliva's default: Vite), base level (every stack: dev, prod, shared, staging).
+# Loaded while the frontend slot is present (no `frontend=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # Only .env.frontend, on purpose: .env holds the backend's secrets (APP_SECRET,
+    # DATABASE_URL, JWT and Mercure keys) and the frontend has no use for them. A
+    # frontend variable goes in .env.frontend (non-secret) or in `environment:`.
+    env_file:
+      - .env.frontend
+    # No depends_on backend: the frontend is a plain upstream of the gateway and
+    # does not talk to the backend. The gateway has no depends_on either — a hung
+    # backend must still let the gateway answer /gateway-health and the catch-all,
+    # otherwise the whole stack would be marked unhealthy on a single bad upstream.
+    networks:
+      - app_network
+
+  # The gateway learns from here that this slot is present (gateway/Caddyfile, gateway/slots/): set by this
+  # file only, so it follows what loads the slot. Never set elsewhere: the layer guard refuses it.
+  gateway:
+    environment:
+      OLIVA_GATEWAY_FRONTEND: present

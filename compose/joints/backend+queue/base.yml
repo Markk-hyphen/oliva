@@ -1,0 +1,53 @@
+# Oliva's compose file: the joint of the backend and queue slots, base level (every stack: dev, prod, shared, staging).
+# Loaded only while both slots are present: what one needs from the other, so that either can be absent
+# without leaving a service half-defined.
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+# Every service built from the backend image (migrate, backend, scheduler, worker, relay) shares this build.
+# `oliva` is a named build context: Oliva's list of publicly known secret values lives in scripts/oliva/ (since
+# 1.12.0), so an app replacing the backend keeps a working `env check` and a buildable hub. The level files add
+# only `target:`. A YAML anchor is local to its file: this block is copied in each file whose services build
+# the backend image (compose/backend/base.yml, compose/scheduler/base.yml, compose/joints/backend+queue/base.yml),
+# and tests/compose-slots.sh fails when the copies differ (R9).
+x-backend-build: &backend-build
+  context: ./backend
+  dockerfile: Dockerfile
+  additional_contexts:
+    oliva: ./scripts/oliva
+
+services:
+
+  worker:
+    build: *backend-build
+    # Consumidor de Messenger. Opt-in con el profile `queues`, el mismo que `rabbitmq`:
+    # broker y consumidor van juntos. Hasta 1.8.0 el worker existía solo en dev, y una app
+    # con colas en prod encolaba mensajes que nadie procesaba, sin ningún error.
+    profiles: ["queues"]
+    restart: unless-stopped
+    # oliva-consume (backend/frankenphp/consume-messages.sh): consume todos los transports
+    # menos el de fallos de la app y recicla el proceso por tiempo/memoria. La app lo cambia con
+    # WORKER_CONSUME_ARGS en .env.backend; no hace falta tocar este archivo (es de Oliva).
+    command: ["oliva-consume"]
+    # On SIGTERM the worker finishes the message in hand, then stops (pcntl, since 1.11.0;
+    # measured: a 7 s handler completes and is acked). A handler that outlasts this grace
+    # period is SIGKILLed and its message redelivered: at least once, never lost (measured
+    # with a 14 s handler). An app with long handlers raises it in the project's .env.
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-10s}
+    env_file:
+      - .env
+      - .env.backend
+    # Waits for the schema (migrate exited 0) and for the backend healthy. It never migrates.
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1 2>/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - app_network

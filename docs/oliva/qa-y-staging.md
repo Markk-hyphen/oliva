@@ -157,18 +157,18 @@ producción sería destructiva — por eso prod no tiene ni el comando (no insta
 
 ### Un gotcha de precedencia que ya costó caro
 
-`compose.prod.yml` hardcodea `environment: APP_ENV=prod`. En Compose,
+`compose/backend/prod.yml` (y el del scheduler) hardcodea `environment: APP_ENV=prod`. En Compose,
 `environment:` > `env_file:` > `ENV` de la imagen — así que ese valor pisaba el
-`.env.staging` **y** el `ENV` del Dockerfile, pese a que `compose.staging.yml` se apila encima.
+`.env.staging` **y** el `ENV` del Dockerfile, pese a que el nivel staging se apila encima.
 Síntoma real: `fixtures:load` fallaba con "command not defined", porque `prod` no está en
-`bundles.php`. Por eso `compose.staging.yml` fija `environment: [APP_ENV=staging]`
+`bundles.php`. Por eso `compose/<slot>/staging.yml` fija `environment: [APP_ENV=staging]`
 explícito en backend y scheduler.
 
 Regla general para diagnosticar cualquier env var que no toma el valor esperado: primero
 `docker exec <c> printenv VAR` y `docker compose ... config` (para ver de qué capa sale),
 recién después editar algo.
 
-> `compose.staging.yml` usa `env_file: !override` para **reemplazar** la lista del
+> El `staging.yml` de cada slot usa `env_file: !override` para **reemplazar** la lista del
 > base en vez de concatenarla, de modo que quede `[.env, .env.backend, .env.staging]` y
 > `.env.staging` cargue último. Oliva requires **Docker Compose ≥ 2.26.0** (since 1.14.0).
 

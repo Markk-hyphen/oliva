@@ -1,0 +1,17 @@
+# Oliva's compose file: the frontend slot (Oliva's default: Vite), prod level (production: the prod, shared and staging stacks).
+# Loaded while the frontend slot is present (no `frontend=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  frontend:
+    image: ${COMPOSE_PROJECT_NAME}-frontend:prod
+    build:
+      target: production
+      args:
+        NODE_ENV: production
+    environment:
+      NODE_ENV: production
+    # No `ports:` and no SERVER_NAME since 1.9.0: the frontend is reached through
+    # the gateway, not directly. Its Caddyfile uses `:80` (not {$SERVER_NAME}),
+    # so the variable is no longer read. Caddy data/config volumes moved to the
+    # gateway, which is now the stack's edge.

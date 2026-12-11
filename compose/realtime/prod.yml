@@ -1,0 +1,9 @@
+# Oliva's compose file: the realtime slot (Oliva's default: the Mercure hub), prod level (production: the prod, shared and staging stacks).
+# Loaded while the realtime slot is present (no `realtime=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  # Realtime (profiles `realtime`, the hub, and `realtime-relay`). El hub usa su propia imagen; el relay, la del backend.
+  # Comando/profile/depends_on/healthcheck/additional_contexts vienen de compose/realtime/base.yml.
+  realtime:
+    image: ${COMPOSE_PROJECT_NAME}-realtime:prod

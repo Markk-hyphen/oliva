@@ -40,13 +40,19 @@ jobs:
         name: Backend slot
         id: slot
         run: |
-          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
-          case "$state" in
-            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
-            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
-          esac
-          echo "backend=${state:-default}"
+          # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
+          # The slots' combination too (scaffolding A3): what this version does not run stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_states_check && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+            echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
+          fi
+          if [ -s "$RUNNER_TEMP/slot.err" ]; then echo "::notice file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; fi
+          # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
+            echo "custom=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "custom=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "backend=$state"
       -
         name: What a custom backend skips here
         if: steps.slot.outputs.custom == 'true'
@@ -271,6 +277,30 @@ jobs:
           fi
           tests/custom-backend/ci.sh "$RUNNER_TEMP/control-app"
 
+  absent-slots:
+    # Scaffolding B4: three apps born from this checkout with slots left out (frontend only, API only, the
+    # default backend alone), each through the full `./oliva verify`, the guards that read a slot's state, and
+    # deployed in the shared-infra simulation. In an app this job finds no tests/ (Oliva's own) and says so.
+    # One job per combination class (scaffolding G): a red in one class is seen on its own, the three run at once.
+    name: Absent slots, ${{ matrix.class }} (verify, guards, deploys)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        class: [fe, api, lean]
+    steps:
+      -
+        name: Checkout
+        uses: actions/checkout@v4
+      -
+        name: The ${{ matrix.class }} combination class, live (tests/absent-live.sh)
+        run: |
+          if [ ! -f tests/absent-live.sh ]; then
+            echo "::notice::not Oliva's own repository (no tests/absent-live.sh): nothing to do"
+            exit 0
+          fi
+          ABSENT_CLASSES="${{ matrix.class }}" tests/absent-live.sh "$RUNNER_TEMP/absent-live"
+
   app-layer:
     # The app's layer (phase D of E-backend-slot, OD9-5), end to end on every push: an app born from this
     # checkout with a service of its own in compose.app.yml (`pdf`: its own Dockerfile, a healthcheck, the
@@ -359,9 +389,10 @@ jobs:
     # Both ends of the Compose Oliva supports (OD11): the minimum, 2.26.0, downloaded, and the runner's own.
     # Oliva's guards read `docker compose config`, whose output changed between versions (M13, M18–M21:
     # include, COMPOSE_FILE, quoting): the layer's rules (tests/layer-guard.sh) and the secrets-by-value check
-    # (tests/env-secrets.sh) run on each, and the semantics probe prints what that version resolves.
+    # (tests/env-secrets.sh) run on each, and the semantics probe prints what that version resolves. The
+    # scaffolding probes (OM1–OM4, OM8) assert what the slot assembly rests on, on both ends (OM9).
     # Oliva's only: in an app there is no tests/, and it says so.
-    name: Compose ${{ matrix.compose }} (layer rules, secrets by value)
+    name: Compose ${{ matrix.compose }} (layer rules, secrets by value, slot assembly)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -371,6 +402,8 @@ jobs:
       -
         name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tests/compose-slots.sh births apps at v1.14.1 and v1.14.2 (tags)
       -
         name: Oliva's own repository?
         id: own
@@ -406,6 +439,42 @@ jobs:
         if: steps.own.outputs.yes == 'true'
         name: Secrets by value, share, staging (tests/env-secrets.sh)
         run: tests/env-secrets.sh "$RUNNER_TEMP/env-secrets"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The marker's one reader and the slots' rules (tests/slot-state.sh)
+        run: tests/slot-state.sh
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The slots' rules in doctor, verify and both deploys (tests/states-check.sh)
+        run: tests/states-check.sh "$RUNNER_TEMP/states-check"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The slot assembly's Compose behaviours (scaffolding OM1–OM4)
+        run: tests/scaffolding/compose-probe.sh "$RUNNER_TEMP/compose-probe"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Compose by slot from the marker, identity with 1.14.2, absent combinations, the crossing (tests/compose-slots.sh)
+        run: tests/compose-slots.sh "$RUNNER_TEMP/compose-slots"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: The gateway by slot, every state on every stack, live (tests/gateway-slots.sh)
+        run: tests/gateway-slots.sh "$RUNNER_TEMP/gateway-slots"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: An absent slot's environment, env init and env check on every stack (tests/env-absent.sh)
+        run: tests/env-absent.sh "$RUNNER_TEMP/env-absent"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Birth flags, every combination class and every refusal (tests/birth-slots.sh)
+        run: tests/birth-slots.sh "$RUNNER_TEMP/birth-slots"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: Verify stops on an app not crossed to the compose layout (tests/verify-layout-stop.sh, X49)
+        run: tests/verify-layout-stop.sh "$RUNNER_TEMP/verify-layout-stop"
+      -
+        if: steps.own.outputs.yes == 'true'
+        name: ./oliva slot, the listing, the refusals and the moves (tests/slot-cmd.sh)
+        run: tests/slot-cmd.sh "$RUNNER_TEMP/slot-cmd"
 
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía
@@ -425,13 +494,19 @@ jobs:
         name: Backend slot
         id: slot
         run: |
-          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
-          case "$state" in
-            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
-            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
-          esac
-          echo "backend=${state:-default}"
+          # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
+          # The slots' combination too (scaffolding A3): what this version does not run stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_states_check && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+            echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
+          fi
+          if [ -s "$RUNNER_TEMP/slot.err" ]; then echo "::notice file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; fi
+          # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
+            echo "custom=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "custom=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "backend=$state"
 
       -
         name: Minimal env files (solo para interpolar config)
@@ -445,9 +520,9 @@ jobs:
           docker compose $(./oliva compose-files prod) \
             --profile cron --profile queues --profile realtime --profile realtime-relay config --format json > prod-config.json
           jq -e '.services.backend.environment.APP_ENV == "prod"' prod-config.json > /dev/null \
-            || { echo "::error::backend APP_ENV != 'prod' en compose.prod.yml — los bloques when@prod de Symfony NO se aplicarían"; exit 1; }
+            || { echo "::error::backend APP_ENV != 'prod' en compose/backend/prod.yml — los bloques when@prod de Symfony NO se aplicarían"; exit 1; }
           jq -e '.services.scheduler.environment.APP_ENV == "prod"' prod-config.json > /dev/null \
-            || { echo "::error::scheduler APP_ENV != 'prod' en compose.prod.yml"; exit 1; }
+            || { echo "::error::scheduler APP_ENV != 'prod' en compose/scheduler/prod.yml"; exit 1; }
           echo "✓ backend y scheduler resuelven APP_ENV=prod"
 
       -
@@ -550,13 +625,19 @@ jobs:
         name: Backend slot
         id: slot
         run: |
-          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
-          case "$state" in
-            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
-            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
-          esac
-          echo "backend=${state:-default}"
+          # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
+          # The slots' combination too (scaffolding A3): what this version does not run stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_states_check && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+            echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
+          fi
+          if [ -s "$RUNNER_TEMP/slot.err" ]; then echo "::notice file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; fi
+          # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
+            echo "custom=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "custom=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "backend=$state"
 
       -
         name: Todo constraint de require/require-dev tiene techo
@@ -596,8 +677,7 @@ jobs:
         run: |
           # backend/frankenphp is Oliva's only with the default backend (.oliva-app).
           dirs="scripts oliva"
-          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
-          if [ "$state" != custom ] && [ -d backend/frankenphp ]; then
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend' && [ -d backend/frankenphp ]; then
             dirs="$dirs backend/frankenphp"
           fi
           # A single `|` (not `||`), then grep with -q/-m among its options (or --quiet,
@@ -609,10 +689,57 @@ jobs:
             exit 1
           fi
 
+      -
+        name: Forbid `| awk` with an exit anywhere in its program (the line-based check above reads one line)
+        run: |
+          # The 1.15.0 sync died with exit 141 on `git show … | awk '…<newline> … exit …'`: the exit sat on
+          # another line of the program. This reads the whole program (double-quoted -v values skipped).
+          dirs="scripts oliva"
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend' && [ -d backend/frankenphp ]; then
+            dirs="$dirs backend/frankenphp"
+          fi
+          # shellcheck disable=SC2086 # $dirs is a word list on purpose
+          if ! python3 - $dirs <<'PY'
+          import re, sys, os
+          bad = 0
+          pipe = re.compile(r'(?<!\|)\|[ \t]*(?:LC_ALL=C[ \t]+)?awk\b')
+          ex = re.compile(r'(^|[{;\s])exit[ \t]*($|[;}])', re.M)
+          for root in sys.argv[1:]:
+              paths = [root] if os.path.isfile(root) else [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs]
+              for p in sorted(paths):
+                  try: t = open(p, encoding='utf-8').read()
+                  except (UnicodeDecodeError, OSError): continue
+                  for m in pipe.finditer(t):
+                      ls = t.rfind('\n', 0, m.start()) + 1
+                      if t[ls:m.start()].lstrip().startswith('#'): continue
+                      i, dq, prog = m.end(), False, None
+                      while i < len(t):
+                          c = t[i]
+                          if dq:
+                              if c == '\\': i += 1
+                              elif c == '"': dq = False
+                          elif c == '"': dq = True
+                          elif c == "'":
+                              j = t.find("'", i + 1)
+                              prog = t[i + 1:j] if j > 0 else None
+                              break
+                          elif c in '|;&\n' and t[i - 1] != '\\': break
+                          i += 1
+                      if prog and ex.search(prog):
+                          print(f"{p}:{t.count(chr(10), 0, m.start()) + 1}: | awk with an exit in its program")
+                          bad = 1
+          sys.exit(bad)
+          PY
+          then
+            echo "::error::a pipe into awk whose program exits early (above): the writer gets SIGPIPE and pipefail kills the script (exit 141). Capture first (awk '…' <<< \"\$(cmd)\"), or let awk read to the end (!f { print; f = 1 })."
+            exit 1
+          fi
+
   deps-script:
-    # Cheap guard (no build, no Docker). `deps.sh` decides which images Trivy scans; a stage
+    # Cheap guard (no build). `deps.sh` decides which images Trivy scans; a stage
     # rename once made it scan an image called `prod`, and every audit ended red (friction X22).
-    name: deps.sh hands Trivy only registry images
+    # Scaffolding B5: with a slot absent it once handed Trivy only part of the present slots' images, rc 0.
+    name: deps.sh hands Trivy only registry images, every present slot's
     runs-on: ubuntu-latest
     steps:
       -
@@ -622,6 +749,16 @@ jobs:
       -
         name: Test the image list
         run: scripts/oliva/tests/deps-base-images.sh
+
+      -
+        # Oliva's own test (tests/ never reaches an app): deps.sh by the slots' states, offline (P2, B5).
+        name: deps.sh by slot state (tests/deps-slot.sh)
+        run: |
+          if [ ! -f tests/deps-slot.sh ]; then
+            echo "::notice::not Oliva's own repository (no tests/deps-slot.sh): nothing to do"
+            exit 0
+          fi
+          tests/deps-slot.sh "$RUNNER_TEMP/deps-slot"
 
   lint:
     name: Docker Lint
@@ -643,13 +780,19 @@ jobs:
         name: Backend slot
         id: slot
         run: |
-          state="$(sed -n 's/^backend=//p' .oliva-app 2>/dev/null | sed -n '$p')"
-          case "$state" in
-            custom) echo "custom=true" >> "$GITHUB_OUTPUT" ;;
-            ""|default) echo "custom=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error file=.oliva-app::backend=$state: Oliva only knows backend=custom (or no line, the default). Fix that line."; exit 1 ;;
-          esac
-          echo "backend=${state:-default}"
+          # The one reader of the marker (scripts/lib/slot-state.sh): what it cannot read stops the job.
+          # The slots' combination too (scaffolding A3): what this version does not run stops the job.
+          if ! state="$(bash -c 'source scripts/lib/slot-state.sh && oliva_states_check && oliva_state backend' 2>"$RUNNER_TEMP/slot.err")"; then
+            echo "::error file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; exit 1
+          fi
+          if [ -s "$RUNNER_TEMP/slot.err" ]; then echo "::notice file=.oliva-app::$(tr '\n' ' ' < "$RUNNER_TEMP/slot.err")"; fi
+          # "custom" here means: not Oliva's PHP (the steps that read the default backend are skipped).
+          if bash -c 'source scripts/lib/slot-state.sh && slot_is_oliva_default backend'; then
+            echo "custom=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "custom=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "backend=$state"
 
       -
         # A custom backend's Dockerfile is the app's code, not Oliva's: linted, never a gate.

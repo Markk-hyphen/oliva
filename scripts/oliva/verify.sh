@@ -10,13 +10,17 @@
 #                                                       # the others are not run and not listed
 #
 # Pasos (nombre entre corchetes = lo que acepta OLIVA_VERIFY_SKIP):
+#   [states]      static, first: the slots in .oliva-app form a combination this version of Oliva runs
+#                 (scripts/lib/slot-state.sh, oliva_states_check). Red stops verify: every later step would
+#                 check a stack the marker does not describe.
 #   [compose]     Docker Compose is at least the minimum Oliva supports (2.26.0 since 1.14.0, OD11).
 #                 Every stack verify checks comes from scripts/lib/compose-files.sh (dev: compose.yaml
-#                 plus the app's compose.override.yml; prod: compose.base.yml + compose.prod.yml + the layer)
-#   [compose-layout] static: the app is on the 1.14.0 compose layout and keeps it (scripts/lib/compose-layout.sh):
+#                 plus the app's compose.override.yml; prod: compose.base.yml, each present slot's and joint's files, the layer)
+#   [compose-layout] static: the app is on the current compose layout (1.15.0: by slot, compose.state.yml) and keeps it (scripts/lib/compose-layout.sh):
 #                 no docker-compose*.yml left, .oliva-app records the adopted layout, compose.app.yml and
 #                 compose/backend/dev.yml present, Oliva's compose files as Oliva ships them, no COMPOSE_FILE
-#                 in .env. Fix: what each line says, almost always ./oliva init --adopt
+#                 in .env. Fix: what each line says, almost always ./oliva init --adopt. Red because the app has not
+#                 crossed (layout line, compose.state.yml, compose.app.yml) stops verify, like states (X49)
 #   [env]         el entorno que Compose resuelve es sano: ningún secreto faltante, placeholder
 #                 o públicamente conocido, ninguno en un archivo trackeado ni en el frontend
 #                 (scripts/lib/env-check.sh). Fix habitual: ./oliva env init
@@ -73,6 +77,7 @@
 # Corre sobre la DB de dev (es la de siempre); no crea ni borra stacks.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+source "$(dirname "$0")/../lib/slot-state.sh"   # the marker's one reader (scaffolding A1)
 source "$(dirname "$0")/../lib/upgrade-guards.sh"
 source "$(dirname "$0")/../lib/env-check.sh"
 source "$(dirname "$0")/../lib/queue-guard.sh"
@@ -86,7 +91,8 @@ require_repo_root
 # The two stacks verify checks, from the one helper (scripts/lib/compose-files.sh): dev as a bare
 # `docker compose up` resolves it (the app's dev-only file included), and production standalone.
 oliva_compose dev || die "cannot build the dev stack's command"; DEV=("${OLIVA_COMPOSE[@]}")
-oliva_compose prod || die "cannot build the production stack's command"; PROD=("${OLIVA_COMPOSE[@]}")
+# Production's list comes from .oliva-app (1.15.0): built after the states step, which names a broken marker.
+PROD=()
 [[ -f .env ]] || die "falta .env → ./oliva env init"
 
 SKIP=" ${OLIVA_VERIFY_SKIP:-} "
@@ -96,7 +102,7 @@ ONLY="${OLIVA_VERIFY_ONLY:-}"; ONLY=" ${ONLY//,/ } "
 only_off() { [[ "$ONLY" != "  " && "$ONLY" != *" $1 "* ]]; }
 RESULTS=()
 FAILED=0
-BACKEND_SLOT="$(oliva_slot backend)" || die "fix .oliva-app first."
+# BACKEND_STATE, BACKEND_PHP, BACKEND_OUTSIDE: read once the `states` step has passed (below).
 CUSTOM_OWN=()
 
 # step <name> <function>: PASS, FAIL, or WARN when the function set STEP_WARN (an exit code cannot
@@ -112,11 +118,23 @@ step() {
     if (( STEP_WARN )); then RESULTS+=("WARN  $name"); else RESULTS+=("PASS  $name"); fi
   else RESULTS+=("FAIL  $name"); FAILED=1; fi
 }
-# A step that reads the default backend (PHP, Symfony, FrankenPHP): skipped, out loud, under a custom one.
+# slot_absent <slot> → 0 when the marker says absent (the reader's error is shown, and counts as present).
+slot_absent() { local rc=0; slot_present "$1" || rc=$?; (( rc == 1 )); }
+# step_present <slot> <name> <function>: a step that needs the slot's services, skipped out loud when the slot is
+# absent (scaffolding B4, R16). A present slot runs the step as before.
+step_present() {
+  local slot="$1"; shift
+  only_off "$1" && return 0
+  if slot_absent "$slot"; then RESULTS+=("SKIP  $1 ($slot absent)"); return 0; fi
+  step "$@"
+}
+# A step that reads the default backend (PHP, Symfony, FrankenPHP): skipped, out loud, under a custom one, and
+# with no backend at all.
 step_default() {
   only_off "$1" && return 0
-  if [[ "$BACKEND_SLOT" == custom ]]; then
-    RESULTS+=("SKIP  $1 (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=("$1"); return 0
+  if slot_absent backend; then RESULTS+=("SKIP  $1 (backend absent)"); return 0; fi
+  if (( ! BACKEND_PHP )); then
+    RESULTS+=("SKIP  $1 (backend=$BACKEND_STATE: outside Oliva's net)"); CUSTOM_OWN+=("$1"); return 0
   fi
   step "$@"
 }
@@ -141,6 +159,7 @@ do_env() {
 do_queue() {
   queue_guard "${DEV[@]}" || return 1
   realtime_guard "${DEV[@]}" || return 1
+  cron_absent_guard || return 1
   echo "queues: nothing routed asynchronously without a consumer (worker or realtime relay)"
 }
 # An app carries the marker written by `./oliva init`. A repo that received Oliva 1.7.0 and
@@ -159,14 +178,14 @@ do_compose_layout() {
 do_app() {
   local f
   if is_app; then
-    echo "$(sed -n 's/^name=//p' "$OLIVA_APP_MARKER")"
+    oliva_marker_get name
     for f in AGENTS.pre-oliva-1.7.md README.pre-oliva-1.7.md; do
       [[ -f "$f" ]] && warn "$f is still here: move what is yours into ${f%.pre-oliva-1.7.md}.md, then delete it"
     done
     [[ "$(head -1 AGENTS.md 2>/dev/null)" == "@docs/oliva/agent-guide.md" ]] \
       || { warn "AGENTS.md does not import the framework guide: its first line must be @docs/oliva/agent-guide.md"; return 1; }
-    if [[ "$(oliva_slot backend)" == custom ]]; then
-      echo "backend=custom (backend/CONTRACT.md)"
+    if (( BACKEND_OUTSIDE )); then
+      echo "backend=$BACKEND_STATE (backend/CONTRACT.md)"
       backend_card_guard "${DEV[@]}" || return 1
     fi
   elif [[ -e docs/roadmap.md ]]; then
@@ -215,6 +234,9 @@ gw_base() {
   [[ -n "$hp" ]] || { warn "this stack's gateway publishes no port for 80 (is it up?)"; return 1; }
   echo "http://localhost:${hp##*:}"
 }
+# gw_knob <SLOT> → "-external" when the dev stack's gateway sends that slot's route to its knob (the suffix the
+# gateway itself reads, B2); empty otherwise. Not GATEWAY_<SLOT>_UPSTREAM: it always resolves (to Oliva's default).
+gw_knob() { "${DEV[@]}" config 2>/dev/null | _ec_service_env gateway | awk -F'\t' -v n="OLIVA_GATEWAY_$1_EXTERNAL" '$1 == n { print $2 }'; }
 do_gateway() {
   local base code ct body hdr
   base="$(gw_base)" || return 1
@@ -222,18 +244,32 @@ do_gateway() {
   read -r code ct < <(curl -s -o /tmp/v-gw.out -w '%{http_code} %{content_type}' "$base/gateway-health")
   body="$(cat /tmp/v-gw.out)"
   [[ "$code" == 200 && "$body" == "ok" ]] || { warn "/gateway-health = $code $body"; return 1; }
-  # /health, must be JSON (the regression step 1 of the phase fixes)
+  # /health, must be JSON (the regression step 1 of the phase fixes). The backend absent (B4): the gateway's own
+  # 404, JSON too, unless a knob sends the route elsewhere (then not Oliva's to judge: said).
+  local want_be=200 want_fe=200 said=""
+  if slot_absent backend; then
+    if [[ -n "$(gw_knob BACKEND)" ]]; then want_be=""; said+="; /health goes to GATEWAY_BACKEND_UPSTREAM (not checked)"
+    else want_be=404; fi
+  fi
+  if slot_absent frontend; then
+    if [[ -n "$(gw_knob FRONTEND)" ]]; then want_fe=""; said+="; / goes to GATEWAY_FRONTEND_UPSTREAM (not checked)"
+    else want_fe=404; fi
+  fi
   read -r code ct < <(curl -s -o /tmp/v-gw.out -w '%{http_code} %{content_type}' "$base/health")
-  [[ "$code" == 200 && "$ct" == application/json* ]] \
-    || { warn "/health through the gateway = $code $ct (expected 200 application/json)"; return 1; }
-  # /, must be HTML (frontend upstream reachable)
+  [[ -z "$want_be" || ( "$code" == "$want_be" && "$ct" == application/json* ) ]] \
+    || { warn "/health through the gateway = $code $ct (expected $want_be application/json$([[ $want_be == 404 ]] && echo ": the backend is absent, the gateway answers"))"; return 1; }
+  # /, must be HTML (frontend upstream reachable); the frontend absent: the gateway's 404.
   read -r code ct < <(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$base/")
-  [[ "$code" == 200 && "$ct" == text/html* ]] \
-    || { warn "/ through the gateway = $code $ct (expected 200 text/html; is the frontend upstream reachable?)"; return 1; }
+  if [[ "$want_fe" == 200 ]]; then
+    [[ "$code" == 200 && "$ct" == text/html* ]] \
+      || { warn "/ through the gateway = $code $ct (expected 200 text/html; is the frontend upstream reachable?)"; return 1; }
+  elif [[ -n "$want_fe" ]]; then
+    [[ "$code" == 404 ]] || { warn "/ through the gateway = $code (expected 404: the frontend is absent, the gateway answers)"; return 1; }
+  fi
   # CSP header present (missing = the gateway stopped owning the policy).
   hdr="$(curl -sI "$base/" | tr -d '\r' | grep -i '^content-security-policy:' | sed -n 1p)"
   [[ -n "$hdr" ]] || { warn "no Content-Security-Policy header through the gateway"; return 1; }
-  echo "/gateway-health ok; /health JSON; / HTML; CSP present (this stack's gateway, $base)"
+  echo "/gateway-health ok; /health ${want_be:-elsewhere}$([[ $want_be ]] && echo " JSON"); / ${want_fe:-elsewhere}$([[ $want_fe == 200 ]] && echo " HTML"); CSP present (this stack's gateway, $base)$said"
 }
 # The app's compose layer (scripts/lib/layer-guard.sh), dev and production: PASS with what it adds, FAIL on
 # anything a layer may not do, SKIP (set below) when compose.app.yml and compose.override.yml add nothing.
@@ -272,7 +308,7 @@ do_worker_mode() {
 }
 do_dev_cache() { dev_cache_stale_check || return 1; echo "Symfony caches fresh"; }
 do_migrations() {
-  if [[ "$BACKEND_SLOT" == default ]]; then be bin/console doctrine:migrations:up-to-date; return; fi
+  if (( BACKEND_PHP )); then be bin/console doctrine:migrations:up-to-date; return; fi
   # A custom backend: Oliva cannot read its migrations; the contract's proof is migrate's exit.
   local cid code
   cid="$("${DEV[@]}" ps -aq migrate 2>/dev/null)"
@@ -305,13 +341,19 @@ do_conformance() {
   echo "$out"
   case $rc in 0) return 0 ;; 2) STEP_WARN=1; return 0 ;; *) return 1 ;; esac
 }
-do_prod_build() { "${PROD[@]}" build backend frontend gateway; }
+# The images this production stack builds, of the present slots: naming an absent slot's service fails
+# ("no such service"), and the app's layer builds its own in the deploys.
+do_prod_build() {
+  local svc=() s
+  for s in backend frontend; do slot_absent "$s" || svc+=("$s"); done
+  "${PROD[@]}" build "${svc[@]}" gateway
+}
 # The default: every profile, since its image carries every command a backend-image service can
 # run. A custom backend: the profiles this checkout turns on, like the deploys, since its image only
 # needs the commands of the services it uses (what the card declares; the guards check they match).
 do_gate() {
   local prof=(--profile '*')
-  [[ "$BACKEND_SLOT" == custom ]] && prof=()
+  (( BACKEND_OUTSIDE )) && prof=()
   "$(dirname "$0")/../lib/image-gate.sh" "${PROD[@]}" "${prof[@]}"
 }
 
@@ -399,8 +441,30 @@ do_mercure() {
   echo "publish al hub OK; privado entregado solo al suscriptor con token, por el gateway"
 }
 
+do_states() { oliva_states_check || return 1; echo "slots: $(oliva_states | paste -sd' ')"; }
+# Every run checks the slots, even when OLIVA_VERIFY_ONLY leaves the step out: each step after it depends on it.
+if only_off states; then oliva_states_check || die "fix .oliva-app first (above): every step of verify depends on it."
+else step states do_states; fi
+if (( FAILED )); then
+  echo; echo "── verify: $(basename "$PWD") ──"; printf '   %s\n' "${RESULTS[@]}"
+  echo "   stopped: fix .oliva-app first (the lines above); every other step depends on it."
+  exit 1
+fi
+# The backend's state, read once by the one reader (scaffolding A1), from a marker the step above validated.
+oliva_compose prod || die "cannot build the production stack's command"; PROD=("${OLIVA_COMPOSE[@]}")
+BACKEND_STATE="$(oliva_state backend)" || die "fix .oliva-app first."
+slot_is_oliva_default backend && BACKEND_PHP=1 || BACKEND_PHP=0
+slot_tested_from_outside backend && BACKEND_OUTSIDE=1 || BACKEND_OUTSIDE=0
 step compose oliva_compose_version_guard
+CL_STOP=0
 step compose-layout do_compose_layout
+# Not crossed to this compose layout (X49): every later step would resolve another stack, or none, and fail in a
+# cascade whose advice fixes nothing. The step above names the one command.
+if (( CL_STOP )); then
+  echo; echo "── verify: $(basename "$PWD") ──"; printf '   %s\n' "${RESULTS[@]}"
+  echo "   stopped: this app has not crossed to the $OLIVA_COMPOSE_LAYOUT compose layout: ./oliva init --adopt (the lines above), then verify again. Every other step reads the stack it renders."
+  exit 1
+fi
 step env         do_env
 step app         do_app
 step queue       do_queue
@@ -408,18 +472,20 @@ step backend     do_backend
 step mounts      do_mounts
 step up          do_up
 step_default php-version do_php_version
-step health      do_health
+step_present backend health do_health
 step_default worker-mode do_worker_mode
 step_default dev-cache   do_dev_cache
 step gateway     do_gateway
 # The hub is its own service (profile `realtime`). No hub in this stack, nothing to test.
-if grep -qx realtime <<< "$("${DEV[@]}" ps --services 2>/dev/null)"; then step mercure do_mercure
-elif ! only_off mercure; then RESULTS+=("SKIP  mercure (realtime profile off)"); fi
-step migrations  do_migrations
+if only_off mercure; then :
+elif slot_absent realtime; then RESULTS+=("SKIP  mercure (realtime absent)")
+elif grep -qx realtime <<< "$("${DEV[@]}" ps --services 2>/dev/null)"; then step mercure do_mercure
+else RESULTS+=("SKIP  mercure (realtime profile off)"); fi
+step_present backend migrations do_migrations
 step_default schema do_schema
-step tests       do_tests
+step_present backend tests do_tests
 step prod-build  do_prod_build
-step gate        do_gate
+step_present backend gate do_gate
 step layer       do_layer
 (( LAYER_EMPTY )) && RESULTS[-1]="SKIP  layer (compose.app.yml adds nothing)"
 NAMES_SKIP=0
@@ -427,16 +493,17 @@ step names       do_names
 (( NAMES_SKIP )) && RESULTS[-1]="SKIP  names (no shared network on this machine)"
 step_default prod-worker do_prod_worker
 if only_off ci-build; then :
-elif [[ "$BACKEND_SLOT" == custom ]]; then RESULTS+=("SKIP  ci-build (backend=custom: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
+elif slot_absent backend; then RESULTS+=("SKIP  ci-build (backend absent)")
+elif (( ! BACKEND_PHP )); then RESULTS+=("SKIP  ci-build (backend=$BACKEND_STATE: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
 elif fork_has_extensions; then step ci-build do_ci_build
 else RESULTS+=("SKIP  ci-build (php-extensions.txt vacío)"); fi
-[[ "$BACKEND_SLOT" == custom ]] && step conformance do_conformance
+(( BACKEND_OUTSIDE )) && step conformance do_conformance
 (( ${#RESULTS[@]} )) || die "OLIVA_VERIFY_ONLY=\"${OLIVA_VERIFY_ONLY:-}\" names no step of verify (the names in brackets at the top of scripts/oliva/verify.sh)"
 
 echo
 echo "── verify: $(basename "$PWD") ──"
 printf '   %s\n' "${RESULTS[@]}"
 if (( ${#CUSTOM_OWN[@]} )); then
-  echo "   backend=custom: ${#CUSTOM_OWN[@]} checks are your backend's own, outside Oliva's net: ${CUSTOM_OWN[*]}"
+  echo "   backend=$BACKEND_STATE: ${#CUSTOM_OWN[@]} checks are your backend's own, outside Oliva's net: ${CUSTOM_OWN[*]}"
 fi
 exit $FAILED

@@ -44,6 +44,16 @@ trap 'echo "!! image gate interrupted" >&2; cleanup; exit 130' INT TERM
 ok()  { echo "   ok    $1  $2"; }
 bad() { echo "!! FAIL  $1  $2" >&2; FAILED=1; }
 
+# The backend slot absent (scaffolding B4): no backend image to gate. Said, never silent. The reader's error
+# stops the gate (a marker it cannot read is not "absent").
+# shellcheck source=/dev/null
+source "$HERE/slot-state.sh" || { echo "!! image gate: slot-state.sh cannot be loaded" >&2; exit 1; }
+_gate_rc=0; slot_present backend || _gate_rc=$?
+case $_gate_rc in
+  1) echo "   SKIP  image gate (backend absent: no backend image in this stack)"; exit 0 ;;
+  2) echo "!! image gate: .oliva-app cannot be read (above)" >&2; exit 1 ;;
+esac
+
 # ── one image ──────────────────────────────────────────────────────────────────────────
 # gate_image IMAGE TARGET PROBE_IMAGE ENV_FILE ENTRYPOINT "EXEC…" ARG…
 gate_image() {

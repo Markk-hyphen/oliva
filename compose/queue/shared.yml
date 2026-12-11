@@ -1,0 +1,7 @@
+# Oliva's compose file: the queue slot (Oliva's default: RabbitMQ), shared level (shared infra: the shared and staging stacks).
+# Loaded while the queue slot is present (no `queue=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  rabbitmq:
+    profiles: !override ["disabled-in-shared-infra"]

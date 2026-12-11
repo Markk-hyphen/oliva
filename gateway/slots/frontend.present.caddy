@@ -1,0 +1,6 @@
+# Oliva's file (gateway/slots/, imported by gateway/Caddyfile): the frontend slot present: its routes go to Oliva's service.
+# The state comes from the compose files: compose/frontend/base.yml sets OLIVA_GATEWAY_FRONTEND=present while the slot is
+# loaded; the gateway's level files add the -external suffix when its knob (GATEWAY_FRONTEND_UPSTREAM, STAGING_ in staging) is set.
+    handle {
+        reverse_proxy {$GATEWAY_FRONTEND_UPSTREAM:frontend:80}
+    }

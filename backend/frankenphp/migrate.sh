@@ -1,5 +1,5 @@
 #!/bin/bash
-# oliva-migrate — the command of the one-shot `migrate` service (compose.base.yml).
+# oliva-migrate — the command of the one-shot `migrate` service (compose/backend/base.yml).
 #
 # The database lifecycle used to run inside the server's entrypoint, on every start of
 # the backend container. A failed migration then put the backend in a restart loop while

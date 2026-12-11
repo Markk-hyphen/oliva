@@ -24,8 +24,9 @@ warn() { echo "!! $*" >&2; }
 require_repo_root() {
   # The project's root, in either compose layout: sync.sh runs on a pre-1.14.0 tree too (it is what brings
   # 1.14.0). Whatever runs compose refuses the old layout itself (scripts/lib/compose-files.sh), naming
-  # `./oliva init --adopt`.
-  [[ ( -f compose.base.yml || -f docker-compose.yml ) && -d backend && -d frontend ]] \
+  # `./oliva init --adopt`. Not backend/ nor frontend/: either can be an absent slot since 1.15.0 (scaffolding B4);
+  # scripts/oliva/ is in every Oliva tree.
+  [[ ( -f compose.base.yml || -f docker-compose.yml ) && -d scripts/oliva ]] \
     || die "run this from the project's root (where compose.base.yml is)."
 }
 
@@ -118,9 +119,14 @@ IGNORE_EXT="--ignore-platform-req=ext-*"
 
 # yarn <args...> sobre ./frontend con la imagen de node del propio Dockerfile.
 # node_modules va a /tmp del container: el host solo ve package.json / yarn.lock.
+# The image is read first: with frontend/Dockerfile missing (the frontend absent) `docker run ""` followed, reported
+# as a yarn failure ("yarn audit reporta CVEs"). Same class as run_composer's (P2, B5).
 run_yarn() {
+  local img
+  img="$(frontend_base_image 2>/dev/null || true)"
+  [[ -n "$img" ]] || { warn "no FROM in frontend/Dockerfile: yarn not run"; return 1; }
   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD/frontend:/w" -w /w "$(frontend_base_image)" \
+    -v "$PWD/frontend:/w" -w /w "$img" \
     yarn --non-interactive --ignore-scripts --modules-folder /tmp/node_modules "$@"
 }
 
