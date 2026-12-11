@@ -170,6 +170,25 @@ case "$cmd" in
     }
     [[ -f scripts/lib/compose-layout.sh ]] && step "compose layout" layout_board
     step "docker compose ps" "${DEV[@]}" ps
+    # N15 (scaffolding F): a container of this project that no service of its stacks defines any more (a slot moved to
+    # absent elsewhere and pulled, a service removed) keeps running under a plain `up -d`, with only Compose's
+    # "Found orphan containers" warning. Named here, with the fix; its volumes are never touched.
+    orphan_board() {
+      local proj svcs name svc state out=()
+      proj="$("${DEV[@]}" config 2>/dev/null | sed -n 's/^name: //p')" || true
+      [[ -n "$proj" ]] || { echo "   (Compose cannot resolve this stack: skipped)"; return 0; }
+      svcs=" $( { "${DEV[@]}" --profile '*' config --services; "${PROD[@]}" --profile '*' config --services; } 2>/dev/null | tr '\n' ' ') "
+      while IFS=$'\t' read -r name svc state; do
+        [[ -n "$svc" && "$svcs" != *" $svc "* ]] && out+=("$name ($state)")
+      done < <(docker ps -a --filter "label=com.docker.compose.project=$proj" --format '{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.State}}' 2>/dev/null || true)
+      if (( ${#out[@]} )); then
+        echo "   !! containers of $proj that no service of its stacks defines (a slot left out, a service removed): ${out[*]}"
+        echo "   !! Fix: docker compose down --remove-orphans (then up again), or docker rm -f each one. Their volumes stay."
+      else
+        echo "   none"
+      fi
+    }
+    step "orphan containers" orphan_board
     # The one-shot `migrate` service (1.11.0): `ps` hides an exited container, so its last
     # run is shown here. A failed one keeps every PHP service from starting; say why.
     migrate_state() {
