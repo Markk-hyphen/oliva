@@ -187,6 +187,23 @@ docker ps -aq --filter label=com.docker.compose.project=f3live | xargs -r docker
 docker volume ls -q --filter label=com.docker.compose.project=f3live | xargs -r docker volume rm >/dev/null 2>&1
 docker network ls -q --filter label=com.docker.compose.project=f3live | xargs -r docker network rm >/dev/null 2>&1
 
+echo "── F4 doctor names a container no service defines (N15): the move made in another checkout, pulled here"
+born f4 --queue=default; L="$D"
+( cd "$L" && docker compose up -d --wait rabbitmq ) > "$L.up.log" 2>&1 || { cat "$L.up.log" >&2; stop "rabbitmq of $L"; }
+OUT="$( cd "$L" && ./oliva doctor 2>&1 | sed -n '/── orphan containers/,/^── /p' )"
+check "control: the queue running, doctor says none" 'grep -q "^   none" <<< "$OUT"'
+git clone -q "$L" "$WORK/f4-other" && cp "$L/.env" "$WORK/f4-other/.env" && slot "$WORK/f4-other" queue absent --yes
+[[ $RC == 0 ]] || stop "the move in the other checkout"
+git -C "$L" pull -q --ff-only "$WORK/f4-other" main || stop "the pull"
+OUT="$( cd "$L" && ./oliva doctor 2>&1 | sed -n '/── orphan containers/,/^── /p' )"
+check "💥 after the pull, rabbitmq still runs and doctor names it with the fix" 'grep -qF "f4-rabbitmq-1 (running)" <<< "$OUT" && grep -qF "docker compose down --remove-orphans" <<< "$OUT"'
+( cd "$L" && docker compose down --remove-orphans ) >/dev/null 2>&1
+OUT="$( cd "$L" && ./oliva doctor 2>&1 | sed -n '/── orphan containers/,/^── /p' )"
+check "after the fix it names, none" 'grep -q "^   none" <<< "$OUT"'
+docker ps -aq --filter label=com.docker.compose.project=f4 | xargs -r docker rm -f >/dev/null 2>&1
+docker volume ls -q --filter label=com.docker.compose.project=f4 | xargs -r docker volume rm >/dev/null 2>&1
+docker network ls -q --filter label=com.docker.compose.project=f4 | xargs -r docker network rm >/dev/null 2>&1
+
 echo "── F2 a slot brought back is Oliva's again: the next sync brings its changes; one still absent stays out"
 born f2s --queue=absent; S1="$D"; born f2t --queue=absent; S2="$D"
 slot "$S1" queue default --yes; [[ $RC == 0 ]] || stop "the move of $S1"
