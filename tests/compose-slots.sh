@@ -38,7 +38,9 @@ born() {
     ( cd "$d" && git add -A && git commit -qm wt --allow-empty \
       && git rm -rq --ignore-unmatch $(grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt) && git commit -qm cut ) >/dev/null || return 1
   else
-    ( cd "$d" && git checkout -q "$from" -B release ) || return 1
+    # A born app has no `main` until its init makes one; this checkout's own `main` (CI on a push to main) made
+    # 1.14.2's init fail ("a branch named 'main' already exists"), as every other birth here already handles.
+    ( cd "$d" && git checkout -q "$from" -B release && { git branch -qD main 2>/dev/null; true; } ) || return 1
   fi
   ( cd "$d" && ./oliva init "Slots App" ${kind:+--backend=custom} >/dev/null 2>&1 ) || return 1
 }
