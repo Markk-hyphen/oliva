@@ -17,7 +17,9 @@
 # infra might be on this host) and removes everything it made on exit.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset GATEWAY_BACKEND_UPSTREAM GATEWAY_REALTIME_UPSTREAM GATEWAY_FRONTEND_UPSTREAM COMPOSE_PROFILES \
       STAGING_GATEWAY_BACKEND_UPSTREAM STAGING_GATEWAY_REALTIME_UPSTREAM STAGING_GATEWAY_FRONTEND_UPSTREAM
@@ -47,7 +49,7 @@ cleanup() {
   [[ -z "$left" ]] || echo "!! cleanup left behind: $left" >&2
   true
 }
-trap cleanup EXIT
+trap 'r=$?; cleanup; oliva_test_src_check "$r"' EXIT
 
 knob() { sed -i "/^$1=/d" "$A/.env"; [[ $# -lt 2 ]] || echo "$1=$2" >> "$A/.env"; }
 # get <network> <url> [curl args…]: a request from a container on that network (the backend image has curl)
@@ -91,7 +93,7 @@ check "L1 negative control: the 1.12.1 compose files ignore the same .env line (
 ( cd "$A" && "${SAC[@]}" -f dc.old.yml -f dco.old.yml down >/dev/null 2>&1; rm -f dc.old.yml dco.old.yml )
 
 echo "── L2 standalone production: the same knob, the prod overlay"
-SAP=(docker compose -p "$SA" -f compose.base.yml -f compose.prod.yml -f compose.app.yml)
+SAP=(docker compose -p "$SA" $(cd "$A" && ./oliva compose-files prod))
 ( cd "$A" && "${SAP[@]}" up -d --no-deps gateway >/dev/null 2>&1 )
 docker network connect --alias probe.gwtest.internal "${SA}_app_network" gwprobe 2>/dev/null || true
 sleep 2
@@ -133,8 +135,7 @@ check "L4 it announces that staging does not mirror production's frontend" 'grep
 r="$(get proxy_net http://gwlive-staging-gateway/)"
 check "L4 staging's / is its own frontend, not the probe" '[[ -n "$r" && "$r" != "probe host="* ]]'
 knob STAGING_GATEWAY_FRONTEND_UPSTREAM gwother-gateway:80
-( cd "$A" && docker compose -p gwlive-staging --env-file .env --env-file .env.staging -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml \
-    -f compose.staging.yml -f compose.app.yml up -d --no-deps --no-build gateway >/dev/null 2>&1 ); sleep 2
+( cd "$A" && docker compose -p gwlive-staging $(./oliva compose-files staging) up -d --no-deps --no-build gateway >/dev/null 2>&1 ); sleep 2
 r="$(get proxy_net http://gwlive-staging-gateway/)"
 check "L4 with STAGING_GATEWAY_FRONTEND_UPSTREAM set, staging mirrors it (\"$r\")" '[[ "$r" == "probe host=gwlive-staging-gateway" ]]'
 knob STAGING_GATEWAY_FRONTEND_UPSTREAM

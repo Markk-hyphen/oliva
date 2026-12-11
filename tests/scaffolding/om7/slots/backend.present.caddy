@@ -1,0 +1,4 @@
+    @backend path /api /api/* /health
+    handle @backend {
+        reverse_proxy {$GATEWAY_BACKEND_UPSTREAM:backend:80}
+    }

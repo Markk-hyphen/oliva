@@ -23,6 +23,11 @@ ver="${1:-}"
 [[ "$(git branch --show-current)" == main ]] || die "las versiones salen de main."
 require_clean_tree
 version_lt "$(local_oliva_version)" "$ver" || die "$ver no es mayor que la actual ($(local_oliva_version))."
+# Every sync engine released before 1.15.0 pipes UPGRADING.md into a reader that stops early: past the pipe's
+# buffer, a recent git dies of SIGPIPE and their `sync.sh start` ends silently with 141 (X46, measured with git
+# 2.56: 0/40 under 48 KB, 40/40 over 64 KB). The apps on those engines read this file to cross.
+up_size="$(wc -c < docs/oliva/UPGRADING.md)"
+(( up_size <= 49152 )) || die "docs/oliva/UPGRADING.md is $(( up_size / 1024 )) KB, over 48 KB: the sync engines before 1.15.0 die on it with a recent git (X46). Move the oldest sections, unchanged, to the top of docs/oliva/UPGRADING-archive.md (newest first, like this file)."
 grep -qE "^## ${ver//./\\.}( |$)" docs/oliva/UPGRADING.md \
   || die "falta la sección '## $ver' en docs/oliva/UPGRADING.md (qué cambia y qué tiene que hacer cada fork)."
 lint_upgrade_actions "$ver" \

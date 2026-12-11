@@ -13,7 +13,9 @@
 #   tests/ci-helpers.sh [workdir]
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset CI COMPOSE_PROFILES COMPOSE_FILE COMPOSE_PROJECT_NAME OLIVA_STACK GITHUB_OUTPUT
 FAILS=0
@@ -40,9 +42,10 @@ d="$(cutapp "$APPN")"; ( cd "$d" && ./oliva init "Ci App" >/dev/null 2>&1 && ./o
   && sed -i 's|^DATABASE_URL=.*|DATABASE_URL=postgresql://s:ci-helpers-stg@postgres:5432/s_db|' .env.staging )
 # A broken OLIVA_VERIFY_ONLY runs the whole verify, `up` included (a mutant did, and left a stack on :80 and :5432
 # after its directory was gone): whatever this suite starts goes down with it, by project label.
-trap 'ids="$(docker ps -aq --filter "label=com.docker.compose.project=$APPN")"; [[ -n "$ids" ]] && docker rm -f $ids >/dev/null
+trap 'r=$?; ids="$(docker ps -aq --filter "label=com.docker.compose.project=$APPN")"; [[ -n "$ids" ]] && docker rm -f $ids >/dev/null
       docker volume ls -q --filter "label=com.docker.compose.project=$APPN" | xargs -r docker volume rm >/dev/null 2>&1
-      docker network ls -q --filter "label=com.docker.compose.project=$APPN" | xargs -r docker network rm >/dev/null 2>&1' EXIT
+      docker network ls -q --filter "label=com.docker.compose.project=$APPN" | xargs -r docker network rm >/dev/null 2>&1
+      oliva_test_src_check "$r"' EXIT
 layer()    { printf '%s\n' "$2" > "$1/compose.app.yml"; }
 override() { printf '%s\n' "$2" > "$1/compose.override.yml"; }
 restore()  { ( cd "$1" && git checkout -q compose.app.yml ); rm -f "$1/compose.override.yml"; }
@@ -63,9 +66,9 @@ check "F1 💥 control: the old loop exits 1 (so the fix is what makes F1 green)
 gho dev
 check "F2 dev: files, one target per image, stack=dev" '(( RC == 0 )) && [[ "$(block files)" == "compose.yaml " && "$(block targets)" == "backend frontend gateway realtime " ]] && grep -qx "stack=dev" "$GO"'
 check "F2 the backend's image is built once (worker, migrate, scheduler, realtime-relay share it)" '[[ "$(block targets)" != *worker* && "$(block targets)" != *migrate* ]]'
-gho prod;   check "F3 prod: stack=prod" '(( RC == 0 )) && grep -qx "stack=prod" "$GO" && [[ "$(block files)" == "compose.base.yml compose.prod.yml compose.app.yml " ]]'
+gho prod;   check "F3 prod: stack=prod" '(( RC == 0 )) && grep -qx "stack=prod" "$GO" && [[ "$(block files)" == "compose.base.yml "*" compose/backend/prod.yml "*" compose.app.yml " ]]'
 gho shared; check "F3 shared: stack=prod (it builds production images)" '(( RC == 0 )) && grep -qx "stack=prod" "$GO"'
-gho staging; check "F3 staging: stack=staging, its five files" '(( RC == 0 )) && grep -qx "stack=staging" "$GO" && [[ "$(block files)" == *"compose.staging.yml compose.app.yml "* ]]'
+gho staging; check "F3 staging: stack=staging, the four levels' files" '(( RC == 0 )) && grep -qx "stack=staging" "$GO" && [[ "$(block files)" == "compose.base.yml "*" compose/gateway/shared.yml "*" compose/gateway/staging.yml "*" compose.app.yml " ]]'
 layer "$d" 'services:
   pdf:
     build: { context: ./pdf }

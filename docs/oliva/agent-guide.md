@@ -27,7 +27,7 @@ Oliva se versiona (`OLIVA_VERSION`, tags `vX.Y.Z`) y las apps hechas con Oliva v
 ```bash
 docker compose up
 ```
-A bare `docker compose` is the dev stack: `compose.yaml` loads `compose.base.yml`, Oliva's dev file of each slot (`compose/<slot>/dev.yml`: it mounts the source code, FrankenPHP worker mode with a watcher, Vite with HMR, and publishes the gateway on `${GATEWAY_PORT:-80}`) and the app's `compose.app.yml`; Compose adds the app's `compose.override.yml` (dev only) when it exists. Which file is whose, and what an app may put in its own: "The app's compose layer" below.
+A bare `docker compose` is the dev stack: `compose.yaml` includes `compose.state.yml`, which lists `compose.base.yml`, the files of each slot this app has (`compose/<slot>/base.yml` and `dev.yml`: they mount the source code, FrankenPHP worker mode with a watcher, Vite with HMR, and publishes the gateway on `${GATEWAY_PORT:-80}`) and the app's `compose.app.yml`; Compose adds the app's `compose.override.yml` (dev only) when it exists. Which file is whose, and what an app may put in its own: "The app's compose layer" below.
 
 **Migrations (since 1.11.0):** a one-shot `migrate` service applies them before any PHP service starts, and `docker compose up -d` runs it again, so a migration you just generated is applied by the next `up`. If it fails, nothing PHP starts, `up --wait` and the deploys fail with `service "migrate" didn't complete successfully`, and `docker compose logs migrate` (or `./oliva doctor`) shows the error. Two runs at once are safe (one wins, the other fails, nothing half-applied) as long as the migration is transactional; one that opts out (`isTransactional(): false`, `CREATE INDEX CONCURRENTLY`) is the app's responsibility.
 
@@ -68,7 +68,7 @@ OLIVA_STACK=prod docker compose $(./oliva compose-files prod) build
 - `docs/oliva/` — docs **del framework** que bajan a cada fork: `actualizaciones.md` (sistema de updates) y `UPGRADING.md` (notas por versión)
 - `scripts/oliva/` — herramientas de mantenimiento y sync (`deps.sh`, `sync.sh`, `verify.sh`, `release.sh`, `owned-paths.txt`)
 - `OLIVA_VERSION` — versión del framework sobre la que está el checkout
-- `compose.base.yml`, `compose.prod.yml`, `compose.shared-infra.yml`, `compose.staging.yml`, `compose.yaml`, `compose/<slot>/dev.yml` — Oliva's compose files (never edited in an app); `compose.app.yml` (every stack) and `compose.override.yml` (dev only) — the app's. See "The app's compose layer"
+- `compose.base.yml`, `compose.yaml`, `compose/<slot>/<level>.yml`, `compose/joints/<a>+<b>/<level>.yml` — Oliva's compose files, by slot and level since 1.15.0 (never edited in an app); `compose.state.yml` — this app's list, rendered from `.oliva-app` (never edited by hand); `compose.app.yml` (every stack) and `compose.override.yml` (dev only) — the app's. See "The app's compose layer"
 - `.env.staging`, `secrets/jwt-staging/` — staging's own values and JWT key pair (gitignored, never production's), created by `./oliva env init --staging`
 - `docs/examples/` — esqueletos de referencia (`*.php.example`) no registrados como código de la app
 - `.env` — this machine's real values, **secrets included**. Gitignored. Created and repaired by `./oliva env init`
@@ -160,6 +160,95 @@ hub; a custom backend that posts straight to the hub needs the hub only.
 - **One hub and one relay per app and per environment** on a shared setup, same as the worker
   (the relay reads the app's own database; nothing is shared). `./oliva init --demo` turns on the
   `realtime` and `realtime-relay` profiles, since the live canvas publishes through Mercure.
+
+### Born without a slot (since 1.15.0)
+
+`./oliva init "My App" --<slot>=<state>` (or `--<slot> <state>`), once per slot: `backend`, `frontend`, `database`,
+`queue`, `realtime`, `scheduler` (the gateway is never left out). The states are `default` and `absent`; the backend
+also takes `custom` (see "Your own backend" below).
+
+- **`--<slot>=absent`** leaves the slot out. Its files are not in the first commit (`scripts/oliva/slot-absent-paths.txt`
+  lists them; `backend/scheduler/` stays with the scheduler absent, since the backend image copies its crontab), its
+  line is in `.oliva-app`, its services are never defined, and its variables are never generated. The README names
+  only what the app has. A frontend-only app: `--backend=absent --database=absent --queue=absent --realtime=absent
+  --scheduler=absent`. An API with no frontend: `--frontend=absent`.
+- **The combination is checked before anything is written.** A refusal leaves the clone as it was (no commit, no
+  `.env`) and names the flag to change: no backend with a database, queue, hub or scheduler present; backend and
+  frontend both absent; a database absent under a backend that needs one. `--demo` needs the default backend, the
+  default frontend and the hub.
+- **`--queue=default`, `--realtime=default`, `--scheduler=default`** ask for an opt-in slot: its profile is turned on
+  in `.env` (`queues`; `realtime`, plus `realtime-relay` under the default backend; `cron`). Without the flag the slot
+  is present and off, as before 1.15.0.
+- **Every sync keeps it so:** an absent slot's files never come back with a merge, even when Oliva changed them
+  (`sync.sh start` lists what it left out); `sync.sh locks` skips yarn with the frontend absent, composer with the
+  backend absent.
+- After birth, a slot changes with `./oliva slot <slot> <state>`, never by editing `.oliva-app` (next section).
+
+### Slots after birth: `./oliva slot` (since 1.15.0)
+
+`./oliva slot` lists every slot, its state, one line of what it means, whether its profile is on in `.env`, and the
+state it can move to. `./oliva slot <slot> <default|absent>` moves **queue, realtime, scheduler and frontend**. The
+backend and the database are chosen at birth (another backend is other code owning the data; Oliva never creates or
+drops a database under a running app), and the gateway is always there: those are refused, with the reason.
+
+- **A move prints what it will do and asks.** With no terminal (an agent, a script) it needs `--yes`: without it, it
+  prints the plan and changes nothing. It needs a clean tree (untracked files included), and is **one commit of its
+  own** (`slot: queue absent`).
+- **It reads the tag of the app's Oliva version** (`vX.Y.Z` of `OLIVA_VERSION`), never the tree nor `release`'s tip.
+  The sync does not fetch tags: without it, the command refuses and prints `git fetch oliva-upstream tag vX.Y.Z
+  --no-tags`.
+- **absent → default** gives exactly what a birth with the slot gives at that version: the same files (from the tag;
+  the starter pages rendered with the app's name when it was born without the demo; a custom backend's
+  `compose/backend/dev.<slot>.yml` from its template), no marker line, `compose.state.yml` rendered, then `env init`
+  (staging too, where `.env.staging` exists) and the slot's profile turned on in `.env`. The next sync brings Oliva's
+  changes to the slot again.
+- **default → absent** refuses on evidence that the app uses the slot, naming it: a file of the slot the app edited
+  or added (compared with what a birth gives), a custom card answering `yes` or `pending`, or the check `verify` and
+  the deploys run on the stack as it would be (a message routed asynchronously, Mercure in `backend/src`, a task in
+  the crontab). Otherwise it removes the slot's files, writes `<slot>=absent`, takes its profile out of `.env`,
+  **stops and removes the slot's containers** in this project, and **keeps its volumes**, naming each with the
+  command that deletes it. Ignored files left on disk (`frontend/node_modules`) are named, not deleted.
+- **Every move is judged by the checks verify runs first** (the slot combination, the compose layout) and undone
+  whole when one is red: nothing half-done stays. A custom backend whose card answers `no` for a present queue or
+  scheduler is red until `./oliva slot <slot> absent`: the move is the fix.
+- **`README.md` is the app's:** a move never edits it (a born app's table lists the hub; the output says so).
+- **Other machines:** a move is a commit. On each host, after `git pull`: `./oliva env init` and the profile in that
+  host's `.env` (the command prints which), then its deploy, which removes containers no stack defines. In a dev
+  checkout that pulled a move, `./oliva doctor` names such containers (`orphan containers`) with the fix.
+
+### The gateway follows the slots (since 1.15.0)
+
+Each of the gateway's three routes belongs to a slot, and its state picks the route's snippet:
+`gateway/slots/<slot>.<state><external>.caddy` (Oliva's files, baked into the image, bind-mounted in dev).
+
+- **Present** while the slot's compose files are loaded: `compose/<slot>/base.yml` sets
+  `OLIVA_GATEWAY_<SLOT>=present` on the gateway, and nothing else does. **Absent** (unset): the route answers
+  404, as JSON for `/api*`, `/health` and `/.well-known/mercure` (`{"error":"no backend in this app",…}`),
+  even if a stray container of the slot still runs.
+- **`-external`** while the slot's knob below is set (`STAGING_` in staging): the route goes there, present or
+  absent. An absent backend with `GATEWAY_BACKEND_UPSTREAM` set is a frontend-only app talking to an API elsewhere.
+- **Never set a state by hand.** The layer guard refuses `OLIVA_GATEWAY_*` in `compose.app.yml` and in the app's
+  `env.manifest`. A typo or an empty value makes the gateway refuse to start, naming the file
+  (`File to import not found: /etc/caddy/slots/backend.presnt.caddy`), never a silent "absent".
+- `/gateway-health` answers 200 in every state. The realtime slot present with its `realtime` profile off still
+  answers 502 (no upstream), as before; the realtime guard covers that case.
+
+### Checks on an absent slot (since 1.15.0)
+
+A check that needs a slot's services says `SKIP (<slot> absent)` when the slot is absent, never silent and never
+red: `verify` (health, migrations, tests, gate and the default backend's steps with the backend absent; mercure
+with realtime absent), `doctor` (one `SKIP (backend absent)` line per backend check), both deploys (the image gate;
+staging's seeding). The gateway step checks what an absent route answers: `/health` the gateway's 404 JSON without a
+backend, `/` its 404 without a frontend (unless a knob sends the route elsewhere: then said, not judged).
+
+Red, naming the fix `./oliva slot <slot> default`: Mercure used in `backend/src` with realtime absent, a message
+routed asynchronously with the queue absent, a task in `backend/scheduler/crontab` with the scheduler absent (the
+file stays: the backend image copies it).
+
+`scripts/oliva/deps.sh` (`report`, `audit`, `update`, `scan-images`) does the same: an absent slot's base images,
+runtime EOL and packages are not scanned nor reported, and one line says which (`SKIP  absent: queue realtime`). A
+present slot whose Dockerfile is missing is red, naming the file: the scan never passes on a shorter list.
+supercronic is still reported with the scheduler absent, since the default backend's image carries it.
 
 ### Pointing the gateway elsewhere (since 1.13.0)
 
@@ -315,15 +404,21 @@ services without editing a file of Oliva's. Design and reasons: `docs/roadmap/ep
 
 | File | Whose | Loaded |
 |---|---|---|
-| `compose.base.yml`, `compose.prod.yml`, `compose.shared-infra.yml`, `compose.staging.yml` | Oliva | the stack they name |
-| `compose.yaml`, `compose/<slot>/dev.yml` | Oliva (`compose/backend/dev.yml` is the app's with `backend=custom`) | dev: a bare `docker compose` |
+| `compose.base.yml` (the gateway, the networks) | Oliva | every stack, first |
+| `compose/<slot>/<level>.yml` (level: `base`, `dev`, `prod`, `shared`, `staging`) | Oliva (with `backend=custom`, `compose/backend/dev.yml`, `dev.queue.yml`, `dev.scheduler.yml` are the app's) | the stacks of that level, while the slot is present |
+| `compose/joints/<a>+<b>/<level>.yml` | Oliva | while both slots are present (what one needs from the other) |
+| `compose.yaml` | Oliva | dev: a bare `docker compose` (it includes `compose.state.yml`) |
+| `compose.state.yml` | rendered from the app's `.oliva-app` (birth, `init --adopt`, the sync) | dev: the list `compose.yaml` includes; never edited by hand |
 | **`compose.app.yml`** | **the app** | **every stack** (dev, production, shared infra, staging), last |
 | **`compose.override.yml`** | **the app** | **dev only** (Compose finds it; every Oliva tool names it) |
 
 Oliva's files are never edited in an app: a sync would overwrite the edit, or carry it silently. The
 `compose-layout` guard compares them with Oliva's version (`scripts/oliva/compose-layout.sha256`) and stops
-`verify`, `doctor` and both deploys while one differs or a pre-1.14.0 `docker-compose*.yml` is left. An app
-crossing from an older Oliva gets there with `./oliva init --adopt` (the sync flow above).
+`verify`, `doctor` and both deploys while one differs, a pre-1.14.0 `docker-compose*.yml` is left,
+`compose.state.yml` differs from what `.oliva-app` says, or a file of a slot the app left out is still there.
+The production, shared and staging lists are built the same way, from the marker (`./oliva compose-files
+<stack>`). An app crossing from an older Oliva gets there with `./oliva init --adopt` (the sync flow above);
+from 1.14.2 the 1.15.0 sync does it by itself.
 
 ### What goes in `compose.app.yml`
 
@@ -347,6 +442,7 @@ fix:
 | `container_name:`, `name:` on a network or volume, `external:` | global to the Docker daemon: they collide with the next app, and with this app's staging |
 | `network_mode:`, a service off `app_network`, a service on `proxy_net`/`data_net` | off the app's network nothing reaches it; on a shared one its name answers for every app (X35) |
 | a service named `postgres` or `rabbitmq` | infra's names on `data_net` (layer-data.txt `reserved`) |
+| a key on, a `depends_on` on, or a service named like one of Oliva's services this app's stack does not have (its slot absent: `backend:` with the backend absent, `worker:` with the queue absent) | Compose would answer "has neither an image nor a build context"; a whole service of that name would replace the slot through the layer, with no declaration, card or image gate. The message names the absent slot and how to bring it back (since 1.15.0) |
 | a building service without exactly `image: ${COMPOSE_PROJECT_NAME}-<service>:${OLIVA_STACK:-dev}` | without it dev and production builds share one tag; any other name is host-wide |
 | a restart policy with no healthcheck (compose's or the image's) | a crash loop passes `up --wait` as healthy |
 | a writable bind of the checkout, in staging (announced in production) | production and staging on one host would write the same directory (`:ro`, or a named volume) |
@@ -436,14 +532,14 @@ app_network  healthcheck` and `~ backend  depends_on: pdf`; after `up`, `layer: 
 `http://pdf:3000/forms/chromium/convert/html` (proven: a real PDF back). If the image was built here instead (`build: ./pdf`), it
 would add `image: ${COMPOSE_PROJECT_NAME}-pdf:${OLIVA_STACK:-dev}`.
 
-## Infra compartida (opcional): `compose.shared-infra.yml`
+## Infra compartida (opcional): the `shared` level (`compose/<slot>/shared.yml`)
 
 Overlay genérico, **opt-in**, para cuando varias apps Oliva comparten un mismo
 VPS con Postgres/RabbitMQ/reverse-proxy en un repo de infra separado (no es
 código de Oliva ni de ninguna app — es su propia capa de Infrastructure-as-Code,
 ver convención en `agent-commands.md`/memoria del proyecto de infra).
 
-Se apila encima de `compose.prod.yml`, no lo reemplaza (`./oliva compose-files shared` is the whole list):
+Since 1.15.0 shared infra is a level: each present slot's `shared.yml` (and the gateway's, `compose/gateway/shared.yml`) stacks on top of its `prod.yml`, never replacing it (`./oliva compose-files shared` is the whole list):
 
 ```bash
 # Standalone (DB propia, de siempre):
@@ -490,8 +586,8 @@ en el `.env` del host (gitignored; nunca en `.env.backend`, que está trackeado)
 > ong` da `ong-frontend`, con `-p ong-staging` da `ong-staging-frontend` —
 > nunca colisionan.
 
-Es reversible: si una app deja de usar infra compartida, simplemente no se pasa
-ese `-f` al arrancar — `compose.prod.yml` standalone sigue intacto (`./oliva compose-files prod`).
+Es reversible: si una app deja de usar infra compartida, simplemente usa la lista `prod`
+(`./oliva compose-files prod`): los archivos `shared.yml` no entran ahí.
 
 **Names on the shared networks (X35, since 1.14.0).** A container on its app network and on `data_net` or
 `proxy_net` is answered, for a name both have, from the first network in name order: for an app named after
@@ -601,7 +697,7 @@ stack de producción.
 2. **Create `.env.staging`** (gitignored: it does NOT come with the pull): `./oliva env init --staging`.
    It writes staging's **own** secrets there (`APP_SECRET`, `JWT_PASSPHRASE`, the Mercure keys, and every
    `gen:` secret of the app's `env.manifest`) and staging's own JWT key pair in `secrets/jwt-staging`, which
-   `compose.staging.yml` mounts instead of production's. Never copy production's: until 1.14.0 staging ran
+   the staging level (`compose/backend/staging.yml`, `compose/scheduler/staging.yml`) mounts instead of production's. Never copy production's: until 1.14.0 staging ran
    on them, and a token staging signed was valid in production (X36). Then set in `.env.staging`:
    `DATABASE_URL` (the URL the previous step printed: host `postgres`, `<app>_staging_user`,
    `<app>_staging_db`), with queues the staging `RABBITMQ_DSN`, and every other variable of the app's
@@ -617,7 +713,7 @@ stack de producción.
    ```
    The list starts with `--env-file .env --env-file .env.staging` (interpolation reads both, `.env.staging`
    last); the services load `.env` → `.env.backend` → `.env.staging`, so `.env.staging` wins.
-   `APP_ENV=staging` is set by `compose.staging.yml` through `environment:` (not env_file: see the
+   `APP_ENV=staging` is set by the staging level (`compose/<slot>/staging.yml`) through `environment:` (not env_file: see the
    precedence gotcha below).
 5. **Migrations:** automatic, by the `migrate` service, on the staging database (`.env.staging`
    loads last). To check:
@@ -636,19 +732,19 @@ Para bajar staging (preserva el volumen de la DB desechable): `./scripts/down-st
 y project name `<app>-staging`). Para purgar también el volumen:
 `docker compose -p <app>-staging $(./oliva compose-files staging) down -v`.
 
-> **env_file de staging:** `compose.staging.yml` usa `env_file: !override`
+> **env_file de staging:** each slot's `staging.yml` usa `env_file: !override`
 > (Compose >= 2.24; Oliva requires 2.26.0) para REEMPLAZAR (no concatenar)
 > la lista del base. Sin `!override`, Compose concatena listas → `.env`/`.env.backend`
 > aparecerían duplicados. Con él, la lista queda `[.env, .env.backend, .env.staging]`
 > y `.env.staging` carga último, pisando `DATABASE_URL`.
 
 > **Gotcha — precedencia de `APP_ENV` (la saga que costó 3 capas):** en Compose,
-> `environment:` > `env_file:` > `ENV` horneado en la imagen. `compose.prod.yml`
+> `environment:` > `env_file:` > `ENV` horneado en la imagen. `compose/backend/prod.yml` (and the scheduler's)
 > hardcodea `environment: APP_ENV=prod` en backend/scheduler — sin un
-> override explícito en `compose.staging.yml`, ese `environment:` pisaba
+> override explícito en el nivel staging, ese `environment:` pisaba
 > `.env.staging` (env_file) Y el `ENV` del Dockerfile, pese a apilarse encima.
 > Síntoma real: `fixtures:load` fallaba con "command not defined" porque
-> `prod` no está en `bundles.php`. Por eso `compose.staging.yml`
+> `prod` no está en `bundles.php`. Por eso `compose/<slot>/staging.yml`
 > fija `environment: [APP_ENV=staging]` explícito en backend/scheduler, y el
 > stage `staging` del Dockerfile borra el `.env.local.php` heredado
 > de prod (otra capa que pisaba el entorno). Regla general para diagnosticar
@@ -697,6 +793,12 @@ whatever was written in `.env` was ignored, with no error anywhere. Design and r
 - **Production refuses public secrets.** `deploy.sh` aborts before `down` (the running stack
   keeps serving), and the backend image refuses to start with `APP_ENV=prod`. There is no switch
   to turn either off. The fix is always `./oliva env init` on that machine.
+- **An absent slot's variables are not this app's concern** (since 1.15.0): `env init` does not generate them,
+  `env check` does not read them and says so once per slot (`queue  absent: its variables are not read nor
+  generated (RABBITMQ_USER …)`); their lines stay in `.env.example`, inert. With the backend absent there is no
+  JWT key pair, and no `secrets/jwt`. One exception: realtime absent under Oliva's default backend keeps its
+  Mercure keys demanded, because that backend signs Mercure tokens with `MERCURE_JWT_SECRET` hub or not, and
+  refuses a placeholder in production.
 - **A frontend variable goes in `.env.frontend`** (non-secret) or in `environment:`. The
   frontend container does not load `.env`.
 

@@ -248,6 +248,17 @@ backend; *replaced* is any other that honours the mandatory clauses.
 A replaced backend with the default worker, scheduler or relay is not a valid combination:
 they run the default's code against a schema and messages they do not know.
 
+**Absent** (since 1.15.0): an app with no backend (`./oliva init --backend=absent`) has no database, queue, scheduler
+or hub either; a combination that keeps one of them is refused at birth, naming the flag to change. Under any present
+backend, the queue, the scheduler and the hub may each be absent (`--<slot>=absent` at birth, `./oliva slot` after),
+and every check of this contract that needs them says `SKIP (<slot> absent)`. A custom backend needs a database.
+
+**Kinds.** A *kind* is another implementation of a slot shipped by Oliva: its files, materialized at birth, merged on
+every sync, held to this contract and to a net of its own (dependencies, CVEs, base images, end of life). There is
+no official kind yet: the mechanism ships with 1.16.0 and is proven by a test kind; official ones are taken on one
+at a time, when their net is sustainable and a community stands behind them (`docs/roadmap.md`, "Official kinds: an
+open track").
+
 ## CORS
 
 None needed: the frontend, the backend and the hub are served under one origin by the
@@ -274,8 +285,8 @@ It needs nothing from the backend's code: it runs the image and makes HTTP reque
   dev stack, and it is always removed, volumes included. It never reads the app's `.env`: the
   backend gets `.env.example` with every generated secret of the manifests freshly made, then
   `.env.backend`, as a real stack would.
-- **The gateway's trust (K10)** is read from what `compose.prod.yml` and
-  `compose.shared-infra.yml` ship, not from this host's `.env`.
+- **The gateway's trust (K10)** is read from what `compose/gateway/prod.yml` and
+  `compose/gateway/shared.yml` ship, not from this host's `.env`.
 - **Output:** one line per assertion, `PASS`, `FAIL` (mandatory, with the reason), `WARN`
   (recommended), `SKIP` (not tested, and why), `DECLARED`. Exit `0` when every mandatory
   assertion passed, `1` when one failed, `2` when none failed but one was not tested (for
@@ -312,8 +323,8 @@ should know before choosing it:
 - **Yours from then on:** everything inside `backend/`: the backend's dependencies and their
   security updates, its tests, its schema and migrations, the safety of its seed. Oliva's
   dependency cycle, CVE audit and syncs do not reach inside it. A sync never writes in
-  `backend/` (the slot rule of `sync.sh`, `scripts/oliva/slot-paths.txt`): what Oliva changed
-  there is listed, not applied.
+  `backend/` nor in `.env.backend` (since 1.15.0) (the slot rule of `sync.sh`,
+  `scripts/oliva/slot-paths.txt`): what Oliva changed there is listed, not applied.
 - **Still Oliva's:** the gateway (routing, security headers), the database and the broker,
   deploys and staging, and testing your backend **from outside** against this contract: the
   image gate on every deploy, before anything is stopped, and `./oliva conformance`.

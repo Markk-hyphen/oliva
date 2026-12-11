@@ -9,7 +9,9 @@
 # Exit 0 every assertion held, 1 otherwise. Oliva's own test: a project path, never in an app.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 FAILS=0
 ok()  { echo "   PASS  $*"; }
 bad() { echo "   FAIL  $*"; FAILS=$((FAILS + 1)); }
@@ -50,7 +52,7 @@ sed -i 's|          files: \${{ steps.files.outputs.files }}|          files: \|
 check "💥 a bake files: list written by hand in ci.yml: caught" 'grep -q "^            compose.base.yml$" "$d/.github/workflows/ci.yml" && [[ -n "$(drift "$d")" ]]'
 
 # ── What people read (step 8): no old file name and no hand-written list ─────────────────────────
-# docs/oliva (UPGRADING.md's older sections describe their own versions: left out), the README, the
+# docs/oliva (UPGRADING.md and its archive: older sections describe their own versions, left out), the README, the
 # init templates and the app's files Oliva ships. An old name is allowed only on a line that says it is
 # the pre-1.14.0 layout. A compose file list there is a command a person copies: `$(./oliva compose-files
 # <stack>)` instead.
@@ -58,9 +60,12 @@ readers() {   # readers <root>: the offending lines
   local root="$1"
   ( cd "$root" && {
       grep -rnE '(docker-)compose[A-Za-z0-9._-]*\.ya?ml' docs/oliva README.md scripts/oliva/templates compose.app.yml env.manifest .env.example 2>/dev/null \
-        | grep -v '^docs/oliva/UPGRADING.md:' | grep -vE '1\.14\.0'
+        | grep -vE '^docs/oliva/UPGRADING(-archive)?.md:' | grep -vE '1\.14\.0'
+      # The 1.14 overlays, gone in 1.15.0 (split by slot and level): allowed on a line naming the version.
+      grep -rnE 'compose\.(prod|staging|shared-infra)\.yml' docs/oliva README.md scripts/oliva/templates compose.app.yml env.manifest .env.example backend/docs 2>/dev/null \
+        | grep -vE '^docs/oliva/UPGRADING(-archive)?.md:' | grep -vE '(before|until) 1\.15\.0|1\.14\.[0-9]'
       grep -rnE -- '-f[[:space:]]+"?(\./)?(docker-)?compose[A-Za-z0-9._/-]*\.ya?ml' docs/oliva README.md scripts/oliva/templates 2>/dev/null \
-        | grep -v '^docs/oliva/UPGRADING.md:'
+        | grep -vE '^docs/oliva/UPGRADING(-archive)?.md:'
     } )
 }
 echo "── what people read: the current file names, commands from the helper"
@@ -70,8 +75,11 @@ d="$(copytree readers)"
 printf '\n```bash\ndocker compose -f compose.base.yml -f compose.prod.yml up -d\n```\n' >> "$d/docs/oliva/qa-y-staging.md"
 check "💥 a hand-written production command added to qa-y-staging.md: caught" '[[ -n "$(readers "$d")" ]]'
 d="$(copytree readers2)"
-sed -i 's|^- `compose.base.yml`, `compose.prod.yml`, `compose.shared-infra.yml`, `compose.staging.yml`, `compose.yaml`|- `docker-compose.yml`, `compose.prod.yml`, `compose.shared-infra.yml`, `compose.staging.yml`, `compose.yaml`|' "$d/docs/oliva/agent-guide.md"
-check "💥 an old file name back in the guide's structure list: caught" 'grep -q "^- \`docker-compose.yml\`, \`compose.prod.yml\`" "$d/docs/oliva/agent-guide.md" && [[ -n "$(readers "$d")" ]]'
+sed -i 's|^- `compose.base.yml`, `compose.yaml`, `compose/<slot>/<level>.yml`|- `docker-compose.yml`, `compose.yaml`, `compose/<slot>/<level>.yml`|' "$d/docs/oliva/agent-guide.md"
+check "💥 an old file name back in the guide's structure list: caught" 'grep -q "^- \`docker-compose.yml\`, \`compose.yaml\`" "$d/docs/oliva/agent-guide.md" && [[ -n "$(readers "$d")" ]]'
+d="$(copytree readers3)"
+sed -i 's|^- `compose.base.yml`, `compose.yaml`, `compose/<slot>/<level>.yml`|- `compose.base.yml`, `compose.prod.yml`, `compose.yaml`, `compose/<slot>/<level>.yml`|' "$d/docs/oliva/agent-guide.md"
+check "💥 a 1.14 overlay name (compose.prod.yml) back in the guide's structure list: caught" 'grep -q "^- \`compose.base.yml\`, \`compose.prod.yml\`" "$d/docs/oliva/agent-guide.md" && [[ -n "$(readers "$d")" ]]'
 
 # ── init --adopt's second job, stated in the six places (OD6) ────────────────────────────────────
 # Each place must name `init --adopt` together with the compose layout (within a few lines).
@@ -124,10 +132,13 @@ for st in dev prod shared staging; do
   fi
   for f in "${files[@]}"; do check "$st: $f exists" '[[ -f "$f" ]]'; done
 done
-check "compose.yaml: the base is the include list's first path" '[[ "$(grep -m1 -E "^[[:space:]]+- compose" compose.yaml | tr -d " -")" == compose.base.yml ]]'
-check "compose.yaml: the app's layer is the include list's last path" '[[ "$(grep -E "^[[:space:]]+- compose" compose.yaml | tail -n1 | tr -d " -")" == compose.app.yml ]]'
-for f in compose/*/dev.yml; do
-  check "compose.yaml includes $f" 'grep -qE "^[[:space:]]+- $f\$" compose.yaml'
+check "compose.yaml includes compose.state.yml, and nothing else (scaffolding B1)" '[[ "$(grep -E "^[[:space:]]+- " compose.yaml | tr -d " -")" == compose.state.yml ]]'
+check "compose.state.yml: the base is the include list's first path" '[[ "$(grep -m1 -E "^[[:space:]]+- compose" compose.state.yml | tr -d " -")" == compose.base.yml ]]'
+check "compose.state.yml: the app's layer is the include list's last path" '[[ "$(grep -E "^[[:space:]]+- compose" compose.state.yml | tail -n1 | tr -d " -")" == compose.app.yml ]]'
+check "compose.state.yml is its rendering (Oliva's own: every slot default)" '[[ "$(cat compose.state.yml)" == "$(oliva_render_state --print)" ]]'
+for f in compose/*/dev.yml compose/backend/dev.*.yml compose/joints/*/dev.yml; do
+  [[ -e "$f" ]] || continue   # a glob with no match (no joint has a dev file today)
+  check "compose.state.yml includes $f" 'grep -qE "^[[:space:]]+- ${f//+/\\+}\$" compose.state.yml'
 done
 oliva_compose_args staging
 check "staging: --env-file .env THEN --env-file .env.staging, nothing else (M20)" '[[ "${OLIVA_COMPOSE_ARGS[*]:0:4}" == "--env-file .env --env-file .env.staging" && "$(grep -o -- --env-file <<< "${OLIVA_COMPOSE_ARGS[*]}" | wc -l)" == 2 ]]'
@@ -202,8 +213,10 @@ d="$(copytree sums)"
 sums_body() { grep -v '^#' "$1"; }
 check "every compose file, and only them, with its checksum (regenerate: bash scripts/lib/compose-layout.sh --write-sums)" \
   '[[ "$(sums_body "$d/scripts/oliva/compose-layout.sha256")" == "$( cd "$d" && source scripts/lib/compose-layout.sh && compose_layout_sums )" ]]'
-check "it names compose.yaml, the four stack files and one dev file per slot directory" \
-  '[[ "$(sums_body "$d/scripts/oliva/compose-layout.sha256" | wc -l)" -eq $(( 5 + $(ls -d "$d"/compose/*/ | wc -l) )) ]]'
+check "it names compose.yaml, compose.base.yml and every file under compose/ (slots, joints, the backend's dev extras)" \
+  '[[ "$(sums_body "$d/scripts/oliva/compose-layout.sha256" | wc -l)" -eq $(( 2 + $(find "$d/compose" -name "*.yml" | wc -l) )) ]]'
+check "and no file of the layout before 1.15.0 (the stack overlays)" \
+  '! grep -qE "compose\.(prod|staging|shared-infra)\.yml" "$d/scripts/oliva/compose-layout.sha256"'
 printf '\n# an edit\n' >> "$d/compose/gateway/dev.yml"
 check "💥 a compose file edited after the data file was written: the comparison above fails" \
   '[[ "$(sums_body "$d/scripts/oliva/compose-layout.sha256")" != "$( cd "$d" && source scripts/lib/compose-layout.sh && compose_layout_sums )" ]]'

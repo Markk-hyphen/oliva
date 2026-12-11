@@ -24,7 +24,9 @@
 # might be on this host) and removes everything it made on exit.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME OLIVA_STACK
 FAILS=0
@@ -55,7 +57,7 @@ cleanup() {
   [[ -z "$left" ]] || echo "!! cleanup left behind: $left" >&2
   true
 }
-trap cleanup EXIT
+trap 'r=$?; cleanup; oliva_test_src_check "$r"' EXIT
 
 knob() { sed -i "/^$1=/d" "$A/.env"; [[ $# -lt 2 ]] || echo "$1=$2" >> "$A/.env"; }
 health() { docker run --rm --network proxy_net --entrypoint curl lylive-backend:prod -s --max-time 5 "http://$1-gateway/health" 2>/dev/null || echo "NO ANSWER"; }
@@ -123,7 +125,7 @@ echo "GREETING=from-staging-env" >> "$A/.env.staging"
 echo "── L2 deploy.sh: the layer service runs in production; the backend reaches it"
 ( cd "$A" && SKIP_PULL=1 timeout 1500 ./scripts/deploy.sh > "$WORK/l2.log" 2>&1 ); rc=$?
 check "L2 the deploy succeeds (rc $rc)" '(( rc == 0 ))'
-PRODC=(docker compose -p lylive -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.app.yml)
+PRODC=(docker compose -p lylive $(cd "$A" && ./oliva compose-files shared))
 r="$(cd "$A" && from_backend "${PRODC[@]}")"
 check "L2 production's backend reaches pdf (\"$r\")" '[[ "$r" == "pdf greeting=from-prod-env" ]]'
 check "L2 health through the app's gateway" '[[ "$(health lylive)" == *"\"status\":\"ok\""* ]]'
@@ -134,7 +136,7 @@ check "L2 the deploy pulled before down (X34: the pull line comes before the dow
 echo "── L3 deploy-staging.sh: staging's own pdf, staging's value (M20)"
 ( cd "$A" && SKIP_PULL=1 timeout 1500 ./scripts/deploy-staging.sh > "$WORK/l3.log" 2>&1 ); rc=$?
 check "L3 the staging deploy succeeds (rc $rc)" '(( rc == 0 ))'
-STGC=(docker compose -p lylive-staging --env-file .env --env-file .env.staging -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.staging.yml -f compose.app.yml)
+STGC=(docker compose -p lylive-staging $(cd "$A" && ./oliva compose-files staging))
 r="$(cd "$A" && from_backend "${STGC[@]}")"
 check "L3 staging's backend reaches staging's pdf, with staging's value (\"$r\")" '[[ "$r" == "pdf greeting=from-staging-env" ]]'
 r="$(cd "$A" && from_backend "${PRODC[@]}")"
@@ -250,7 +252,7 @@ knob DATABASE_URL                                  # standalone: derived from PO
 ( cd "$A" && ./oliva env init > "$WORK/l13-env.log" 2>&1 \
   && OLIVA_STACK=prod docker compose $(./oliva compose-files prod) build > "$WORK/l13.log" 2>&1 \
   && OLIVA_STACK=prod docker compose $(./oliva compose-files prod) up -d --wait --wait-timeout 300 >> "$WORK/l13.log" 2>&1 ); rc=$?
-STDC=(docker compose -f compose.base.yml -f compose.prod.yml -f compose.app.yml)   # project: the directory's name
+STDC=(docker compose $(cd "$A" && ./oliva compose-files prod))   # project: the directory's name
 r="$(cd "$A" && from_backend "${STDC[@]}")"
 check "L13 up --wait (rc $rc); the backend reaches the layer service (\"$r\")" '(( rc == 0 )) && [[ "$r" == "pdf greeting=from-prod-env" ]]'
 check "L13 no data_net, no proxy_net: the standalone topology" '[[ -z "$(cd "$A" && "${STDC[@]}" ps -q | xargs -r docker inspect --format "{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}} {{end}}" | tr " " "\n" | grep -E "^(data_net|proxy_net)$")" ]]'

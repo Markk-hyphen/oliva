@@ -11,6 +11,7 @@ ENV GATEWAY_CSP_STYLE_EXTRA=
 
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY app.d/ /etc/caddy/app.d/
+COPY slots/ /etc/caddy/slots/
 
 # The caddy image is Alpine and ships wget, not curl. Hit /gateway-health
 # (answered locally, never proxied), not /health (which proxies to the backend).

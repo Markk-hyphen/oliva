@@ -96,7 +96,7 @@ An app can be born with its own backend, in any language:
 
 Everything Compose creates is derived from the project name (images, networks, volumes, network aliases), so apps never collide on the same Docker host. Staging is just one more app on the same host, with its own throwaway database and seeded data.
 
-Going further, several apps can share one Postgres, RabbitMQ and reverse proxy instead of each running its own. That's the opt-in `compose.shared-infra.yml` overlay. Today it's built around the maintainer's own server layout (the shared services live in a separate infra repo) and isn't packaged for general use; making it a self-contained option is on the roadmap. The runbooks are in [`docs/oliva/agent-guide.md`](docs/oliva/agent-guide.md).
+Going further, several apps can share one Postgres, RabbitMQ and reverse proxy instead of each running its own. That's the opt-in `shared` level (`./oliva compose-files shared`). Today it's built around the maintainer's own server layout (the shared services live in a separate infra repo) and isn't packaged for general use; making it a self-contained option is on the roadmap. The runbooks are in [`docs/oliva/agent-guide.md`](docs/oliva/agent-guide.md).
 
 ---
 
@@ -223,7 +223,7 @@ COMPOSE_PROFILES=queues,cron docker compose up -d
 
 The through-line of Oliva is one move: **turn what is assumed into what is chosen.** Every role (gateway, frontend, backend, realtime, database, queue, worker, scheduler) is a slot, and every slot is meant to be the **default**, a **replacement** that honours its contract, or **absent**.
 
-**Where it is today.** Every role has its own container. The database and the broker can live outside the app (a managed Postgres, a shared server). The backend has a written contract, a conformance suite, and a declared replacement: `--backend=custom`, tested on every deploy. Queues, realtime and the scheduler are opt-in profiles.
+**Where it is today.** Every role has its own container. The database and the broker can live outside the app (a managed Postgres, a shared server). The backend has a written contract, a conformance suite, and a declared replacement: `--backend=custom`, tested on every deploy. Queues, realtime and the scheduler are opt-in profiles. Since 1.15.0 an app is born without the slots it does not need (`./oliva init "Name" --frontend=absent`, `--queue=absent`…) and moves queue, realtime, scheduler and frontend later with `./oliva slot`.
 
 **Next: official backends and frontends.** Oliva is moving to three tiers per slot:
 
@@ -233,7 +233,7 @@ The through-line of Oliva is one move: **turn what is assumed into what is chose
 
 Coming as **official** kinds, in an order to be set by what users actually need: backends such as **FastAPI (Python)** and a **Node API**, and frontends such as **Next.js**. Their first versions will run without queues; queues for them will come later.
 
-**And install-time scaffolding**, designed together with those kinds: an app is born with only the pieces it asked for (`--backend=<kind>`, `--frontend=<kind>`, and later `--queues`, `--shared-infra`), instead of shipping and switching off the rest. `--backend=custom` is its first slice.
+**And install-time scaffolding for those kinds:** `--backend=<kind>`, `--frontend=<kind>`, the next step after absent slots (planned for 1.16.0). Shared infra stays what it is, a property of the host, not a birth flag.
 
 The reasoning, the slot contracts and the sequencing are in [`docs/roadmap.md`](docs/roadmap.md).
 
@@ -337,12 +337,11 @@ oliva/
 │   ├── lib/                # guards: env, queues, backend, bind mounts, image gate, upgrade
 │   └── deploy*.sh / down*.sh
 ├── tests/                  # Oliva's own tests and the control backend (does not ship to apps)
-├── compose.base.yml          # Oliva's: every stack's base
-├── compose.yaml              # Oliva's: dev, loaded by a bare `docker compose`
-├── compose/<slot>/dev.yml    # Oliva's: each slot's dev setup
-├── compose.prod.yml
-├── compose.staging.yml
-├── compose.shared-infra.yml  # opt-in: shared Postgres/RabbitMQ/proxy
+├── compose.base.yml          # Oliva's: the gateway and the networks, every stack
+├── compose.yaml              # Oliva's: dev, loaded by a bare `docker compose` (includes compose.state.yml)
+├── compose.state.yml         # this app's dev list, rendered from .oliva-app
+├── compose/<slot>/<level>.yml  # Oliva's: each slot by level (base, dev, prod, shared, staging)
+├── compose/joints/<a>+<b>/   # Oliva's: what two present slots need from each other
 ├── compose.app.yml           # the app's own services, every stack (Oliva ships it empty)
 ├── compose.override.yml      # the app's, dev only (optional; Oliva has none)
 └── secrets/                # the JWT key pair, made by ./oliva env init (gitignored)

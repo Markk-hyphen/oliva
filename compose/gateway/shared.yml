@@ -1,8 +1,12 @@
-# Overlay OPCIONAL: conecta esta app a una infra compartida externa
+# Oliva's compose file: the gateway slot (Oliva's default: Caddy), shared level (shared infra: the shared and staging stacks).
+# Always loaded: the gateway is the one slot never absent (C1).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+#
+# Nivel OPCIONAL: conecta esta app a una infra compartida externa
 # (Postgres + RabbitMQ + reverse-proxy en su propio repo `infra`).
 #
-# It stacks on compose.prod.yml, it does not replace it; an app that never uses shared infra ignores it.
-# The list (base, prod, this file, the app's compose.app.yml last) is built by scripts/lib/compose-files.sh
+# The shared level stacks on the prod level, it does not replace it; an app that never uses shared infra ignores it.
+# The list (base, prod, shared, the app's compose.app.yml last) is built by scripts/lib/compose-files.sh
 # (stack `shared`): ./scripts/deploy.sh runs it with a unique project name (-p <app>, the directory's
 # name); `./oliva compose-files shared` prints it.
 #
@@ -32,81 +36,7 @@
 # Requiere Docker Compose >= 2.24 (tag de merge `!override`, usada para anular
 # `depends_on`/`ports`/`profiles` heredados del base — los merges de Compose
 # son aditivos y no permiten borrar una clave heredada por omisión).
-
 services:
-  # database/rabbitmq locales: NO se usan en infra compartida. Profile inerte
-  # = un `up -d` sin listar servicios (o con COMPOSE_PROFILES=queues resaca) NO
-  # los levanta, sin importar el .env. Se pueden forzar a mano (`up -d database`).
-  database:
-    profiles: !override ["disabled-in-shared-infra"]
-
-  rabbitmq:
-    profiles: !override ["disabled-in-shared-infra"]
-
-  # The one-shot migrate: no local `database` to wait for (oliva-migrate's own loop waits for
-  # the shared Postgres), and it reaches that Postgres on data_net.
-  migrate:
-    depends_on: !override {}
-    networks:
-      app_network:
-      data_net:
-
-  # `!override` REPLACES the whole depends_on map (that is how the local `database` goes
-  # away): each service below re-declares `migrate`, or shared infra would lose the order
-  # "schema first" without a word.
-  backend:
-    depends_on: !override
-      migrate:
-        condition: service_completed_successfully
-    networks:
-      app_network:
-      data_net:
-
-  scheduler:
-    depends_on: !override
-      migrate:
-        condition: service_completed_successfully
-    networks:
-      app_network:
-      data_net:
-
-  # El broker es externo (el RabbitMQ compartido, en data_net): el depends_on del base
-  # apunta a un `rabbitmq` que acá está desactivado y Compose rechazaría el proyecto
-  # ("depends on undefined service"). Queda solo el backend, que es de este project y
-  # sigue siendo la garantía de que el esquema está migrado antes de consumir.
-  # data_net: el broker y la base compartidos (un handler suele usar Doctrine).
-  worker:
-    depends_on: !override
-      migrate:
-        condition: service_completed_successfully
-      backend:
-        condition: service_healthy
-    networks:
-      app_network:
-      data_net:
-
-  # Since 1.9.0 the edge of the stack is the gateway, not the frontend. The
-  # frontend stays on `app_network` only (it never reaches the shared Postgres
-  # or RabbitMQ, so it must not be on `data_net`; and if it were also on
-  # `proxy_net` under the same alias as the gateway, Docker's DNS would
-  # round-robin between the two — the collision this file sidesteps on purpose).
-  # Relay de realtime: lee la base compartida, así que va a data_net además de app_network.
-  # depends_on como el worker (el broker externo no aplica; sí el backend ya migrado). El
-  # hub (realtime) no necesita bloque: queda en app_network solo, no toca data_net ni proxy_net.
-  realtime-relay:
-    depends_on: !override
-      migrate:
-        condition: service_completed_successfully
-      backend:
-        condition: service_healthy
-    networks:
-      app_network:
-      data_net:
-
-  frontend:
-    ports: !override []
-    networks:
-      app_network:
 
   gateway:
     ports: !override []

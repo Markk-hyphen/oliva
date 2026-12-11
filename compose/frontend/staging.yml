@@ -1,0 +1,11 @@
+# Oliva's compose file: the frontend slot (Oliva's default: Vite), staging level (staging only).
+# Loaded while the frontend slot is present (no `frontend=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  # El frontend de staging usa su PROPIA imagen, igual que el backend: sin
+  # declarar este servicio heredaría la imagen `:prod` de prod.yml y un rebuild
+  # en staging pisaría la que sirve producción. Mismo target `production`, solo
+  # cambia el tag (el build se hereda de prod.yml).
+  frontend:
+    image: ${COMPOSE_PROJECT_NAME}-frontend:staging

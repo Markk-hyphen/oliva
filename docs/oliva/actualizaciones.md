@@ -208,7 +208,7 @@ in Oliva's repository.
 
 | Dueño | Qué | En un sync |
 |---|---|---|
-| **Oliva** | Dockerfiles, `backend/frankenphp/`, Oliva's compose files (`compose.base.yml`, `compose.prod.yml`, `compose.staging.yml`, `compose.shared-infra.yml`, `compose.yaml`, `compose/`), `scripts/` de deploy y `scripts/oliva/`, CI, `docs/oliva/`, `OLIVA_VERSION` | Gana Oliva. Si un fork necesita otra cosa, se agrega a Oliva como opción (env var, profile) y baja a todos. |
+| **Oliva** | Dockerfiles, `backend/frankenphp/`, Oliva's compose files (`compose.base.yml`, `compose.yaml`, `compose/`: by slot and level since 1.15.0), `scripts/` de deploy y `scripts/oliva/`, CI, `docs/oliva/`, `OLIVA_VERSION` | Gana Oliva. Si un fork necesita otra cosa, se agrega a Oliva como opción (env var, profile) y baja a todos. |
 | **Compartido** | `composer.json`, `package.json`, `config/**`, `.env.example`, `.env.backend`, `.gitignore` | Se combina a mano; `rerere` lo aprende. |
 | **Identidad de la app** | `README.md`, `AGENTS.md`, `agent-commits.md`/`commits.md`, `docs/concepts.md` | Siempre los de la app: `sync.sh` los restaura solo (regla de identidad, desde 1.7.0). |
 | **Locks** | `composer.lock`, `yarn.lock` | `sync.sh locks`. `symfony.lock`: unión a mano (raro). |

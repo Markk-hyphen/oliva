@@ -32,7 +32,9 @@ git commit -qm "cut like release"
 if [[ -z "${OLIVA_CONTROL_KEEP:-}" ]]; then
   trap 'cd "$APP" && docker compose --profile "*" down -v >/dev/null 2>&1 || true' EXIT
 fi
-./oliva init "Control App" --backend=custom
+# Its card answers 'Uses queues: no' and 'Runs scheduled tasks: no': since B6 (absent runs) those slots present
+# would be refused (C5, C7), so the app is born without them, as its card says.
+./oliva init "Control App" --backend=custom --queue=absent --scheduler=absent
 
 step "the control backend, from THIS checkout (the release cut removed tests/)"
 rm -rf backend

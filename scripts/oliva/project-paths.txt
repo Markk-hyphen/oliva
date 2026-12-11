@@ -17,3 +17,6 @@ docs/friction-log.md
 # Oliva's own tests that need its release tags or fixtures no app has (phase C: the slot rule,
 # the control backend).
 tests/
+# Each app's own list of its dev compose files, rendered from its .oliva-app (scaffolding B1, R1): this one is
+# Oliva's (every slot default); an app renders its own at birth and on init --adopt.
+compose.state.yml

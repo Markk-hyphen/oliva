@@ -26,6 +26,7 @@
 # reach a JWT key that the container created as root.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+source "$(dirname "$0")/../lib/slot-state.sh"   # the marker's one reader (scaffolding A1)
 source "$(dirname "$0")/../lib/env-check.sh"
 source "$(dirname "$0")/../lib/compose-files.sh"
 require_repo_root
@@ -246,8 +247,8 @@ cmd_init() {
   # A custom backend (phase C): the default backend's variables (APP_SECRET, JWT_PASSPHRASE,
   # SYMFONY_TRUSTED_HOSTS) and its JWT key pair are not the replacement's. Its own variables are
   # declared in the app's env.manifest, and those are generated as usual.
-  bslot="$(oliva_slot backend)" || die "fix .oliva-app first."
-  [[ "$bslot" == custom ]] && export OLIVA_MANIFEST_SKIP_SLOTS="backend"
+  bslot="$(oliva_state backend)" || die "fix .oliva-app first."
+  OLIVA_MANIFEST_SKIP_SLOTS="$(oliva_manifest_skip_slots)" || die "fix .oliva-app first."; export OLIVA_MANIFEST_SKIP_SLOTS
   rows="$(oliva_manifest_rows)" || die "fix the manifest and run again."
 
   FRESH=0
@@ -262,6 +263,7 @@ cmd_init() {
 
   # 1. Secrets and stateful secrets.
   while IFS=$'\t' read -r name slot kind rule; do
+    [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
     case "$kind" in
       secret)
         if [[ "$name" == JWT_PASSPHRASE ]]; then handle_jwt_passphrase "$rule" || failed=1; continue; fi
@@ -295,6 +297,7 @@ cmd_init() {
 
   # 2. Values that must equal another.
   while IFS=$'\t' read -r name slot kind rule; do
+    [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
     [[ "$rule" == same:* ]] || continue
     target="${rule#same:}"
     if [[ -n "${CHANGED[$target]:-}" ]] || unhealthy "${ENVV[$name]:-}" >/dev/null; then
@@ -308,6 +311,7 @@ cmd_init() {
   #    that doesn't match its sources is left alone: that is how a slot is pointed at
   #    something external (DATABASE_URL at a shared Postgres), and it isn't ours to rewrite.
   while IFS=$'\t' read -r name slot kind rule; do
+    [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
     [[ "$kind" == derived ]] || continue
     local src touched=0 t="$rule"
     while [[ "$t" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)\}(.*)$ ]]; do
@@ -330,8 +334,12 @@ cmd_init() {
   # 4. The JWT key pair, once the passphrase is final (it encrypts the private key). A custom
   #    backend gets the directory only, empty: the prod and staging overlays mount it read-only
   #    into every backend-image service, and a missing source makes `up` fail (E-backend-slot PF2).
-  if [[ "$bslot" == custom ]]; then
-    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=custom: the default's JWT keys are not yours; the overlays mount this directory)"; fi
+  local bpres=0; slot_present backend || bpres=$?
+  (( bpres == 2 )) && die "fix .oliva-app first."
+  if (( bpres == 1 )); then
+    :   # no backend: nothing mounts a key pair (B3, R15)
+  elif ! slot_is_oliva_default backend; then
+    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=$bslot: the default's JWT keys are not yours; the overlays mount this directory)"; fi
   else
     (( failed )) || provision_jwt_keys
   fi
@@ -387,8 +395,8 @@ cmd_init_staging() {
     die "secrets/jwt-staging holds production's key pair (a copy of secrets/jwt): staging's tokens would be valid in production. Delete it (rm -r secrets/jwt-staging; staging's users log in again) and run this again. Nothing was written."
   fi
 
-  bslot="$(oliva_slot backend)" || die "fix .oliva-app first."
-  [[ "$bslot" == custom ]] && export OLIVA_MANIFEST_SKIP_SLOTS="backend"
+  bslot="$(oliva_state backend)" || die "fix .oliva-app first."
+  OLIVA_MANIFEST_SKIP_SLOTS="$(oliva_manifest_skip_slots)" || die "fix .oliva-app first."; export OLIVA_MANIFEST_SKIP_SLOTS
   rows="$(oliva_manifest_rows)" || die "fix the manifest and run again."
 
   # Production's values, to compare (never written). Then the same machinery on staging's files.
@@ -408,6 +416,7 @@ cmd_init_staging() {
 
   # 1. Staging's own secrets: Oliva's (the backend's and the hub's) and the app's generated ones (S2).
   while IFS=$'\t' read -r name slot kind rule; do
+    [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
     case "$kind" in
       secret)
         if [[ "$rule" == "-" ]]; then
@@ -431,6 +440,7 @@ cmd_init_staging() {
   # 2. Values that must equal another (MERCURE_JWT_SECRET = MERCURE_PUBLISHER_JWT_KEY), staging's own.
   local target
   while IFS=$'\t' read -r name slot kind rule; do
+    [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
     [[ "$kind" == secret && "$rule" == same:* ]] || continue
     target="${rule#same:}"
     [[ "${ENVV[$name]:-}" == "${ENVV[$target]:-}" ]] && continue
@@ -444,8 +454,12 @@ cmd_init_staging() {
   if (( ${#CHANGED[@]} )); then write_env; fi
 
   # 4. Staging's key pair, once its passphrase is final.
-  if [[ "$bslot" == custom ]]; then
-    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=custom: compose.staging.yml mounts this directory)"; fi
+  local bpres=0; slot_present backend || bpres=$?
+  (( bpres == 2 )) && die "fix .oliva-app first."
+  if (( bpres == 1 )); then
+    :   # no backend: nothing mounts a key pair (B3, R15)
+  elif ! slot_is_oliva_default backend; then
+    if [[ ! -d "$JWT_DIR" ]]; then mkdir -p "$JWT_DIR"; note "$JWT_DIR" "created empty (backend=$bslot: compose/backend/staging.yml mounts this directory)"; fi
   else
     (( failed )) || provision_jwt_keys
   fi

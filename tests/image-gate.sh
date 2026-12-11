@@ -81,7 +81,7 @@ for sig in INT TERM; do
 done
 
 echo ">> compose mode, the default backend (needs .env from ./oliva env init)"
-PROD=(docker compose -f compose.base.yml -f compose.prod.yml -f compose.app.yml)
+PROD=(docker compose $(./oliva compose-files prod))
 if "${PROD[@]}" build -q backend gateway >/dev/null 2>&1; then
   OLIVA_GATE_START_BOUND=30 "$GATE" "${PROD[@]}" > "$LOG" 2>&1; rc=$?
   if (( rc == 0 )) && grep -q 'ok    signals' "$LOG" && grep -q 'HEALTHCHECK passes inside it' "$LOG"; then echo "   PASS  G13  default prod through compose ($(sed -n 's/^   image gate: //p' "$LOG"))"

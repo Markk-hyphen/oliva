@@ -47,21 +47,19 @@
         respond "ok" 200
     }
 
-    # Backend contract. A named matcher so BOTH `/api` and `/api/*` route
-    # together: `handle /api/*` alone would not match a bare `/api`, and
-    # `handle /api*` would also match `/apiary`. Caddy's inline `handle` form
-    # takes at most one path matcher, which is why this is named.
-    @backend path /api /api/* /health
-    handle @backend {
-        reverse_proxy {$GATEWAY_BACKEND_UPSTREAM:backend:80}
-    }
-
-    # Realtime hub (its own `realtime` service since 1.10.0). With the `realtime` profile
-    # off there is no such upstream and this answers 502 — correct: the app has no realtime.
-    # A guard aborts the deploy if the app actually uses Mercure without the profile.
-    handle /.well-known/mercure* {
-        reverse_proxy {$GATEWAY_REALTIME_UPSTREAM:realtime:80}
-    }
+    # Each slot's routes, by its state (since 1.15.0): /etc/caddy/slots/<slot>.<state><external>.caddy.
+    # OLIVA_GATEWAY_<SLOT> is `present` only while the slot's compose files are loaded (its base file sets
+    # it; nothing else may: the layer guard refuses it); unset = `absent`, whose routes answer 404 even if a
+    # stray container of the slot still runs. OLIVA_GATEWAY_<SLOT>_EXTERNAL is `-external` while the slot's
+    # knob points elsewhere (GATEWAY_<SLOT>_UPSTREAM, STAGING_ in staging): an absent slot is then proxied
+    # there (an API on another host). A typo or an EMPTY state makes the gateway refuse to start, naming
+    # the file ({$VAR:default} applies only to an unset variable): never a silent "absent".
+    #
+    # The backend: a named matcher so BOTH `/api` and `/api/*` route together (`handle /api/*` alone would
+    # not match a bare `/api`, `/api*` would match `/apiary`). The realtime hub: present but its `realtime`
+    # profile off answers 502 (no upstream); a guard stops a deploy whose app uses Mercure without it.
+    import /etc/caddy/slots/backend.{$OLIVA_GATEWAY_BACKEND:absent}{$OLIVA_GATEWAY_BACKEND_EXTERNAL}.caddy
+    import /etc/caddy/slots/realtime.{$OLIVA_GATEWAY_REALTIME:absent}{$OLIVA_GATEWAY_REALTIME_EXTERNAL}.caddy
 
     # App routes. The /etc/caddy/app.d/ directory is owned by the app, not by
     # Oliva (see owned-paths.txt). The import must come BEFORE the catch-all so
@@ -69,16 +67,15 @@
     # that matches nothing, so an empty app.d/ does not break startup.
     import /etc/caddy/app.d/*.caddy
 
-    # Catch-all: the frontend.
-    handle {
-        reverse_proxy {$GATEWAY_FRONTEND_UPSTREAM:frontend:80}
-    }
+    # Catch-all: the frontend (absent: 404).
+    import /etc/caddy/slots/frontend.{$OLIVA_GATEWAY_FRONTEND:absent}{$OLIVA_GATEWAY_FRONTEND_EXTERNAL}.caddy
 
     # The gateway's OWN errors on the backend's routes, as JSON (since 1.12.0). When the
     # backend is down or not answering, Caddy produced a 502 with no body and no content type,
     # where the frontend expects JSON (measured, E-backend-slot P7). A 5xx the backend itself
     # returns is a response, not a gateway error, and passes through untouched. Other routes
-    # keep Caddy's default.
+    # keep Caddy's default. The matcher is repeated here, whatever the backend's state: an absent backend
+    # answers 404 itself, which is not an error status, so it never reaches this block.
     handle_errors 502 503 504 {
         import oliva_security_headers
         @backend_routes path /api /api/* /health

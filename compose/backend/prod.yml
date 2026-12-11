@@ -1,0 +1,44 @@
+# Oliva's compose file: the backend slot (Oliva's default: Symfony on FrankenPHP), prod level (production: the prod, shared and staging stacks).
+# Loaded while the backend slot is present (no `backend=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+  # The one-shot migrate (compose/backend/base.yml): the production image, APP_ENV=prod.
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}-backend:prod
+    build:
+      target: prod
+    environment:
+      - APP_ENV=prod
+
+  backend:
+    image: ${COMPOSE_PROJECT_NAME}-backend:prod
+    build:
+      target: prod
+    restart: unless-stopped
+    environment:
+      - APP_ENV=prod
+    volumes:
+      # The JWT key pair, on the host (a managed secret, never in the image). Since 1.11.0
+      # `./oliva env init` creates it, owned by the host user; before, the entrypoint did, as
+      # root. It persists and is never regenerated: recreating the container logs nobody
+      # out. Read-only: no container writes it. Back up ./secrets/jwt + JWT_PASSPHRASE.
+      - type: bind
+        source: ./secrets/jwt
+        target: /app/config/jwt
+        read_only: true
+        bind: { create_host_path: false }
+
+  realtime-relay:
+    image: ${COMPOSE_PROJECT_NAME}-backend:prod
+    build:
+      target: prod
+    environment:
+      - APP_ENV=prod
+    # The JWT key pair, read-only, like the backend: a handler that signs or reads tokens
+    # works here too (until 1.11.0 only the server container had the keys).
+    volumes:
+      - type: bind
+        source: ./secrets/jwt
+        target: /app/config/jwt
+        read_only: true
+        bind: { create_host_path: false }

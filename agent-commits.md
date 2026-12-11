@@ -1622,3 +1622,28 @@ Phase 2 (realtime hub, target 1.10.0) starts at the runbook's step 1 and must de
 - **Measured while planning, not assumed (Compose 2.26.0, git 2.43):** `include` interpolates variables (not used: the state would live in the untracked `.env`); a `depends_on` on an undefined service invalidates the project even with `required: false` and under `--profile '*'` (every `down`/deploy), hence joints; nested include paths resolve against the including file (a root-relative path worked only from the root); `merge-file` keeps the current mode; conflicts seeded in the index behave as git's own (rerere records them). `deps.sh` in a custom app (H3): `update` dies with a false "constraints without a ceiling" message.
 - **Corrected during the writing (re-check pass):** hand-off on `check` removed (N13); `→ migrate` edges are joints; overlapping slot paths (N11); `init` recreating an absent frontend from templates (N12).
 - **Not done here:** nothing built; Q1–Q6 unanswered; OM7–OM13 to measure in step 0.
+
+## [scaffolding · step 0] measurements OM7–OM10, OM13 and the re-analysis R1–R22; phases A–G rewritten
+**Hash:** `561374a`, `b064697`, `ea73819`, `91658b4`, `51ceee7`, `f0ebeda`, `4681dfd` (the steps); this entry in the next commit
+**Branch:** `feat/scaffolding`
+**Date:** 2026-12-09
+
+### Changes
+| File | Type | Description |
+|---|---|---|
+| `docs/roadmap/epics/E-official-services-runbook.md` | modified | Step 0 results (OM13, OM8, OM7, OM10, OM9), OS18 (Q7), N15, the re-analysis table R1–R22, the state model with two path lists per slot and joint rows, rules in code over capability data, the state file at the root, new sensitive-point rows, phases A–G rewritten step by step (A0 inventory first; each step with files, proof and 💥). |
+| `docs/roadmap/epics/E-official-services.md` | modified | Pointer to OS12–OS17 and a "Scaffolding measurements" section naming what changed the design. |
+| `docs/friction-log.md` | modified | S4 (dead pre-1.10 Mercure files and variables), S5 (a custom backend's `.env.backend` conflicts on every sync, measured). |
+| `tests/scaffolding/compose-probe.sh` | new | OM1–OM4 asserted on the Compose that runs it. |
+| `tests/scaffolding/om7/` | new | The gateway probe (live Caddy 2.11.9): import by slot state chosen; B and C rejected by measurement. |
+| `tests/scaffolding/om8/` | new | `split.py`, `stacks.sh`, `run.sh`: the compose split by slot and joint, identity on four stacks, 33 combinations, two 💥. |
+| `tests/scaffolding/om10/` | new | `kindrule.py` (prototype) and `run.sh`: the kind rule over two syncs, rerere replay, five 💥. |
+| `.github/workflows/ci.yml` | modified | `compose-ends` runs the compose probe and OM8 on 2.26.0 and the runner's Compose (Oliva's only). |
+| `agent-commits.md` | modified | This entry. |
+
+### Why
+- *Measure before building:* the plan's phase B and C rested on Compose, Caddy and git behaviours nobody had run end to end. Each became a probe that reruns, with deliberate breaks that turn red for their reason.
+- **Measured:** the split keeps every stack's `config` identical for an all-default app (2.26.0, 5.1.3 on the runner, 5.8.1); every valid absent combination resolves under `--profile '*'`; a slot turned absent leaves its containers under a plain `up -d` (N15); the gateway answers 404, not 502, for an absent slot, and refuses to start on a typo (the runtime alternative made a typo silently "absent"); the kind rule holds over two syncs, rerere replays text resolutions only.
+- **Found by running, not by reading:** three rules of the kind rule (EOL, one-hop renames, owned-edited-unchanged left as drift); a custom app's `.env.backend` conflicting on every Oliva change (S5).
+- **Found by doubting the plan (R1–R22):** the state file inside the Oliva-owned `compose/` (moved to the root); the layer guard's views parsing `compose.yaml` (would stop every app); the gateway's presence set by a staging file loaded after the slot's (a silent 404 on staging) — split into presence and external variables; the crontab is the app's content; the rule file obsolete after OS9. Six suspicions dismissed with their evidence, kept so they are not reopened blind.
+- **Not done here:** no product code; OM11 waits for phase B, OM12 for phase D.

@@ -1,0 +1,9 @@
+# Oliva's compose file: the frontend slot (Oliva's default: Vite), shared level (shared infra: the shared and staging stacks).
+# Loaded while the frontend slot is present (no `frontend=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  frontend:
+    ports: !override []
+    networks:
+      app_network:

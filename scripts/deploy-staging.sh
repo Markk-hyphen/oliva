@@ -19,6 +19,7 @@ APP_NAME="${1:-$(basename "$PWD")}"
 STAGING_PROJECT="${APP_NAME}-staging"
 
 source "$(dirname "$0")/lib/project-guard.sh"
+source "$(dirname "$0")/lib/slot-state.sh"   # the marker's one reader (scaffolding A1)
 source "$(dirname "$0")/lib/compose-files.sh"
 source "$(dirname "$0")/lib/docker-prune.sh"
 source "$(dirname "$0")/lib/upgrade-guards.sh"
@@ -36,8 +37,7 @@ assert_project_owned_here "$STAGING_PROJECT"
 # The minimum Docker Compose (OD11): checked before anything runs, so nothing is stopped on a host
 # whose Compose would resolve the stack differently.
 oliva_compose_version_guard || { echo "!! DEPLOY ABORTED: nothing was stopped; the current stack is still running." >&2; exit 1; }
-oliva_compose staging -p "$STAGING_PROJECT" || exit 1
-COMPOSE=("${OLIVA_COMPOSE[@]}")
+# The stack's command is built after the slots check below: since 1.15.0 its file list comes from .oliva-app.
 
 echo ">> Deploy de STAGING '$STAGING_PROJECT' desde $PWD"
 
@@ -66,6 +66,32 @@ fi
 # files. An app that merged 1.14.0 without ./oliva init --adopt runs without the dev edits it had (and a
 # leftover docker-compose.override.yml would be loaded by a bare `docker compose` on this host, never by
 # this script); an Oliva compose file edited here deploys an edit no tool sees.
+# The slots (scaffolding A3): .oliva-app must describe a combination this version runs. First of all: the
+# compose files and every check after them follow the marker. A refusal stops here, before `down`.
+echo ">> slots"
+if ! oliva_states_check; then
+  cat >&2 <<EOF
+
+!! ================================================================
+!! DEPLOY ABORTED: the slots in .oliva-app of '$APP_NAME' are not a
+!! combination this version of Oliva runs (see above). Nothing was
+!! stopped: the current stack is still running.
+!!
+!! Fix: what the lines above name, in the app's repository (commit,
+!!      push), not on this host. Then: ./scripts/deploy-staging.sh
+!! ================================================================
+
+EOF
+  exit 1
+fi
+# A failed `up` shows these services' logs: the backend's only while the slot is present (B4; an absent one
+# is "no such service"). Read after the slots' check above: the marker is valid here.
+UP_LOG_SERVICES=(gateway); _bp=0; slot_present backend || _bp=$?; (( _bp == 1 )) || UP_LOG_SERVICES=(migrate backend gateway)
+
+# The stack's command (scripts/lib/compose-files.sh): its list follows the marker the check above accepted.
+oliva_compose staging -p "$STAGING_PROJECT" || { echo "!! DEPLOY ABORTED: the stack's compose list cannot be built (above). Nothing was stopped." >&2; exit 1; }
+COMPOSE=("${OLIVA_COMPOSE[@]}")
+
 echo ">> compose layout"
 if ! compose_layout_print; then
   cat >&2 <<EOF
@@ -162,15 +188,19 @@ echo ">> down"
 # follow is gone: the one-shot `migrate` service does it before anything else starts.
 echo ">> up -d --no-build --wait (target backend/scheduler/migrate: staging)"
 if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout "${OLIVA_DEPLOY_WAIT_TIMEOUT:-300}"; then
-  echo "!! up failed. Last lines of migrate, backend and gateway:" >&2
-  "${COMPOSE[@]}" logs --no-color --tail 25 migrate backend gateway >&2 || true
+  echo "!! up failed. Last lines of ${UP_LOG_SERVICES[*]}:" >&2
+  "${COMPOSE[@]}" logs --no-color --tail 25 "${UP_LOG_SERVICES[@]}" >&2 || true
   exit 1
 fi
 
 # The backend contract's Seed hook. It exists only in the staging and dev images (the
 # production image has no seed capability at all), and it replaces the staging data.
-echo ">> seeding (oliva-seed: staging fixtures)"
-docker exec "${STAGING_PROJECT}-backend-1" oliva-seed
+if (( _bp == 1 )); then
+  echo ">> seeding: SKIP (backend absent: no backend to seed)"
+else
+  echo ">> seeding (oliva-seed: staging fixtures)"
+  docker exec "${STAGING_PROJECT}-backend-1" oliva-seed
+fi
 
 echo ">> estado:"
 "${COMPOSE[@]}" ps

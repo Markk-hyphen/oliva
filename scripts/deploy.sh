@@ -14,6 +14,7 @@ set -euo pipefail
 APP_NAME="${1:-$(basename "$PWD")}"
 
 source "$(dirname "$0")/lib/project-guard.sh"
+source "$(dirname "$0")/lib/slot-state.sh"   # the marker's one reader (scaffolding A1)
 source "$(dirname "$0")/lib/compose-files.sh"
 source "$(dirname "$0")/lib/docker-prune.sh"
 source "$(dirname "$0")/lib/upgrade-guards.sh"
@@ -31,8 +32,7 @@ assert_project_owned_here "$APP_NAME"
 # The minimum Docker Compose (OD11): checked before anything runs, so nothing is stopped on a host
 # whose Compose would resolve the stack differently.
 oliva_compose_version_guard || { echo "!! DEPLOY ABORTED: nothing was stopped; the current stack is still running." >&2; exit 1; }
-oliva_compose shared -p "$APP_NAME" || exit 1
-COMPOSE=("${OLIVA_COMPOSE[@]}")
+# The stack's command is built after the slots check below: since 1.15.0 its file list comes from .oliva-app.
 
 echo ">> Deploy de '$APP_NAME' desde $PWD"
 
@@ -63,6 +63,32 @@ fi
 # files. An app that merged 1.14.0 without ./oliva init --adopt runs without the dev edits it had (and a
 # leftover docker-compose.override.yml would be loaded by a bare `docker compose` on this host, never by
 # this script); an Oliva compose file edited here deploys an edit no tool sees.
+# The slots (scaffolding A3): .oliva-app must describe a combination this version runs. First of all: the
+# compose files and every check after them follow the marker. A refusal stops here, before `down`.
+echo ">> slots"
+if ! oliva_states_check; then
+  cat >&2 <<EOF
+
+!! ================================================================
+!! DEPLOY ABORTED: the slots in .oliva-app of '$APP_NAME' are not a
+!! combination this version of Oliva runs (see above). Nothing was
+!! stopped: the current stack is still running.
+!!
+!! Fix: what the lines above name, in the app's repository (commit,
+!!      push), not on this host. Then: ./scripts/deploy.sh
+!! ================================================================
+
+EOF
+  exit 1
+fi
+# A failed `up` shows these services' logs: the backend's only while the slot is present (B4; an absent one
+# is "no such service"). Read after the slots' check above: the marker is valid here.
+UP_LOG_SERVICES=(gateway); _bp=0; slot_present backend || _bp=$?; (( _bp == 1 )) || UP_LOG_SERVICES=(migrate backend gateway)
+
+# The stack's command (scripts/lib/compose-files.sh): its list follows the marker the check above accepted.
+oliva_compose shared -p "$APP_NAME" || { echo "!! DEPLOY ABORTED: the stack's compose list cannot be built (above). Nothing was stopped." >&2; exit 1; }
+COMPOSE=("${OLIVA_COMPOSE[@]}")
+
 echo ">> compose layout"
 if ! compose_layout_print; then
   cat >&2 <<EOF
@@ -218,8 +244,8 @@ if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout "${OLIVA_DEPLOY_WAIT
   # The reason is in the containers' logs, not in the output of `up` (a failed migration,
   # the backend refusing to start on a public secret, a bad Caddyfile in the gateway, which
   # makes the whole stack look down even when the backend is fine): bring them here.
-  echo "!! up failed: the stack is NOT serving. Last lines of migrate, backend and gateway:" >&2
-  "${COMPOSE[@]}" logs --no-color --tail 25 migrate backend gateway >&2 || true
+  echo "!! up failed: the stack is NOT serving. Last lines of ${UP_LOG_SERVICES[*]}:" >&2
+  "${COMPOSE[@]}" logs --no-color --tail 25 "${UP_LOG_SERVICES[@]}" >&2 || true
   exit 1
 fi
 

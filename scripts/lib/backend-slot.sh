@@ -3,9 +3,7 @@
 # Slot states (docs/roadmap/epics/E-backend-slot.md, phase C). Sourced. Self-contained on purpose:
 # the deploys source scripts/lib/* without scripts/oliva/lib.sh (lesson of 1.12.0's build_guard).
 #
-#   oliva_slot <slot>        → prints default|custom; returns 1 (message on stderr) on any other
-#                              value: a state Oliva cannot read is never taken as the default
-#   oliva_slot_states        → "backend=custom …", one word per slot named in slot-paths.txt
+#   (the state itself: scripts/lib/slot-state.sh, oliva_state and the capabilities)
 #   oliva_slot_names         → the slot names slot-paths.txt knows (one per line)
 #
 # The state lives in the app's tracked marker .oliva-app as `<slot>=custom` (written by
@@ -56,29 +54,13 @@ oliva_service_blocks() {
     { if (keep) printf "%s", buf; buf = ""; if (keep) print }'
 }
 
-oliva_slot() {
-  local v
-  v="$(sed -n "s/^$1=//p" "$OLIVA_SLOT_MARKER" 2>/dev/null | sed -n '$p' | tr -d '\r')"
-  case "$v" in
-    ""|default) echo default ;;
-    custom)     echo custom ;;
-    *) echo "!! $OLIVA_SLOT_MARKER says $1=$v: Oliva only knows $1=custom (or no line, the default). Fix that line." >&2
-       return 1 ;;
-  esac
-}
-
+# The marker's slot lines are read by the one reader (scaffolding A1): oliva_state and the capabilities.
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/slot-state.sh"
 oliva_slot_names() {
   { echo backend; awk '!/^[[:space:]]*(#|$)/ { print $1 }' "$(oliva_data_file "$OLIVA_SLOT_PATHS")" 2>/dev/null; } | sort -u
 }
 
-oliva_slot_states() {
-  local s out="" st
-  while IFS= read -r s; do
-    st="$(oliva_slot "$s")" || return 1
-    out+="$s=$st "
-  done < <(oliva_slot_names)
-  echo "${out% }"
-}
 
 # ── The contract card (backend/CONTRACT.md, phase C, QC2) ────────────────────────────────
 # Written by `./oliva init --backend=custom`, then the app's. Prose for people, and read by the
@@ -151,7 +133,7 @@ oliva_card_read() {
 # `Runs scheduled tasks` declaration is checked here (queues and realtime: queue-guard.sh).
 backend_card_guard() {
   local rows pend_m pend_r pend_d decl services
-  [[ "$(oliva_slot backend 2>/dev/null)" == custom ]] || return 0
+  slot_tested_from_outside backend || return 0
   if ! rows="$(oliva_card_read)"; then
     echo "!! backend=custom, and backend/CONTRACT.md cannot be read (above): Oliva cannot tell where this backend stands, nor which services it needs." >&2
     return 1

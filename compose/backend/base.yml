@@ -1,0 +1,87 @@
+# Oliva's compose file: the backend slot (Oliva's default: Symfony on FrankenPHP), base level (every stack: dev, prod, shared, staging).
+# Loaded while the backend slot is present (no `backend=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+# Every service built from the backend image (migrate, backend, scheduler, worker, relay) shares this build.
+# `oliva` is a named build context: Oliva's list of publicly known secret values lives in scripts/oliva/ (since
+# 1.12.0), so an app replacing the backend keeps a working `env check` and a buildable hub. The level files add
+# only `target:`. A YAML anchor is local to its file: this block is copied in each file whose services build
+# the backend image (compose/backend/base.yml, compose/scheduler/base.yml, compose/joints/backend+queue/base.yml),
+# and tests/compose-slots.sh fails when the copies differ (R9).
+x-backend-build: &backend-build
+  context: ./backend
+  dockerfile: Dockerfile
+  additional_contexts:
+    oliva: ./scripts/oliva
+
+services:
+
+  # The database lifecycle, one shot: wait for the database, then the migrations
+  # (oliva-migrate, backend/frankenphp/migrate.sh), then exit. Every PHP service waits for it
+  # to exit 0. Until 1.11.0 the backend's entrypoint migrated on every start: a failed
+  # migration left the backend in a restart loop while `up -d` (and so deploy.sh) reported
+  # success. Now `up --wait` fails with "service migrate didn't complete successfully".
+  # `docker compose up -d` runs it again each time: that is how a new migration is applied.
+  migrate:
+    build: *backend-build
+    command: ["oliva-migrate"]
+    restart: "no"
+    env_file:
+      - .env
+      - .env.backend
+    # Not the image's HTTP healthcheck: nothing listens here, and a one-shot is judged by its
+    # exit code (service_completed_successfully), not by health.
+    healthcheck:
+      disable: true
+    networks:
+      - app_network
+
+  backend:
+    build: *backend-build
+    restart: unless-stopped
+    env_file:
+      - .env
+      - .env.backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    expose:
+      - "80/tcp"
+    networks:
+      - app_network
+
+  realtime-relay:
+    build: *backend-build
+    # Its own profile since 1.13.0 (QC10): the default backend needs it with `realtime`
+    # (COMPOSE_PROFILES=realtime,realtime-relay); the realtime guard says so when it is missing.
+    profiles: ["realtime-relay"]
+    restart: unless-stopped
+    # The only publisher to the hub: consumes the `realtime` Doctrine transport and POSTs to
+    # Mercure (oliva-relay = backend/frankenphp/realtime-relay.sh). The backend just
+    # dispatches the Update; its request path never waits on the hub.
+    command: ["oliva-relay"]
+    env_file:
+      - .env
+      - .env.backend
+    # Waits for the schema (migrate exited 0) and the backend healthy, like the worker: the
+    # relay needs the database before messenger:setup-transports. It never migrates. No
+    # depends_on on `realtime`: a hub that is down must not stop the relay from draining the
+    # backlog once it returns.
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1 2>/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - app_network
+
+  # The gateway learns from here that this slot is present (gateway/Caddyfile, gateway/slots/): set by this
+  # file only, so it follows what loads the slot. Never set elsewhere: the layer guard refuses it.
+  gateway:
+    environment:
+      OLIVA_GATEWAY_BACKEND: present

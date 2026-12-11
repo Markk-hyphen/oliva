@@ -1,0 +1,5 @@
+    @backend path /api /api/* /health
+    handle @backend {
+        header Content-Type "application/json"
+        respond `{"error":"no backend in this app","status":404}` 404
+    }

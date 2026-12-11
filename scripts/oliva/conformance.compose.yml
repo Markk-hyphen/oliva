@@ -8,9 +8,9 @@
 #   OLIVA_CF_STAGING_IMAGE  the same backend's `staging` target (for the Seed clause)
 #   OLIVA_CF_GATEWAY_IMAGE  this checkout's gateway (Oliva's, whatever the backend); also the
 #                           probe and the echo upstream, so the suite pulls no extra image
-#   OLIVA_CF_PG             the Postgres major, as compose.base.yml's database
-# and the gateway's proxy trust comes from what compose.prod.yml and
-# compose.shared-infra.yml ship (OLIVA_CF_TRUST_PROD, OLIVA_CF_TRUST_SHARED), read
+#   OLIVA_CF_PG             the Postgres major, as compose/database/base.yml's database
+# and the gateway's proxy trust comes from what compose/gateway/prod.yml and
+# compose/gateway/shared.yml ship (OLIVA_CF_TRUST_PROD, OLIVA_CF_TRUST_SHARED), read
 # by the script, never written here, so the suite tests the product, not a copy of it.
 
 name: oliva-conformance
@@ -68,10 +68,12 @@ services:
     restart: "no"
 
   # Oliva's gateway in front of the backend, trusting what a standalone production stack
-  # trusts.
+  # trusts. Every gateway here fronts a backend: OLIVA_GATEWAY_BACKEND=present, which in an app's
+  # stack compose/backend/base.yml sets (1.15.0); unset, the gateway's backend routes answer 404.
   gateway:
     image: ${OLIVA_CF_GATEWAY_IMAGE:?set by conformance.sh}
     environment:
+      OLIVA_GATEWAY_BACKEND: present
       GATEWAY_TRUSTED_PROXIES: ${OLIVA_CF_TRUST_PROD:?set by conformance.sh}
 
   # K10: the same gateway in front of an echo of the X-Forwarded-For it receives, once with
@@ -94,12 +96,14 @@ services:
   gateway-standalone:
     image: ${OLIVA_CF_GATEWAY_IMAGE:?set by conformance.sh}
     environment:
+      OLIVA_GATEWAY_BACKEND: present
       GATEWAY_BACKEND_UPSTREAM: echo:80
       GATEWAY_TRUSTED_PROXIES: ${OLIVA_CF_TRUST_PROD:?set by conformance.sh}
 
   gateway-shared:
     image: ${OLIVA_CF_GATEWAY_IMAGE:?set by conformance.sh}
     environment:
+      OLIVA_GATEWAY_BACKEND: present
       GATEWAY_BACKEND_UPSTREAM: echo:80
       GATEWAY_TRUSTED_PROXIES: ${OLIVA_CF_TRUST_SHARED:?set by conformance.sh}
 

@@ -1,0 +1,39 @@
+# What a slot takes with it when it is absent (scaffolding B6; the runbook's "Removed when absent" column).
+#
+#   <slot> <pattern>     a path, or a shell glob, relative to the app's root; a directory goes whole
+#
+# `./oliva init --<slot>=absent` removes every match at birth. The sync keeps them absent (B7). The compose-layout
+# guard is red while an absent slot's compose file is still in the tree, so this list and the guard agree.
+#
+# A file of its own (not slot-paths.txt, the custom list): an engine before 1.15.0 reads slot-paths.txt with its own
+# parser on the first hop (N14), and a line of another shape there would be misread.
+#
+# Not here, on purpose:
+#   backend/scheduler/   the backend image COPYs its crontab: the scheduler absent keeps it (B4). The cron guard is
+#                        red while it has a task.
+#   secrets/jwt*         not tracked: `env init` makes no key pair with the backend absent (B3).
+
+backend backend
+backend docs/examples
+backend compose/backend
+backend .env.backend
+backend compose/joints/backend+*
+
+frontend frontend
+frontend compose/frontend
+frontend .env.frontend
+
+database compose/database
+database compose/joints/*+database
+database compose/backend/dev.*+database.yml
+
+queue compose/queue
+queue compose/joints/backend+queue
+queue compose/backend/dev.queue.yml
+
+realtime realtime
+realtime compose/realtime
+
+scheduler compose/scheduler
+scheduler compose/joints/scheduler+database
+scheduler compose/backend/dev.scheduler*.yml

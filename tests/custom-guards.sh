@@ -10,7 +10,9 @@
 # Exit 0 every assertion held, 1 otherwise. Oliva's own test: a project path, never in an app.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 FAILS=0
 ok()  { echo "   PASS  $*"; }
@@ -76,7 +78,7 @@ profiles "$c" queues
 run "$c" "$WORK/q3" 'queue_guard docker compose'; rc=$?
 check "yes, queues profile on: passes (rc $rc)" '(( rc == 0 ))'
 echo 'RABBITMQ_DSN=amqp://u:p@rabbit-ext:5672/%2f' >> "$c/.env"
-run "$c" "$WORK/q5" 'queue_guard docker compose -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.app.yml'; rc=$?
+run "$c" "$WORK/q5" 'queue_guard docker compose $(./oliva compose-files shared)'; rc=$?
 check "💥 yes, shared infra on the external broker's default vhost: SHARED VHOST (rc $rc)" '(( rc != 0 )) && grep -q "SHARED VHOST" "$WORK/q5"'
 sed -i '/^RABBITMQ_DSN=amqp:\/\/u:p@rabbit-ext/d' "$c/.env"
 decl "$c" "Uses queues" no

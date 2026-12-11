@@ -10,7 +10,9 @@
 # Exit 0 every assertion held, 1 otherwise. Oliva's own test: a project path, never in an app.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset GATEWAY_BACKEND_UPSTREAM GATEWAY_REALTIME_UPSTREAM GATEWAY_FRONTEND_UPSTREAM \
       STAGING_GATEWAY_BACKEND_UPSTREAM STAGING_GATEWAY_REALTIME_UPSTREAM STAGING_GATEWAY_FRONTEND_UPSTREAM
@@ -40,9 +42,9 @@ gw() { ( cd "$1" && source scripts/lib/env-check.sh && eval "$(stack "$2")" conf
 stack() {
   case "$1" in
     dev) echo "docker compose" ;;
-    prod) echo "docker compose -f compose.base.yml -f compose.prod.yml -f compose.app.yml" ;;
-    shared) echo "docker compose -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.app.yml" ;;
-    staging) echo "docker compose -p gwapp-staging --env-file .env --env-file .env.staging -f compose.base.yml -f compose.prod.yml -f compose.shared-infra.yml -f compose.staging.yml -f compose.app.yml" ;;
+    prod) echo "docker compose \$(./oliva compose-files prod)" ;;          # evaluated in the app, by eval
+    shared) echo "docker compose \$(./oliva compose-files shared)" ;;
+    staging) echo "docker compose -p gwapp-staging \$(./oliva compose-files staging)" ;;
   esac
 }
 ec() { run "$1" "$2" "env_check full $(stack "$3")"; }

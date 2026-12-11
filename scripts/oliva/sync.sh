@@ -22,6 +22,7 @@ set -euo pipefail
 # a hand-off (see sync_handoff). Oliva's data files are read from it, never from the app's tree (N1).
 OLIVA_DATA_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 source "$(dirname "$0")/lib.sh"
+source "$(dirname "$0")/../lib/slot-state.sh"   # the marker's one reader (scaffolding A1)
 source "$(dirname "$0")/../lib/upgrade-guards.sh"
 require_repo_root
 
@@ -116,12 +117,17 @@ apply_identity_rule() {
 # (epic, M1): 5 conflicts on a patch release, and a NEW Oliva file landing in the app's backend/
 # with no conflict at all. The list is read from the version being merged (a path Oliva hands to
 # a slot from now on is honoured at once), falling back to this checkout's.
+#
+# Since scaffolding B7 the same rule keeps an ABSENT slot absent: its paths (scripts/oliva/slot-absent-paths.txt,
+# globs, read as git pathspecs) go back to the pre-merge tree too, which for an absent slot is "not there". A file
+# Oliva adds or changes there never lands (a modify/delete conflict is resolved as deleted, said), so a sync never
+# turns the compose-layout guard red (R13). A pre-1.15.0 ref has no absent list: this checkout's is read.
 SLOT_REF=""
 slot_paths_custom() {   # <slot>\t<path>, for every slot this app replaced
   local slot path
   while read -r slot path; do
     [[ -z "$slot" || "$slot" == \#* ]] && continue
-    [[ "$(oliva_slot "$slot")" == custom ]] && printf '%s\t%s\n' "$slot" "$path"
+    slot_owned_by_app "$slot" && printf '%s\t%s\n' "$slot" "$path"
   done < <( { [[ -n "$SLOT_REF" ]] && git show "$SLOT_REF:$OLIVA_SLOT_PATHS" 2>/dev/null; } || cat "$(oliva_data_file "$OLIVA_SLOT_PATHS")" 2>/dev/null)
   # X33 (1.13.2): without this the loop's status is its last `[[ … ]]`, false in a default app, and
   # `rows="$(slot_paths_custom)"` killed the sync under `set -e` right after the merge, silently.
@@ -134,26 +140,50 @@ in_custom_slot() {      # in_custom_slot <file> → 0 when a replaced slot owns 
   done < <(slot_paths_custom)
   return 1
 }
+slot_paths_absent() {   # <slot>\t<pattern>, for every slot this app left out
+  local slot pat gone
+  # The absent slots, read once; the reader's error is printed (cmd_start checked the marker before the merge).
+  gone=" $(oliva_states | sed -n 's/=absent$//p' | tr '\n' ' ') "
+  [[ "$gone" == "  " ]] && return 0
+  while read -r slot pat; do
+    [[ -z "$slot" || "$slot" == \#* || -z "$pat" ]] && continue
+    [[ "$gone" == *" $slot "* ]] && printf '%s\t%s\n' "$slot" "$pat"
+  done < <( { [[ -n "$SLOT_REF" ]] && git show "$SLOT_REF:$OLIVA_SLOT_ABSENT_PATHS" 2>/dev/null; } || cat "$(oliva_data_file "$OLIVA_SLOT_ABSENT_PATHS")" 2>/dev/null)
+  return 0
+}
+in_absent_slot() {      # in_absent_slot <file> → 0 when an absent slot's pattern covers it
+  local slot pat
+  while IFS=$'\t' read -r slot pat; do
+    # shellcheck disable=SC2053  # the pattern is a glob on purpose
+    [[ "$1" == $pat || "$1" == $pat/* ]] && return 0
+  done < <(slot_paths_absent)
+  return 1
+}
+in_kept_slot() { in_custom_slot "$1" || in_absent_slot "$1"; }   # a path the sync leaves as the app has it
 apply_slot_rule() {
-  local pre="$1" ref="$2" base slot path f added changed shown=0 rows
+  local pre="$1" ref="$2" base slot path f added changed shown=0 rows absent ashown=0
   SLOT_REF="$ref"
-  oliva_slot_states >/dev/null || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
+  oliva_marker_check || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
   rows="$(slot_paths_custom)"
-  [[ -n "$rows" ]] || return 0
+  absent="$(slot_paths_absent)"
+  # An absent slot with no pattern would keep nothing, silently: the data must name each one.
+  for slot in $(oliva_states | sed -n 's/=absent$//p'); do
+    grep -q "^$slot"$'\t' <<< "$absent" || die "scripts/oliva/slot-absent-paths.txt names nothing for the absent $slot: the sync cannot keep it absent. Nothing was committed; git merge --abort undoes the merge."
+  done
+  [[ -n "$rows" || -n "$absent" ]] || return 0
   base="$(git merge-base "$pre" "$ref")"
   while IFS=$'\t' read -r slot path; do
+    [[ -n "$slot" ]] || continue
     changed="$(git diff --name-status "$base" "$ref" -- "$path")"
-    # Remove from the work tree ONLY what the merge brought and the app did not have: the index
-    # after the merge minus the pre-merge tree. Never `git ls-files --others`: it lists ignored
-    # files too, and a local .env under the slot would go.
-    added="$(comm -13 <(git ls-tree -r --name-only "$pre" -- "$path" | sort) <(git ls-files -- "$path" | sort -u))"
-    git rm -rq --cached --ignore-unmatch -- "$path" >/dev/null
-    while IFS= read -r f; do
-      [[ -n "$f" ]] || continue
-      rm -f -- "$f"
-      rmdir -p --ignore-fail-on-non-empty -- "$(dirname -- "$f")" 2>/dev/null || true
-    done <<< "$added"
-    if git cat-file -e "$pre:${path%/}" 2>/dev/null; then git checkout -q "$pre" -- "$path"; fi
+    keep_as_pre "$pre" "$path"
+    [[ -n "$changed" ]] || continue
+    (( ashown )) || { echo; echo "── Absent slots: Oliva's files for them were NOT brought (the app left them out) ──"; ashown=1; }
+    echo "   [$slot=absent]  $path  ($(wc -l <<< "$changed") file(s) changed upstream, left out)"
+  done <<< "$absent"
+  [[ -n "$rows" ]] || return 0
+  while IFS=$'\t' read -r slot path; do
+    changed="$(git diff --name-status "$base" "$ref" -- "$path")"
+    keep_as_pre "$pre" "$path"
     if [[ -n "$changed" ]]; then
       (( shown )) || { echo; echo "── Replaced slots: these paths are this app's; Oliva's changes there were NOT applied ──"; shown=1; }
       echo "   [$slot=custom]  $path  ($(wc -l <<< "$changed") file(s) changed upstream):"
@@ -176,6 +206,22 @@ apply_slot_rule() {
     echo "   [moved out of a replaced slot]  $f  → taken from Oliva (this app never had it)"
   done < <(git diff --name-only --diff-filter=U)
   return 0
+}
+
+# keep_as_pre <pre> <pathspec>: the paths it covers go back exactly as they were in <pre>, existence included.
+# Removes from the work tree ONLY what the merge brought and the app did not have: the index after the merge
+# minus the pre-merge tree. Never `git ls-files --others`: it lists ignored files too, and a local .env under the
+# slot would go. A pathspec may be a glob (an absent slot's pattern): every file <pre> had under it is restored.
+keep_as_pre() {
+  local pre="$1" path="$2" added f
+  added="$(comm -13 <(git ls-tree -r --name-only "$pre" -- "$path" | sort) <(git ls-files -- "$path" | sort -u))"
+  git rm -rq --cached --ignore-unmatch -- "$path" >/dev/null
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    rm -f -- "$f"
+    rmdir -p --ignore-fail-on-non-empty -- "$(dirname -- "$f")" 2>/dev/null || true
+  done <<< "$added"
+  git ls-tree -r -z --name-only "$pre" -- "$path" | xargs -0 -r git checkout -q "$pre" --
 }
 
 upstream_version() { git show "${1:-$UP}:OLIVA_VERSION" 2>/dev/null || echo "0.0.0"; }
@@ -211,18 +257,26 @@ sync_handoff() {            # returns when this engine merges; otherwise execs t
   OLIVA_SYNC_HANDED_OFF="$HANDOFF_TMP" OLIVA_SYNC_FROM="$mine" exec bash "$HANDOFF_TMP/scripts/oliva/sync.sh" start "$ref"
 }
 
-# Imprime las secciones de docs/oliva/UPGRADING.md de <ref> más nuevas que <versión local>.
+# Imprime las secciones de docs/oliva/UPGRADING.md de <ref> más nuevas que <versión local>: compared as versions,
+# so a local version the document does not have (a checkout ahead of <ref>) prints nothing, not the whole history.
 # An action labelled for another slot state (`slot: backend=default` in a custom app) is marked,
 # never hidden: the app sees what changed and that it is not for it.
 upgrade_notes() {
-  local ref="$1" since="$2"
-  git show "$ref:docs/oliva/UPGRADING.md" 2>/dev/null | awk -v since="$since" -v slots=" $(oliva_slot_states 2>/dev/null) " '
-    /^## [0-9]+\.[0-9]+\.[0-9]+/ { ver=$2; printing = (ver != since); if (ver == since) exit }
+  local ref="$1" since="$2" doc
+  # Captured first: awk stops at the local version's section, and a `git show | awk` cut short is a SIGPIPE
+  # that pipefail turns into a dead sync (exit 141, measured on CI with the 92 KB UPGRADING.md of 1.15.0).
+  doc="$(git show "$ref:docs/oliva/UPGRADING.md" 2>/dev/null)" || return 0
+  local older; older="$(git show "$ref:docs/oliva/UPGRADING-archive.md" 2>/dev/null)" || older=""   # 1.15.0 on; a ref before has none
+  doc+=$'\n'"$older"
+  awk -v since="$since" -v slots=" $(oliva_states | paste -sd' ') " '
+    function newer(a, b,   x, y, i) { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 } return 0 }
+    /^# / { printing = 0 }                                     # the title of a file (the archive follows): never a note
+    /^## [0-9]+\.[0-9]+\.[0-9]+/ { printing = newer($2, since) }
     printing && /^- \[[^]]*slot: *[a-z-]+=[a-z]+/ {
       sl = $0; sub(/^.*slot: */, "", sl); sub(/[],].*$/, "", sl)
       if (!index(slots, " " sl " ")) { print $0 "   ← only for " sl " apps: not this one"; next }
     }
-    printing' | sed 's/^/   /'
+    printing' <<< "$doc" | sed 's/^/   /'
 }
 
 is_owned() {
@@ -233,6 +287,21 @@ is_owned() {
     else [[ "$f" == "$p" ]] && return 0; fi
   done < <(git show "${OWNED_REF:-HEAD}:scripts/oliva/owned-paths.txt" 2>/dev/null || cat "$OLIVA_DATA_ROOT/scripts/oliva/owned-paths.txt" 2>/dev/null)
   return 1
+}
+
+# require_ref <ref>: the ref names a commit here, or the sync stops before anything (X48). An unknown ref used to read
+# as "nothing to bring" with exit 0: `git rev-list --count HEAD..<ref>` failed, the count was empty, and the test
+# fell through to "up to date". The tags are not fetched for the app on purpose: an app's own tag of the same name
+# (its own v1.0.0) would make every fetch fail ("would clobber existing tag"). The message names the one fetch.
+require_ref() {
+  git rev-parse -q --verify "$1^{commit}" >/dev/null && return 0
+  if [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    die "$1 is not in this repository: Oliva's version tags are not fetched by the sync. Bring that one, then run this again:
+  git fetch $OLIVA_REMOTE tag $1 --no-tags
+  scripts/oliva/sync.sh start $1
+Nothing was changed."
+  fi
+  die "$1 is not a commit in this repository (a typo? an Oliva ref is $OLIVA_REMOTE/<branch> or a version tag vX.Y.Z). Nothing was changed."
 }
 
 # ── check ──────────────────────────────────────────────────────────────────────
@@ -262,6 +331,7 @@ cmd_start() {
   ensure_remote
   # Fetch, locate, hand off (N3): everything after this line is the destination's engine from 1.14.2 on.
   [[ -n "${OLIVA_SYNC_HANDED_OFF:-}" ]] || fetch_upstream
+  require_ref "${1:-$UP}"
   sync_handoff "${1:-$UP}"
   [[ -z "${OLIVA_SYNC_HANDED_OFF:-}" ]] || info "sync engine: Oliva $(upstream_version "${1:-$UP}")'s (handed off from Oliva ${OLIVA_SYNC_FROM:-?})"
   [[ ! -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] || die "ya hay un merge en curso. Terminalo (o git merge --abort)."
@@ -269,10 +339,11 @@ cmd_start() {
   require_writable_tree
   # Before anything is merged: a slot state Oliva cannot read would leave the slot rule unable to
   # tell what is the app's, halfway through a merge.
-  oliva_slot_states >/dev/null || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
+  oliva_marker_check || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
   local ref="${1:-$UP}" mine theirs branch pre
   mine="$(local_oliva_version)"; theirs="$(upstream_version "$ref")"
-  (( $(git rev-list --count HEAD.."$ref") > 0 )) || { info "nada para traer: ya incluye $ref."; return 0; }
+  local ahead; ahead="$(git rev-list --count HEAD.."$ref")" || die "could not compare HEAD with $ref (above): nothing was changed."
+  (( ahead > 0 )) || { info "nada para traer: ya incluye $ref."; return 0; }
 
   # rerere: git recuerda cómo resolviste cada conflicto y lo reaplica en el próximo sync.
   git config rerere.enabled true
@@ -360,7 +431,7 @@ cmd_start() {
   OWNED_REF="$ref"
   # Solo cuenta si además difiere de Oliva: un cambio idéntico en los dos lados no es drift.
   while IFS= read -r f; do
-    ! in_custom_slot "$f" && is_owned "$f" && ! git diff --quiet "$fork_head" "$ref" -- "$f" && drift+=("$f")
+    ! in_kept_slot "$f" && is_owned "$f" && ! git diff --quiet "$fork_head" "$ref" -- "$f" && drift+=("$f")
   done < <(git diff --name-only "$base" "$fork_head")
   if (( ${#drift[@]} )); then
     echo
@@ -371,18 +442,51 @@ cmd_start() {
 
   local changed_manifests
   changed_manifests="$(git diff --name-only "$base" "$ref" -- backend/composer.json frontend/package.json backend/composer.lock frontend/yarn.lock \
-    | while IFS= read -r f; do in_custom_slot "$f" || echo "$f"; done | tr '\n' ' ')"
+    | while IFS= read -r f; do in_kept_slot "$f" || echo "$f"; done | tr '\n' ' ')"
   if [[ -n "$changed_manifests" ]]; then
     echo
     info "Oliva cambió dependencias ($changed_manifests) → corré scripts/oliva/sync.sh locks"
   fi
-  # The crossing into the 1.14.0 compose layout: the app's dev edits are carried by init --adopt, which
-  # verify's step compose-layout (and every deploy) requires. On this branch, before verify.
-  if is_app && ! git cat-file -e "$pre:compose.base.yml" 2>/dev/null && git cat-file -e "$ref:compose.base.yml" 2>/dev/null; then
-    info "this merge brings the 1.14.0 compose layout: once the merge is committed, here, before verify: ./oliva init --adopt"
-  fi
+  is_app && sync_compose_state "$ref"
   is_app || warn "this app is not initialized (no $OLIVA_APP_MARKER). Once the merge is committed, here, before verify: ./oliva init --adopt"
   info "al terminar: scripts/oliva/sync.sh verify y, si pasa, git switch main && git merge --no-ff $branch"
+}
+
+# The app's compose list after the merge (scaffolding B1, OS17). From 1.15.0 dev's list is compose.state.yml,
+# rendered from .oliva-app, and the marker records the layout. This engine (the destination's, OS9) does it:
+#   - an app on the 1.14.0 layout: render, record the new layout (the crossing asks nothing else of it);
+#   - an app on the destination's layout: render again (Oliva's files may have changed what a state loads);
+#   - an app before 1.14.0 (its own docker-compose edits to carry): ./oliva init --adopt, as before.
+# Staged with a merge in progress; committed on its own when the merge already was.
+sync_compose_state() {
+  local ref="$1" ref_layout app_layout what=""
+  # A destination before 1.14.0 has no compose-layout.sh: git show fails, and under pipefail + set -e the
+  # assignment would end the sync (rc 128) after its merge. No layout there: nothing to render.
+  ref_layout="$(git show "$ref:scripts/lib/compose-layout.sh" 2>/dev/null | sed -n 's/^OLIVA_COMPOSE_LAYOUT="\(.*\)"$/\1/p')" || ref_layout=""
+  [[ -n "$ref_layout" ]] || return 0
+  grep -q compose.state.yml compose.yaml 2>/dev/null || return 0   # a destination without a state file
+  app_layout="$(oliva_marker_get compose_layout 2>/dev/null)" || app_layout=""   # reader-error-shown: init --adopt and verify name it
+  if [[ -z "$app_layout" ]] || ls docker-compose*.yml >/dev/null 2>&1; then
+    info "this merge brings the $ref_layout compose layout: once the merge is committed, here, before verify: ./oliva init --adopt"
+    return 0
+  fi
+  if ! ( source scripts/lib/compose-files.sh && oliva_render_state ); then
+    warn "could not render compose.state.yml (above): once the merge is committed, here, before verify: ./oliva init --adopt"
+    return 0
+  fi
+  if [[ "$app_layout" != "$ref_layout" ]]; then
+    oliva_marker_set compose_layout "$ref_layout" || { warn "could not record the $ref_layout layout in $OLIVA_APP_MARKER (above): ./oliva init --adopt"; return 0; }
+    what="the $ref_layout compose layout: compose.state.yml rendered from $OLIVA_APP_MARKER, the layout recorded"
+  fi
+  git add compose.state.yml "$OLIVA_APP_MARKER"
+  if git diff --cached --quiet -- compose.state.yml "$OLIVA_APP_MARKER"; then return 0; fi
+  [[ -n "$what" ]] || what="compose.state.yml rendered again from $OLIVA_APP_MARKER (Oliva's compose files changed)"
+  if [[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]]; then
+    info "$what: staged with the merge"
+  else
+    git commit -q -m "sync: $what" -- compose.state.yml "$OLIVA_APP_MARKER" && info "$what: committed after the merge" \
+      || warn "$what: staged, but git refused the commit (above): git commit -m \"sync: compose state\""
+  fi
 }
 
 # ── locks ──────────────────────────────────────────────────────────────────────
@@ -400,9 +504,10 @@ cmd_locks() {
   fi
   base="$(git merge-base "$ours" "$theirs")"
 
-  local php=1 bstate
-  bstate="$(oliva_slot backend)" || die "fix .oliva-app first."
-  [[ "$bstate" == custom ]] && php=0
+  local php=1 bstate fe=1
+  bstate="$(oliva_state backend)" || die "fix .oliva-app first."
+  [[ "$(oliva_state frontend)" == absent ]] && fe=0
+  slot_is_oliva_default backend || php=0
   for manifest in backend/composer.json frontend/package.json; do
     [[ -f "$manifest" ]] || continue
     grep -qE '^(<<<<<<<|>>>>>>>)' "$manifest" && die "$manifest tiene marcadores de conflicto: resolvelo primero."
@@ -410,8 +515,10 @@ cmd_locks() {
   (( php )) && require_bounded_constraints
 
   # composer
-  if (( ! php )); then
-    info "SKIP composer (backend=custom: backend/ is this app's, its dependencies are its own)"
+  if [[ "$bstate" == absent ]]; then
+    info "SKIP composer (backend absent)"
+  elif (( ! php )); then
+    info "SKIP composer (backend=$bstate: not Oliva's PHP, its dependencies are its own)"
   elif ! git diff --quiet "$base" "$theirs" -- backend/composer.lock backend/composer.json \
      || grep -qE '^(<<<<<<<|>>>>>>>)' backend/composer.lock; then
     local pkgs
@@ -431,7 +538,9 @@ cmd_locks() {
   fi
 
   # yarn
-  if [[ -f frontend/yarn.lock ]] || git cat-file -e "$theirs:frontend/yarn.lock" 2>/dev/null; then
+  if (( ! fe )); then
+    info "SKIP yarn (frontend absent)"
+  elif [[ -f frontend/yarn.lock ]] || git cat-file -e "$theirs:frontend/yarn.lock" 2>/dev/null; then
     if ! git diff --quiet "$base" "$theirs" -- frontend/yarn.lock frontend/package.json \
        || grep -qE '^(<<<<<<<|>>>>>>>)' frontend/yarn.lock 2>/dev/null; then
       info "yarn: regenerando frontend/yarn.lock contra el package.json del fork"

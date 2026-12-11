@@ -10,6 +10,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 # The stacks' commands, from the one helper (scripts/lib/compose-files.sh). A checkout still on the
 # pre-1.14.0 layout falls back to a bare `docker compose` so that doctor can still say what is wrong.
 source scripts/lib/compose-files.sh
+# shellcheck source=scripts/lib/slot-state.sh
+source scripts/lib/slot-state.sh
 if oliva_compose dev 2>/dev/null; then DEV=("${OLIVA_COMPOSE[@]}"); else DEV=(docker compose); fi
 if oliva_compose prod 2>/dev/null; then PROD=("${OLIVA_COMPOSE[@]}"); else PROD=(docker compose); fi
 
@@ -18,7 +20,7 @@ usage() {
 Uso: oliva <comando> [args...]
 
 Framework:
-  init "<name>" [--origin <url>] [--demo] [--backend=custom]  scripts/oliva/init.sh (the birth of an app, in a clone of `release`)
+  init "<name>" [--origin <url>] [--demo] [--<slot>=<state>]…  scripts/oliva/init.sh (the birth of an app, in a clone of `release`; --help)
   init --adopt                                 the same for an app that already exists; after a sync that brings a new compose
                                                layout (1.14.0), it also carries the app's compose edits there, proven
   deps <due|report|update|audit|scan-images>   scripts/oliva/deps.sh
@@ -29,6 +31,7 @@ Framework:
   compose-files <dev|prod|shared|staging> [--files|--github-output]  the compose arguments of a stack, from the one helper
   env <init|check> [--prod|--staging]          scripts/oliva/env.sh (.env: crearlo/repararlo, o chequear lo que resuelve Compose)
   conformance [<image> [--staging <image>]]    scripts/oliva/conformance.sh (test a backend image against docs/oliva/backend-contract.md)
+  slot [<slot> <default|absent> [--yes]]       scripts/oliva/slot.sh (an app's slots: list them; move queue, realtime, scheduler, frontend)
 
 Operación:
   deploy                                       scripts/deploy.sh
@@ -55,6 +58,7 @@ case "$cmd" in
   release)       exec scripts/oliva/release.sh "$@" ;;
   env)           exec scripts/oliva/env.sh "$@" ;;
   conformance)   exec scripts/oliva/conformance.sh "$@" ;;
+  slot)          exec scripts/oliva/slot.sh "$@" ;;
   deploy)        exec scripts/deploy.sh "$@" ;;
   deploy-staging) exec scripts/deploy-staging.sh "$@" ;;
   down)          exec scripts/down.sh "$@" ;;
@@ -113,9 +117,24 @@ case "$cmd" in
     # An app is born with ./oliva init (marker .oliva-app). A repo that follows Oliva
     # without it is a clone carrying Oliva's identity; say so, and say what is left
     # of an adoption that a person has to finish.
+    # Read once; what the reader cannot read is printed by app_state (oliva_marker_check), so here it is
+    # recorded as "unreadable" and every backend check below is skipped, never run as the default's.
+    DOCTOR_BACKEND="$(oliva_state backend 2>/dev/null)" || DOCTOR_BACKEND=unreadable   # reader-error-shown: app_state
+    DOCTOR_PHP=0; [[ "$DOCTOR_BACKEND" != unreadable ]] && slot_is_oliva_default backend && DOCTOR_PHP=1
     app_state() {
       if [[ -f .oliva-app ]]; then
-        echo "   $(sed -n 's/^name=//p' .oliva-app) ($(sed -n 's/^\(born\|adopted\)_on=\(.*\)/\1 on Oliva \2/p' .oliva-app))"
+        local born adopted
+        born="$(oliva_marker_get born_on 2>/dev/null)" || true; adopted="$(oliva_marker_get adopted_on 2>/dev/null)" || true   # reader-error-shown: the check below
+        echo "   $(oliva_marker_get name 2>/dev/null) (${born:+born on Oliva $born}${adopted:+adopted on Oliva $adopted})"   # reader-error-shown: the check below
+        # The marker is read by one reader (scaffolding A1): what it cannot read is said here, and the
+        # checks below that depend on the backend's state are skipped instead of assuming the default.
+        # The slots' combination too (scaffolding A3): a state this version does not run, a backend that
+        # cannot serve a slot left present. Refusals (!!) stop verify and the deploys; notices (!) do not.
+        local sout src=0
+        sout="$(oliva_states_check 2>&1)" || src=$?
+        (( src )) || echo "   slots: $(oliva_states 2>/dev/null | paste -sd' ')"   # reader-error-shown: sout below
+        [[ -n "$sout" ]] && sed 's/^!/   !/' <<< "$sout"
+        [[ "$DOCTOR_BACKEND" == unreadable ]] && echo "   !! the checks that depend on the backend's state are skipped until .oliva-app is fixed"
         local f
         for f in AGENTS.pre-oliva-1.7.md README.pre-oliva-1.7.md; do
           [[ -f "$f" ]] && echo "   !! $f is still here: move what is yours into ${f%.pre-oliva-1.7.md}.md, then delete it."
@@ -123,8 +142,8 @@ case "$cmd" in
         [[ "$(head -1 AGENTS.md 2>/dev/null)" == "@docs/oliva/agent-guide.md" ]] \
           || echo "   !! AGENTS.md does not import the framework guide: its first line must be @docs/oliva/agent-guide.md"
         # A custom backend (phase C): said on every run, with what its card still has pending.
-        if grep -qx 'backend=custom' .oliva-app; then
-          echo "   backend=custom: your own backend, outside Oliva's net; its contract card is backend/CONTRACT.md"
+        if [[ "$DOCTOR_BACKEND" != unreadable ]] && slot_tested_from_outside backend; then
+          slot_owned_by_app backend && echo "   backend=$DOCTOR_BACKEND: your own backend, outside Oliva's net; its contract card is backend/CONTRACT.md"
           # shellcheck source=/dev/null
           ( source scripts/lib/backend-slot.sh && backend_card_guard "${DEV[@]}" ) 2>&1 | sed 's/^/   /'
           # The conformance verdict for the prod image, when it is built (verify builds it).
@@ -141,7 +160,7 @@ case "$cmd" in
     step "app" app_state
     compose_board() { if oliva_compose_version_guard; then echo "   Docker Compose $(docker compose version --short 2>/dev/null) (minimum $OLIVA_COMPOSE_MIN)"; fi; return 0; }
     step "compose" compose_board
-    # The 1.14.0 compose layout (scripts/lib/compose-layout.sh): one line green, each finding with its fix.
+    # The compose layout (scripts/lib/compose-layout.sh): one line green, each finding with its fix.
     layout_board() {
       local out rc=0
       out="$( source scripts/lib/compose-layout.sh && compose_layout_print 2>&1 )" || rc=$?
@@ -151,9 +170,29 @@ case "$cmd" in
     }
     [[ -f scripts/lib/compose-layout.sh ]] && step "compose layout" layout_board
     step "docker compose ps" "${DEV[@]}" ps
+    # N15 (scaffolding F): a container of this project that no service of its stacks defines any more (a slot moved to
+    # absent elsewhere and pulled, a service removed) keeps running under a plain `up -d`, with only Compose's
+    # "Found orphan containers" warning. Named here, with the fix; its volumes are never touched.
+    orphan_board() {
+      local proj svcs name svc state out=()
+      proj="$("${DEV[@]}" config 2>/dev/null | sed -n 's/^name: //p')" || true
+      [[ -n "$proj" ]] || { echo "   (Compose cannot resolve this stack: skipped)"; return 0; }
+      svcs=" $( { "${DEV[@]}" --profile '*' config --services; "${PROD[@]}" --profile '*' config --services; } 2>/dev/null | tr '\n' ' ') "
+      while IFS=$'\t' read -r name svc state; do
+        [[ -n "$svc" && "$svcs" != *" $svc "* ]] && out+=("$name ($state)")
+      done < <(docker ps -a --filter "label=com.docker.compose.project=$proj" --format '{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.State}}' 2>/dev/null || true)
+      if (( ${#out[@]} )); then
+        echo "   !! containers of $proj that no service of its stacks defines (a slot left out, a service removed): ${out[*]}"
+        echo "   !! Fix: docker compose down --remove-orphans (then up again), or docker rm -f each one. Their volumes stay."
+      else
+        echo "   none"
+      fi
+    }
+    step "orphan containers" orphan_board
     # The one-shot `migrate` service (1.11.0): `ps` hides an exited container, so its last
     # run is shown here. A failed one keeps every PHP service from starting; say why.
     migrate_state() {
+      [[ "$DOCTOR_BACKEND" == absent ]] && { echo "   SKIP (backend absent: no migrate service)"; return 0; }
       local cid code
       cid="$("${DEV[@]}" ps -aq migrate 2>/dev/null)" || { echo "   (Docker is not answering; skipped)"; return 0; }
       [[ -n "$cid" ]] || { echo "   (migrate has not run in this stack yet)"; return 0; }
@@ -182,8 +221,12 @@ case "$cmd" in
       step "names (shared networks)" names_board
     fi
     # The default backend's own tooling: not a custom backend's (phase C), said once per check.
-    custom_backend() { grep -qsx 'backend=custom' .oliva-app; }
-    skip_custom() { echo "   SKIP (backend=custom: outside Oliva's net)"; }
+    custom_backend() { (( ! DOCTOR_PHP )); }    # not Oliva's PHP (or a marker it cannot read)
+    skip_custom() {
+      if [[ "$DOCTOR_BACKEND" == unreadable ]]; then echo "   SKIP (.oliva-app cannot be read: see the identity line above)"
+      elif [[ "$DOCTOR_BACKEND" == absent ]]; then echo "   SKIP (backend absent)"
+      else echo "   SKIP (backend=$DOCTOR_BACKEND: outside Oliva's net)"; fi
+    }
     migrations_board() { if custom_backend; then skip_custom; else "${DEV[@]}" exec backend bin/console doctrine:migrations:status; fi; }
     step "migraciones" migrations_board
 
@@ -228,11 +271,12 @@ case "$cmd" in
       local cuid huid pid
       # Read from the host (/proc of the backend's main process): no `id` needed in the image, the
       # same for any backend (since 1.13.0). Off Linux (Docker Desktop) /proc is the VM's: not measurable.
+      [[ "$DOCTOR_BACKEND" == absent ]] && { echo "   SKIP (backend absent)"; return 0; }
       pid="$(docker inspect -f '{{.State.Pid}}' "$("${DEV[@]}" ps -q backend 2>/dev/null)" 2>/dev/null)"
       [[ -n "$pid" && "$pid" != 0 ]] || { echo "   (backend no está arriba; se omite)"; return 0; }
       cuid="$(stat -c %u "/proc/$pid" 2>/dev/null)" || { echo "   (not measurable on this host: /proc of the container's process is not visible)"; return 0; }
       huid="$(id -u)"
-      if custom_backend; then
+      if [[ "$DOCTOR_BACKEND" != unreadable ]] && slot_owned_by_app backend; then
         # A custom backend's dev override sets no user on purpose (its comments say when to): report it.
         echo "   backend runs as UID $cuid (backend=custom: compose/backend/dev.yml decides; its comments say when to run as your user)"
         return 0

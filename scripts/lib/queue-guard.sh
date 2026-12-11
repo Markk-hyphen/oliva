@@ -31,6 +31,10 @@
 # asynchronous transport on the backend's RABBITMQ_DSN, and every check below applies to it as it
 # does to the default; `Publishes realtime: yes` is what the realtime guard looks for. A
 # declaration still `pending` warns on every run: Oliva cannot see, and says so.
+# The backend's capabilities come from the one reader (scaffolding A1); sourced here, not assumed from the
+# caller: a missing function in an `if` is a 127, read as "no" (the default's path), silently.
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/slot-state.sh"
 
 QG_MESSENGER="backend/config/packages/messenger.yaml"
 
@@ -128,7 +132,7 @@ _qg_decl() {    # _qg_decl "<Declaration>" → its value; 1 when the card cannot
 _qg_read() {
   QG_DSN=(); QG_ROUTED=(); QG_DECL=""
   local kind a b seen=" "
-  if [[ "$(oliva_slot backend 2>/dev/null)" == custom ]]; then
+  if slot_tested_from_outside backend; then   # Oliva cannot read its routing: its card declares it
     QG_DECL="$(_qg_decl "Uses queues")" || QG_DECL="unreadable"
     if [[ "$QG_DECL" == yes ]]; then QG_ROUTED=(queues); QG_DSN[queues]="${QG_ENV[RABBITMQ_DSN]:-unknown}"; fi
     return 0
@@ -141,6 +145,8 @@ _qg_read() {
   done < <(_qg_yaml; _qg_attributes)
 }
 
+# _qg_absent <slot> → 0 when the marker says absent (the reader's error is shown, and counts as present).
+_qg_absent() { local rc=0; slot_present "$1" || rc=$?; (( rc == 1 )); }
 _qg_is_amqp() { [[ "${1%%:*}" == amqp || "${1%%:*}" == amqps ]]; }
 
 queue_guard() {
@@ -181,6 +187,22 @@ queue_guard() {
     return 0
   fi
 
+  if (( ${#async[@]} )) && [[ "$services" != *" worker "* ]] && _qg_absent queue; then
+    cat >&2 <<EOF
+
+!! ================================================================
+!! QUEUES USED, QUEUE SLOT ABSENT: messages are routed to ${async[*]}
+!! (asynchronous${QG_DECL:+: backend/CONTRACT.md says 'Uses queues: yes'}), but .oliva-app says
+!! queue=absent: this app has no broker and no worker. Every dispatch fails.
+!!
+!! Fix: give the app its queue:  ./oliva slot queue default
+!! or route those messages synchronously (sync://) in messenger.yaml.
+!! If they are consumed outside this stack on purpose: OLIVA_QUEUE_CONSUMER=external
+!! ================================================================
+
+EOF
+    return 1
+  fi
   if (( ${#async[@]} )) && [[ "$services" != *" worker "* ]]; then
     cat >&2 <<EOF
 
@@ -267,7 +289,7 @@ _rt_external_note() {
 }
 realtime_guard() {
   local cfg services decl="" ext=""
-  if [[ "$(oliva_slot backend 2>/dev/null)" == custom ]]; then
+  if slot_tested_from_outside backend; then   # Oliva cannot read its routing: its card declares it
     decl="$(_qg_decl "Publishes realtime")" || { oliva_card_read >/dev/null || true; echo "!! realtime: so Oliva cannot tell whether this backend publishes realtime updates." >&2; return 1; }
     cfg="$("$@" config 2>/dev/null)" || { echo "!! queue: Compose cannot resolve this stack (env check names the error)." >&2; return 1; }
     services=" $(_ec_services <<< "$cfg" | tr '\n' ' ')"
@@ -323,6 +345,24 @@ EOF
   fi
   [[ -n "$ext" ]] && { _rt_external_note "$ext"; return 0; }
   [[ "$services" == *" realtime "* ]] && return 0
+  if _qg_absent realtime; then
+    cat >&2 <<'EOF'
+
+!! ================================================================
+!! REALTIME USED, REALTIME SLOT ABSENT: the app publishes to Mercure
+!! (code in backend/src uses Symfony\Component\Mercure) but .oliva-app
+!! says realtime=absent: there is no hub, the gateway answers 404 on
+!! /.well-known/mercure and the updates go nowhere.
+!!
+!! Fix: give the app its hub:  ./oliva slot realtime default
+!! or remove the Mercure publishing from backend/src. A hub outside
+!! this stack: GATEWAY_REALTIME_UPSTREAM and MERCURE_URL (this guard
+!! then lets it through).
+!! ================================================================
+
+EOF
+    return 1
+  fi
   cat >&2 <<'EOF'
 
 !! ================================================================

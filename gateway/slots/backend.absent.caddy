@@ -1,0 +1,8 @@
+# Oliva's file (gateway/slots/, imported by gateway/Caddyfile): the backend slot absent: its routes answer 404 as JSON, even if a stray backend container still runs.
+# The state comes from the compose files: compose/backend/base.yml sets OLIVA_GATEWAY_BACKEND=present while the slot is
+# loaded; the gateway's level files add the -external suffix when its knob (GATEWAY_BACKEND_UPSTREAM, STAGING_ in staging) is set.
+    @backend path /api /api/* /health
+    handle @backend {
+        header Content-Type "application/json"
+        respond `{"error":"no backend in this app","status":404}` 404
+    }

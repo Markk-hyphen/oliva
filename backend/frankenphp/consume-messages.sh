@@ -1,5 +1,5 @@
 #!/bin/sh
-# oliva-consume — the command of the `worker` service (compose.base.yml).
+# oliva-consume — the command of the `worker` service (compose/joints/backend+queue/base.yml).
 #
 # WORKER_CONSUME_ARGS (backend environment: .env.backend, tracked, the app's decision)
 # replaces every argument after `messenger:consume`. Empty or unset: consume every

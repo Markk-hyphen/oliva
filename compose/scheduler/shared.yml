@@ -1,0 +1,12 @@
+# Oliva's compose file: the scheduler slot (Oliva's default: supercronic, in the backend's image), shared level (shared infra: the shared and staging stacks).
+# Loaded while the scheduler slot is present (no `scheduler=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  scheduler:
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      app_network:
+      data_net:

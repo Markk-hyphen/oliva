@@ -16,7 +16,9 @@
 # ⚠ deploy.sh deletes *.md and docs/ of the checkout it runs in: it runs in a clone, never in ~/oliva.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset CI COMPOSE_PROFILES COMPOSE_FILE COMPOSE_PROJECT_NAME
 APP=stgsec
@@ -43,7 +45,7 @@ cleanup() {
   for n in $created_nets; do docker network rm "$n" >/dev/null 2>&1; done
   docker images --format '{{.Repository}}:{{.Tag}}' | grep -E "^$APP(-staging)?-" | xargs -r docker rmi -f >/dev/null 2>&1
 }
-trap cleanup EXIT
+trap 'r=$?; cleanup; oliva_test_src_check "$r"' EXIT
 
 git clone -q "$SRC" "$d"
 ( cd "$SRC" && git diff HEAD --binary ) | ( cd "$d" && git apply --whitespace=nowarn 2>/dev/null || true )

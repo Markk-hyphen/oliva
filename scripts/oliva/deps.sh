@@ -36,11 +36,22 @@ require_repo_root
 # (PHP): ok" (a green for a layer that never ran), `update` died on a missing FROM. The images (Trivy), the
 # frontend and the actions are every app's. Asked lazily: `due` (doctor, every session) needs no slot.
 php_backend() {
-  local st
-  st="$(oliva_slot backend)" || die "fix .oliva-app first: deps cannot tell whose backend this is."
-  [[ "$st" == default ]]
+  oliva_state backend >/dev/null || die "fix .oliva-app first: deps cannot tell whose backend this is."
+  slot_is_oliva_default backend
 }
-SKIP_PHP="SKIP (backend=custom: outside Oliva's net)"
+# The SKIP line names the state; computed where it is printed (php_backend may have run in a subshell). An absent
+# backend is not "outside Oliva's net": there is none (B4's wording in verify, B5 here).
+skip_php() {
+  if dep_absent backend; then echo "SKIP (backend absent)"
+  else echo "SKIP (backend=$(oliva_state backend): outside Oliva's net)"; fi
+}
+# dep_absent <slot> → 0 when the marker says the slot is absent (scaffolding B5): its images, runtimes and packages are
+# not scanned nor reported, and the SKIP says so. The reader's error counts as present (then a missing file is loud);
+# the commands that read slots check the marker first (deps_marker_ok), so it does not happen there.
+dep_absent() { local rc=0; slot_present "$1" || rc=$?; (( rc == 1 )); }
+deps_marker_ok() { oliva_state backend >/dev/null || die "fix .oliva-app first: deps cannot tell which slots this app has."; }
+# The slots with images or packages of their own that are absent here, for the SKIP line of the image layers.
+absent_image_slots() { local s out=(); for s in backend frontend database queue realtime; do dep_absent "$s" && out+=("$s"); done; echo "${out[*]}"; }
 
 DUE_DAYS="${OLIVA_DEPS_DUE_DAYS:-45}"
 AUDIT_DUE_DAYS="${OLIVA_AUDIT_DUE_DAYS:-7}"   # CVEs se mueven más rápido que el ciclo de frescura
@@ -143,11 +154,25 @@ dockerfile_external_refs() {
   done
 }
 
+# Scaffolding B5: the Dockerfiles of the present slots only (the gateway's always); an absent slot's directory is gone
+# with it and is not scanned. A present slot whose Dockerfile is missing or unreadable is said and returns 1, never a
+# shorter list: one awk over the four files used to stop at the first missing one, and `set -e` then ended the group
+# before the compose images, so Trivy scanned none of the slots present (measured: pgvector left out with the database
+# present, rc 0). Each file is read on its own. The compose files are those in the tree: an absent slot's are removed
+# with it, and the compose-layout guard is red while one is left.
 base_images() {
-  { dockerfile_external_refs backend/Dockerfile frontend/Dockerfile gateway/Dockerfile realtime/Dockerfile
-    grep -hoE 'image: *[a-z0-9./-]+:[A-Za-z0-9.${}_:-]+' compose.base.yml compose.prod.yml compose.staging.yml compose.shared-infra.yml compose/*/*.yml \
-      | sed -E 's/image: *//' | grep -v 'COMPOSE_PROJECT_NAME'; } \
-    | sed -E 's/\$\{POSTGRES_VERSION:-([0-9]+)\}/\1/' | sort -u
+  local rc=0 s f r refs="" files=(compose.base.yml)
+  for s in gateway backend frontend realtime; do
+    if [[ "$s" != gateway ]] && dep_absent "$s"; then continue; fi
+    f="$s/Dockerfile"
+    if [[ ! -f "$f" ]]; then warn "deps: $s is present but $f is missing: its base images cannot be listed"; rc=1; continue; fi
+    r="$(dockerfile_external_refs "$f")" || { warn "deps: could not read $f"; rc=1; continue; }
+    refs+="$r"$'\n'
+  done
+  mapfile -t -O 1 files < <(find compose -name '*.yml' -type f | LC_ALL=C sort)
+  r="$(grep -hoE 'image: *[a-z0-9./-]+:[A-Za-z0-9.${}_:-]+' "${files[@]}" | sed -E 's/image: *//' | grep -v 'COMPOSE_PROJECT_NAME' || true)"
+  printf '%s\n%s\n' "$refs" "$r" | sed -E 's/\$\{POSTGRES_VERSION:-([0-9]+)\}/\1/' | awk 'NF' | sort -u
+  return $rc
 }
 
 # The images of the services the app's layer adds (compose.app.yml), as production runs them (OD4-C, since
@@ -192,18 +217,27 @@ layer_scan_list() {
 
 report_images() {
   echo "## Imágenes base (actual → más nueva con la misma forma de tag)"
-  local img newest
+  local img newest list list_rc=0 abs
+  list="$(base_images)" || list_rc=1
+  abs="$(absent_image_slots)"; [[ -n "$abs" ]] && echo "   SKIP  absent: $abs (their images are not listed)"
   while read -r img; do
     [[ -z "$img" ]] && continue
     newest="$(hub_newer_tags "$img" || true)"
     if [[ -z "$newest" ]]; then echo "   $img → (sin datos)"
     elif [[ "$newest" == "${img##*:}" ]]; then echo "   ✓  $img (al día)"
     else echo "   ↑  $img → ${newest}"; fi
-  done < <(base_images)
-  local sc_cur sc_new
-  sc_cur="$(awk -F= '/SUPERCRONIC_VERSION=/ {print $2; exit}' backend/Dockerfile)"
-  sc_new="$(curl -fsS https://api.github.com/repos/aptible/supercronic/releases/latest 2>/dev/null | jq -r .tag_name || true)"
-  [[ -n "$sc_cur" ]] && echo "   $( [[ "$sc_cur" == "$sc_new" ]] && echo '✓ ' || echo '↑ ') supercronic $sc_cur → ${sc_new:-?}"
+  done <<< "$list"
+  (( list_rc )) && warn "the list above is incomplete (the reason is above)"
+  # supercronic lives in the default backend's image, scheduler present or not (OS18: the joints stay, inert).
+  local sc_cur="" sc_new
+  if slot_is_oliva_default backend; then
+    sc_cur="$(awk -F= '/SUPERCRONIC_VERSION=/ {print $2; exit}' backend/Dockerfile 2>/dev/null || true)"
+    [[ -n "$sc_cur" ]] || warn "could not read SUPERCRONIC_VERSION from backend/Dockerfile"
+  fi
+  if [[ -n "$sc_cur" ]]; then
+    sc_new="$(curl -fsS https://api.github.com/repos/aptible/supercronic/releases/latest 2>/dev/null | jq -r .tag_name || true)"
+    echo "   $( [[ "$sc_cur" == "$sc_new" ]] && echo '✓ ' || echo '↑ ') supercronic $sc_cur → ${sc_new:-?}"
+  fi
   echo
   echo "   Ojo: 'más nueva con la misma forma' puede ser un major (node 20→25) o no-LTS."
   echo "   Decidir con la tabla de EOL de abajo. FrankenPHP: tras subirlo, verify.sh [mercure] es obligatorio."
@@ -213,26 +247,40 @@ report_eol() {
   echo "## Ciclos de vida (EOL)"
   local php node pg rabbit sf
   # `|| true` on each: a parse that finds nothing must not end the report silently under set -e (it did,
-  # right after this header, in a custom app); what Oliva should have read and could not is said.
-  node="$(frontend_base_image | grep -oE ':[0-9]+' | tr -d ':' || true)"
-  pg="$(grep -oE '^POSTGRES_VERSION=[0-9]+' .env.example | cut -d= -f2 || true)"
-  rabbit="$(grep -hoE 'rabbitmq:[0-9]+' compose.base.yml | cut -d: -f2 | sed -n 1p || true)"
+  # right after this header, in a custom app); what Oliva should have read and could not is said. An absent slot's
+  # runtime is not reported (B5): its SKIP says so.
   if php_backend; then
     php="$(backend_base_image | grep -oE 'php[0-9]+\.[0-9]+' | sed -n 1p | sed 's/php//' || true)"
     sf="$(jq -r '.extra.symfony.require // empty' backend/composer.json 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' || true)"
     if [[ -n "$php" ]]; then eol_line php "$php"; else warn "EOL: could not read PHP's version from backend/Dockerfile's FROM"; fi
     if [[ -n "$sf" ]]; then eol_line symfony "$sf"; else warn "EOL: could not read extra.symfony.require from backend/composer.json"; fi
   else
-    echo "   php, symfony: $SKIP_PHP"
+    echo "   php, symfony: $(skip_php)"
   fi
-  [[ -n "$node" ]]   && eol_line nodejs "$node"
-  [[ -n "$pg" ]]     && eol_line postgresql "$pg"
-  [[ -n "$rabbit" ]] && eol_line rabbitmq "$rabbit"
+  if dep_absent frontend; then echo "   nodejs: SKIP (frontend absent)"
+  else
+    node="$(frontend_base_image 2>/dev/null | grep -oE ':[0-9]+' | tr -d ':' || true)"
+    if [[ -n "$node" ]]; then eol_line nodejs "$node"
+    elif slot_is_oliva_default frontend; then warn "EOL: could not read Node's version from frontend/Dockerfile's FROM"; fi
+  fi
+  if dep_absent database; then echo "   postgresql: SKIP (database absent)"
+  else
+    pg="$(grep -oE '^POSTGRES_VERSION=[0-9]+' .env.example | cut -d= -f2 || true)"
+    if [[ -n "$pg" ]]; then eol_line postgresql "$pg"; else warn "EOL: could not read POSTGRES_VERSION from .env.example"; fi
+  fi
+  # The last line of this function is an if, not `[[ … ]] && …`: with the value empty that returned 1 and ended
+  # `report` here under set -e (measured with the queue absent, B5).
+  if dep_absent queue; then echo "   rabbitmq: SKIP (queue absent)"
+  else
+    rabbit="$(grep -hoE 'rabbitmq:[0-9]+' compose/queue/base.yml 2>/dev/null | cut -d: -f2 | sed -n 1p || true)"
+    if [[ -n "$rabbit" ]]; then eol_line rabbitmq "$rabbit"; else warn "EOL: could not read RabbitMQ's version from compose/queue/base.yml"; fi
+  fi
+  return 0
 }
 
 report_composer() {
   echo "## Composer (dependencias directas desactualizadas)"
-  php_backend || { echo "   $SKIP_PHP"; return 0; }
+  php_backend || { echo "   $(skip_php)"; return 0; }
   run_composer outdated "$IGNORE_EXT" --direct --locked --format=json 2>/dev/null \
     | jq -r '.locked[]? | "   \(if ."latest-status"=="semver-safe-update" then "↑ " else "⇑ " end) \(.name) \(.version) → \(.latest)\(if ."latest-status"=="semver-safe-update" then "" else "  (fuera del rango: major/manual)" end)"' \
     || warn "composer outdated falló"
@@ -244,6 +292,7 @@ report_composer() {
 
 report_yarn() {
   echo "## Frontend (yarn)"
+  dep_absent frontend && { echo "   SKIP (frontend absent)"; return 0; }
   [[ -f frontend/yarn.lock ]] || { echo "   ⛔ no hay frontend/yarn.lock versionado: las builds no son reproducibles"; return; }
   docker run --rm -e HOME=/tmp -v "$PWD/frontend:/src:ro" "$(frontend_base_image)" sh -c '
     mkdir /tmp/w && cp /src/package.json /src/yarn.lock /tmp/w && cd /tmp/w &&
@@ -281,7 +330,11 @@ scan_images() {
     ignore_mount=(-v "$PWD/.trivyignore:/tmp/.trivyignore:ro")
     ignore_flag=(--ignorefile /tmp/.trivyignore)
   fi
-  local out status kind sock=() layer_rc=0 layer
+  local out status kind sock=() layer_rc=0 layer base base_rc=0 abs
+  # Captured, not read through `< <(…)`: a process substitution drops its exit status, and a base list that could
+  # not be built must make the scan red (B5).
+  base="$(base_images)" || base_rc=1
+  abs="$(absent_image_slots)"; [[ -n "$abs" ]] && echo "   SKIP  absent: $abs (their images are not scanned)"
   layer="$(layer_scan_list)" || layer_rc=1
   while IFS=$'\t' read -r kind img; do
     [[ -z "$img" ]] && continue
@@ -307,7 +360,8 @@ scan_images() {
         "$(printf '%s\n' "$out" | grep -oE '(CVE-[0-9]+-[0-9]+|GHSA(-[a-z0-9]{4}){3})' | sort -u | tr '\n' ' ')" \
         >> "$AUDIT_IMG_RECORD"
     fi
-  done < <(base_images | sed 's/^/base\t/'; [[ -n "$layer" ]] && printf '%s\n' "$layer")
+  done < <([[ -n "$base" ]] && sed 's/^/base\t/' <<< "$base"; [[ -n "$layer" ]] && printf '%s\n' "$layer")
+  (( base_rc )) && { rc=1; warn "the base images above are not all of this app's (the reason is above)"; }
   (( layer_rc )) && rc=1
   return $rc
 }
@@ -415,7 +469,7 @@ check_frankenphp_runtime() {
 
 report_runtime() {
   echo "## Runtime PHP / FrankenPHP (compilados del source — invisibles a Trivy)"
-  php_backend || { echo "   $SKIP_PHP"; return 0; }
+  php_backend || { echo "   $(skip_php)"; return 0; }
   check_runtime || true   # en el reporte es informativo; el exit code lo maneja `audit`
 }
 
@@ -438,8 +492,9 @@ cmd_report() {
 # Siempre deja la fecha en AUDIT_STATE (lo que mira `due`): el estado es "cuándo corriste
 # audit", no "quedó limpio" — los CVEs encontrados ya los viste en la salida.
 cmd_audit() {
-  local rc=0 tmp composer_rc=0 yarn_rc=0 images_rc=0 runtime_rc=0 php=1
+  local rc=0 tmp composer_rc=0 yarn_rc=0 images_rc=0 runtime_rc=0 php=1 fe=1
   php_backend || php=0
+  dep_absent frontend && fe=0
   tmp="$(mktemp -d)"
   echo "# Audit de seguridad — $(basename "$PWD") (Oliva $(local_oliva_version)) — $(date +%F)"
   echo
@@ -447,11 +502,15 @@ cmd_audit() {
   if (( php )); then
     run_composer audit --locked 2>&1 | tee "$tmp/composer" || { composer_rc=1; warn "composer audit reporta CVEs"; }
   else
-    echo "   $SKIP_PHP"
+    echo "   $(skip_php)"
   fi
   echo
   echo "## Frontend (yarn audit)"
-  run_yarn audit 2>&1 | tee "$tmp/yarn" || { yarn_rc=1; warn "yarn audit reporta CVEs"; }
+  if (( fe )); then
+    run_yarn audit 2>&1 | tee "$tmp/yarn" || { yarn_rc=1; warn "yarn audit reporta CVEs"; }
+  else
+    echo "   SKIP (frontend absent)"
+  fi
   echo
   echo "## Imágenes base (Trivy ${TRIVY_VERSION}, HIGH/CRITICAL con fix)"
   AUDIT_IMG_RECORD="$tmp/images" scan_images || { images_rc=1; warn "Trivy reporta CVEs en imágenes base"; }
@@ -460,12 +519,12 @@ cmd_audit() {
   if (( php )); then
     check_runtime || { runtime_rc=1; warn "runtime: PHP está atrás en su rama (ver arriba)"; }
   else
-    echo "   $SKIP_PHP"
+    echo "   $(skip_php)"
   fi
   rc=$(( composer_rc | yarn_rc | images_rc | runtime_rc ))
 
   echo
-  audit_summary "$tmp" "$composer_rc" "$yarn_rc" "$runtime_rc" "$php"
+  audit_summary "$tmp" "$composer_rc" "$yarn_rc" "$runtime_rc" "$php" "$fe"
 
   mkdir -p "$(dirname "$AUDIT_STATE")"
   date +%F > "$AUDIT_STATE"
@@ -484,7 +543,7 @@ cmd_audit() {
 # in this checkout, and the next command. The ids of each run are kept in
 # .oliva/audit-findings (gitignored, like audit-state) so the next one can tell what moved.
 audit_summary() {
-  local tmp="$1" composer_rc="$2" yarn_rc="$3" runtime_rc="$4" php="${5:-1}"
+  local tmp="$1" composer_rc="$2" yarn_rc="$3" runtime_rc="$4" php="${5:-1}" fe="${6:-1}"
   local prev="${AUDIT_STATE%/*}/audit-findings" cur="$1/findings" first=0 n img high crit ids
   [[ -f "$prev" ]] || first=1
   : > "$cur"
@@ -504,7 +563,7 @@ audit_summary() {
   mapfile -t ids < <(grep -oE 'PKSA(-[a-z0-9]{4}){3}' "$tmp/composer" 2>/dev/null | sort -u)
   record composer "${ids[@]}"
   if (( ! php )); then
-    row "composer" "$SKIP_PHP" "" ""
+    row "composer" "$(skip_php)" "" ""
   elif (( ${#ids[@]} )); then
     row "composer" "${#ids[@]} advisories" "$(new_in composer)" "scripts/oliva/deps.sh update (what remains needs a constraint change)"
   elif (( composer_rc )); then
@@ -516,7 +575,9 @@ audit_summary() {
   # `|| true`: with no such line (yarn audit failed, no network) grep's 1 under pipefail ended the summary
   # here silently, before the images, the runtime and the saved state (P2, found by tests/deps-slot.sh).
   n="$(grep -oE '^[0-9]+ vulnerabilities found' "$tmp/yarn" 2>/dev/null | awk '!f {print $1; f = 1}' || true)"
-  if [[ -z "$n" ]]; then
+  if (( ! fe )); then
+    row "yarn" "SKIP (frontend absent)" "" ""
+  elif [[ -z "$n" ]]; then
     row "yarn" "$( (( yarn_rc )) && echo 'failed, see above' || echo '0')" "" ""
   else
     row "yarn" "$n" "" "$( (( n > 0 )) && echo 'scripts/oliva/deps.sh update')"
@@ -535,7 +596,7 @@ audit_summary() {
   fi
 
   if (( ! php )); then
-    row "runtime (PHP)" "$SKIP_PHP" "" ""
+    row "runtime (PHP)" "$(skip_php)" "" ""
   else
     if (( runtime_rc )); then row "runtime (PHP)" "behind its branch" "" "bump the FROM in backend/Dockerfile"
     elif (( RUNTIME_UNCHECKED )); then row "runtime (PHP)" "not checked, see above" "?" "the reason is the warning above"
@@ -556,8 +617,9 @@ cmd_scan_images() {
 # ── update ─────────────────────────────────────────────────────────────────────
 cmd_update() {
   require_clean_tree
-  local branch before after php=1 summary="" files=()
+  local branch before after php=1 fe=1 summary="" files=()
   php_backend || php=0
+  dep_absent frontend && fe=0
   (( php )) && require_bounded_constraints
   branch="chore/deps-$(date +%F)"
   git switch -c "$branch"
@@ -567,10 +629,14 @@ cmd_update() {
     info "composer update (dentro de los rangos de composer.json)"
     run_composer update "$IGNORE_EXT" --no-install --no-scripts --with-all-dependencies
   else
-    info "composer: $SKIP_PHP"
+    info "composer: $(skip_php)"
   fi
-  info "yarn upgrade (dentro de los rangos de package.json)"
-  run_yarn upgrade
+  if (( fe )); then
+    info "yarn upgrade (dentro de los rangos de package.json)"
+    run_yarn upgrade
+  else
+    info "yarn: SKIP (frontend absent)"
+  fi
 
   if git diff --quiet; then
     info "nada para actualizar dentro de los rangos. Volviendo a la rama anterior."
@@ -599,15 +665,15 @@ cmd_update() {
 
   # Only what exists: in a custom app `git add backend/composer.json` failed after verify, under set -e.
   (( php )) && files+=(backend/composer.json backend/composer.lock)
-  files+=(frontend/package.json frontend/yarn.lock)
+  (( fe )) && files+=(frontend/package.json frontend/yarn.lock)
   git add -- "${files[@]}"
   git commit -q -F - <<EOF
 chore(deps): update dependencies within constraints ($(date +%F))
 
 Composer packages changed:
-$( (( php )) && echo "${summary:-- (sin cambios en composer.lock)}" || echo "- $SKIP_PHP" )
+$( (( php )) && echo "${summary:-- (sin cambios en composer.lock)}" || echo "- $(skip_php)" )
 
-Frontend: yarn upgrade within package.json ranges (see yarn.lock diff).
+Frontend: $( (( fe )) && echo "yarn upgrade within package.json ranges (see yarn.lock diff)." || echo "SKIP (frontend absent).")
 Verified with scripts/oliva/verify.sh.
 EOF
   prune_build_leftovers
@@ -620,10 +686,10 @@ EOF
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   case "${1:-}" in
     due)         cmd_due ;;
-    report)      cmd_report ;;
-    update)      cmd_update ;;
-    audit)       cmd_audit ;;
-    scan-images) cmd_scan_images ;;
+    report)      deps_marker_ok; cmd_report ;;
+    update)      deps_marker_ok; cmd_update ;;
+    audit)       deps_marker_ok; cmd_audit ;;
+    scan-images) deps_marker_ok; cmd_scan_images ;;
     *) sed -n '3,18p' "$0"; exit 1 ;;
   esac
 fi

@@ -1,15 +1,12 @@
-# Dev setup of the backend slot: the five services that run the backend image (migrate, worker, realtime-relay,
-# scheduler, backend). Oliva's default is Symfony on FrankenPHP; in an app with its own backend
-# (`backend=custom`) this file is the app's, written by `./oliva init` from its template.
-#
-# Loaded in dev only, through compose.yaml (a bare `docker compose`) or the helper
-# (scripts/lib/compose-files.sh). A slot's file touches only its own services: slots meet through
-# a contract or a knob in .env, never by editing each other's file (tests/compose-layout.sh).
-# Image names: `<project>-<service>:<stack>`; the project name keeps them unique per app.
-# Host ports come from variables with the usual defaults: a second Oliva app on the same machine
-# sets other values in ITS .env (block "Dev host ports" of .env.example).
+# Oliva's compose file: the backend slot (Oliva's default: Symfony on FrankenPHP), dev level (development: a bare `docker compose`, through compose.state.yml).
+# Loaded while the backend slot is present (no `backend=absent` in .oliva-app).
+# Under backend=custom this file is the app's (scripts/oliva/slot-paths.txt), and Oliva never writes it.
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+# Image names: `<project>-<service>:<stack>`; the project name keeps them unique per app. Host ports come
+# from variables with the usual defaults: a second Oliva app on the same machine sets other values in ITS .env
+# (block "Dev host ports" of .env.example).
 services:
-  # The one-shot migrate (compose.base.yml). Dev image, the host's user (a migration it
+  # The one-shot migrate (compose/backend/base.yml). Dev image, the host's user (a migration it
   # writes stays yours) and the backend's bind mounts: a migration you just generated is
   # applied by the next `docker compose up -d`, with no rebuild. A migration can use app
   # classes, hence src and config too.
@@ -42,44 +39,6 @@ services:
         bind: { create_host_path: false }
     environment:
       APP_ENV: dev
-
-  # El servicio vive en compose.base.yml (profile, comando, depends_on, healthcheck);
-  # acá solo lo de dev. Un consumidor no recarga código: tras editar un handler,
-  # `docker compose restart worker`.
-  worker:
-    image: ${COMPOSE_PROJECT_NAME}-backend:dev
-    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"   # ver backend: usuario del host en dev
-    build:
-      target: dev
-    volumes:
-      - type: bind
-        source: ./backend/.env
-        target: /app/.env
-        read_only: true
-        bind: { create_host_path: false }
-      - type: bind
-        source: ./backend/src
-        target: /app/src
-        bind: { create_host_path: false }
-      - type: bind
-        source: ./backend/config
-        target: /app/config
-        bind: { create_host_path: false }
-      - type: bind
-        source: ./backend/var
-        target: /app/var
-        bind: { create_host_path: false }
-      # The JWT key pair (./oliva env init), over the config mount: same place as prod.
-      - type: bind
-        source: ./secrets/jwt
-        target: /app/config/jwt
-        read_only: true
-        bind: { create_host_path: false }
-    environment:
-      APP_ENV: dev
-      # = -vv sin tocar el comando: loguea cada mensaje consumido.
-      SHELL_VERBOSITY: 2
-    tty: true
 
   # Relay en dev: imagen del backend, usuario del host y bind-mounts como el worker. Un
   # consumidor no recarga código: tras editar un handler, `docker compose restart realtime-relay`.
@@ -116,55 +75,6 @@ services:
       APP_ENV: dev
       SHELL_VERBOSITY: 2
     tty: true
-
-  scheduler:
-    image: ${COMPOSE_PROJECT_NAME}-backend:dev
-    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"   # ver backend: usuario del host en dev
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      target: dev
-    command: ["supercronic", "/etc/supercronic/crontab"]
-    restart: unless-stopped
-    env_file:
-      - .env
-      - .env.backend
-    depends_on:
-      database:
-        condition: service_healthy
-    volumes:
-      - type: bind
-        source: ./backend/.env
-        target: /app/.env
-        read_only: true
-        bind: { create_host_path: false }
-      - type: bind
-        source: ./backend/src
-        target: /app/src
-        bind: { create_host_path: false }
-      - type: bind
-        source: ./backend/config
-        target: /app/config
-        bind: { create_host_path: false }
-      - type: bind
-        source: ./backend/var
-        target: /app/var
-        bind: { create_host_path: false }
-      # The JWT key pair (./oliva env init), over the config mount: same place as prod.
-      - type: bind
-        source: ./secrets/jwt
-        target: /app/config/jwt
-        read_only: true
-        bind: { create_host_path: false }
-      - type: bind
-        source: ./backend/scheduler/crontab
-        target: /etc/supercronic/crontab
-        read_only: true
-        bind: { create_host_path: false }
-    environment:
-      APP_ENV: dev
-    networks:
-      - app_network
 
   backend:
     image: ${COMPOSE_PROJECT_NAME}-backend:dev

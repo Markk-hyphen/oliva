@@ -30,7 +30,9 @@
 #   tests/adopt-layout.sh [workdir]      about 8 minutes, no image built. Oliva's own test (a project path).
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"; WORK="$(cd "$WORK" && pwd)"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME OLIVA_STACK
 FAILS=0
@@ -127,13 +129,14 @@ check "rc 0 (output: $a.adopt)" '[[ $rc == 0 ]]'
 check "no docker-compose*.yml left" '! ls "$a"/docker-compose*.yml >/dev/null 2>&1'
 # Changes to Oliva's services come from the resolved config: the ports item in its long form (published: "5439").
 check "compose.override.yml holds the three edits" 'grep -q "MAILER_DSN: smtp://mail:1025" "$a/compose.override.yml" && grep -q "published: \"5439\"" "$a/compose.override.yml" && grep -q "^  mail:" "$a/compose.override.yml"'
-check ".oliva-app records the layout" 'grep -qx "compose_layout=1.14.0" "$a/.oliva-app"'
+check ".oliva-app records the layout" 'grep -qx "compose_layout=1.15.0" "$a/.oliva-app"'
 check "the guard is green" '( cd "$a" && bash scripts/lib/compose-layout.sh 2>/dev/null )'
-check "one commit, named" '[[ "$(git -C "$a" log -1 --format=%s)" == "init: adopt the 1.14.0 compose layout (Adopt App)" && -z "$(git -C "$a" status --porcelain)" ]]'
+check "one commit, named" '[[ "$(git -C "$a" log -1 --format=%s)" == "init: adopt the 1.15.0 compose layout (Adopt App)" && -z "$(git -C "$a" status --porcelain)" ]]'
 # The expected result, written by hand on the same crossed app: what an app would write following the guide.
 exp="$(copy "$pre_adopt" a1-exp)"
 ( cd "$exp" && in_work && git rm -q docker-compose*.yml 2>/dev/null
-  printf 'services:%s\n  worker:\n    environment:\n      MAILER_DSN: smtp://mail:1025\n  database:\n    ports:\n      - "127.0.0.1:5439:5432"\n' "$MAIL" > compose.override.yml )
+  printf 'services:%s\n  worker:\n    environment:\n      MAILER_DSN: smtp://mail:1025\n  database:\n    ports:\n      - "127.0.0.1:5439:5432"\n' "$MAIL" > compose.override.yml
+  bash -c "source scripts/lib/compose-files.sh && oliva_render_state" )   # since 1.15.0 an app renders its dev list
 check "the dev config equals the hand-written expected one, values included" '[[ -n "$(devcfg "$a")" && "$(devcfg "$a")" == "$(devcfg "$exp")" ]]'
 sed -i '/5439/d' "$exp/compose.override.yml"
 check "💥 control: the expected file with one edit less differs" '[[ "$(devcfg "$a")" != "$(devcfg "$exp")" ]]'
@@ -199,13 +202,14 @@ echo "── A5 apps born on 1.14.0"
 for kind in default custom; do
   d="$(born_or_die "a5-$kind" v1.14.0 "$kind")" || exit 1
   adopt "$d"; rc=$?
-  check "$kind: marker, guard green, nothing to adopt" 'grep -qx "compose_layout=1.14.0" "$d/.oliva-app" && ( cd "$d" && bash scripts/lib/compose-layout.sh 2>/dev/null ) && [[ $rc == 0 ]] && grep -q "nothing to adopt" "$d.adopt"'
+  check "$kind: marker, guard green, nothing to adopt" 'grep -qx "compose_layout=1.15.0" "$d/.oliva-app" && ( cd "$d" && bash scripts/lib/compose-layout.sh 2>/dev/null ) && [[ $rc == 0 ]] && grep -q "nothing to adopt" "$d.adopt"'
 done
 
 echo "── A6 a custom app born at 1.13.2 crosses"
 d="$(born_or_die a6 v1.13.2 custom)" || exit 1
 cross "$d" || exit 1; adopt "$d"; rc=$?
 check "adopted, its compose/backend/dev.yml written, guard green" '[[ $rc == 0 && -f "$d/compose/backend/dev.yml" ]] && grep -q "compose/backend/dev.yml" "$d.adopt" && ( cd "$d" && bash scripts/lib/compose-layout.sh 2>/dev/null )'
+check "split like a birth (R24): worker in dev.queue.yml, scheduler in dev.scheduler.yml, neither in dev.yml" 'grep -q "^  worker:" "$d/compose/backend/dev.queue.yml" && grep -q "^  scheduler:" "$d/compose/backend/dev.scheduler.yml" && ! grep -qE "^  (worker|scheduler):" "$d/compose/backend/dev.yml" && [[ ! -e "$d/compose/backend/dev.scheduler+database.yml" ]]'
 
 echo "── A7 the guard, finding by finding"
 g="$(copy "$a" a7)"
@@ -215,11 +219,11 @@ G=(
 "an old file back after the adoption: no circular advice|touch docker-compose.override.yml|rm docker-compose.override.yml|back after this app adopted the new one"
 "an old file before the adoption: init --adopt named|touch docker-compose.override.yml; sed -i '/^compose_layout=/d' .oliva-app|rm docker-compose.override.yml; git checkout -q -- .oliva-app|./oliva init --adopt carries what was yours in it"
 "another old file|touch docker-compose.prod.yml|rm docker-compose.prod.yml|docker-compose.prod.yml is a file of the layout before 1.14.0"
-"the marker missing|sed -i '/^compose_layout=/d' .oliva-app|git checkout -q -- .oliva-app|does not record the 1.14.0 compose layout"
+"the marker missing|sed -i '/^compose_layout=/d' .oliva-app|git checkout -q -- .oliva-app|does not record the 1.15.0 compose layout"
 "no .oliva-app|mv .oliva-app .oa|mv .oa .oliva-app|this app was never adopted"
 "compose.app.yml missing|mv compose.app.yml ca|mv ca compose.app.yml|compose.app.yml is missing"
 "compose/backend/dev.yml missing|mv compose/backend/dev.yml bd|mv bd compose/backend/dev.yml|compose/backend/dev.yml is missing"
-"an Oliva file edited|echo '# mine' >> compose.prod.yml|git checkout -q -- compose.prod.yml|compose.prod.yml differs from Oliva 1.14.0"
+"an Oliva file edited|echo '# mine' >> compose/backend/prod.yml|git checkout -q -- compose/backend/prod.yml|compose/backend/prod.yml differs from Oliva 1.14.0"
 "COMPOSE_FILE in .env|echo 'export COMPOSE_FILE=x.yml' >> .env|sed -i '/COMPOSE_FILE/d' .env|.env sets COMPOSE_FILE"
 )
 check "green before" 'green'
@@ -238,7 +242,7 @@ check "💥 custom: the same edit in compose/gateway/dev.yml, red" '( cd "$c" &&
 
 echo "── A8 where the guard speaks"
 r="$(copy "$a" a8-red)"; touch "$r/docker-compose.override.yml"
-only_layout="$(grep -oE '^(step|step_default) +[a-z-]+' "$r/scripts/oliva/verify.sh" | awk '$2 != "compose-layout" { printf "%s ", $2 }')ci-build conformance mercure"
+only_layout="$(grep -oE '^(step|step_default) +[a-z-]+|^step_present +[a-z]+ +[a-z-]+' "$r/scripts/oliva/verify.sh" | awk '$NF != "compose-layout" { printf "%s ", $NF }')ci-build conformance mercure"
 out="$( cd "$r" && OLIVA_VERIFY_SKIP="$only_layout" scripts/oliva/verify.sh 2>&1 )"; rc=$?
 check "verify on a red app: step compose-layout FAILs, naming the file, rc 1" '[[ $rc == 1 ]] && grep -q "FAIL  compose-layout" <<< "$out" && grep -q "docker-compose.override.yml is a file of the layout" <<< "$out"'
 out="$( cd "$a" && OLIVA_VERIFY_SKIP="$only_layout" scripts/oliva/verify.sh 2>&1 )"; rc=$?
@@ -246,7 +250,7 @@ check "verify on the adopted app: PASS  compose-layout, rc 0" '[[ $rc == 0 ]] &&
 out="$( cd "$r" && ./oliva doctor 2>&1 )"
 check "doctor: its section names the finding" 'sed -n "/── compose layout ──/,/── /p" <<< "$out" | grep -q "!! docker-compose.override.yml is a file of the layout"'
 out="$( cd "$a" && ./oliva doctor 2>&1 )"
-check "doctor on the adopted app: on the layout" 'sed -n "/── compose layout ──/,/── /p" <<< "$out" | grep -q "on the 1.14.0 compose layout"'
+check "doctor on the adopted app: on the layout" 'sed -n "/── compose layout ──/,/── /p" <<< "$out" | grep -q "on the 1.15.0 compose layout"'
 for s in deploy.sh deploy-staging.sh; do
   out="$( cd "$r" && in_work && SKIP_PULL=1 timeout 300 "scripts/$s" 2>&1 )"; rc=$?
   check "$s on a red app: aborted at the compose layout, before the env check" '[[ $rc != 0 ]] && grep -q ">> compose layout" <<< "$out" && grep -q "DEPLOY ABORTED" <<< "$out" && ! grep -q ">> env check" <<< "$out"'
@@ -258,7 +262,7 @@ d="$(copy "$BASE" a9)"
   scripts/oliva/sync.sh start > "$d.sync.log" 2>&1 )
 # git pairs the old override with a new file or not (N8): the label lands on one or the other.
 check "the conflict from the old override: labelled [LAYOUT], init --adopt named" 'grep -qE "\[LAYOUT\] (docker-compose.override.yml|compose/[a-z]+/dev.yml)" "$d.sync.log" && grep -q "after the merge commit, ./oliva init --adopt" "$d.sync.log"'
-check "the closing line names init --adopt, before verify" 'grep -q "this merge brings the 1.14.0 compose layout: once the merge is committed, here, before verify: ./oliva init --adopt" "$d.sync.log"'
+check "the closing line names init --adopt, before verify" 'grep -q "this merge brings the 1.15.0 compose layout: once the merge is committed, here, before verify: ./oliva init --adopt" "$d.sync.log"'
 
 echo "── A10 compose.app.yml is the app's: a later sync keeps it"
 d="$(copy "$a" a10)"

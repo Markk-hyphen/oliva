@@ -9,7 +9,9 @@
 # Exit 0 every assertion held, 1 otherwise. Oliva's own test: a project path, never in an app.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 FAILS=0
 ok()  { echo "   PASS  $*"; }
@@ -26,7 +28,7 @@ check "CONFORMANT (rc $rc)" '(( rc == 0 ))'
 check "D1 PASS: gateway trusted, public forgery dropped" 'dline "$WORK/p1.log" D1 | grep -q "^   PASS"'
 check "D2 PASS: the 5 s request completed across SIGTERM" 'dline "$WORK/p1.log" D2 | grep -q "^   PASS"'
 check "no D1x/D2x warning on the default" '! grep -qE " D[12]x " "$WORK/p1.log"'
-PROD="$(docker compose -f compose.base.yml -f compose.prod.yml -f compose.app.yml config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
+PROD="$(docker compose $(./oliva compose-files prod) config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
 STG="oliva-conformance-backend:staging"
 check "the verdict state carries D1=PASS and D2=PASS" 'grep -qx "D1=PASS" .oliva/conformance-state && grep -qx "D2=PASS" .oliva/conformance-state'
 

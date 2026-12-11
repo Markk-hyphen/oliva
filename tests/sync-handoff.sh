@@ -10,7 +10,9 @@
 # Needs the tag v1.14.1. No docker. Exit 0 every assertion held, 1 otherwise. Oliva's own test.
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 mkdir -p "$WORK"; WORK="$(cd "$WORK" && pwd -P)"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 # The hand-off's temporary directories land here, so "nothing left behind" is checkable.
@@ -31,9 +33,10 @@ git clone -q "$SRC" "$UP" || exit 1
   && git tag t1142 ) || { echo "could not build the test upstream"; exit 1; }
 
 # The trace a synthetic engine writes as soon as it runs: who it is, where it reads data from, and what it
-# read (the app's tree carries OLDTREE/bogus markers in these files; the destination's do not).
+# read (the app's tree carries OLDTREE/bogus markers in these files; the destination's do not). The bogus
+# marker is a path under a slot Oliva knows: an unknown slot is refused by the reader (scaffolding A1).
 # shellcheck disable=SC2016
-TRACE_LINE='[[ -n "${OLIVA_TEST_TRACE:-}" ]] \&\& echo "engine=SYNTH data=$OLIVA_DATA_ROOT handed=${OLIVA_SYNC_HANDED_OFF:-} services=$OLIVA_BACKEND_IMAGE_SERVICES slots=$(oliva_slot_names | tr "\\n" ,)" >> "$OLIVA_TEST_TRACE"'
+TRACE_LINE='[[ -n "${OLIVA_TEST_TRACE:-}" ]] \&\& echo "engine=SYNTH data=$OLIVA_DATA_ROOT handed=${OLIVA_SYNC_HANDED_OFF:-} services=$OLIVA_BACKEND_IMAGE_SERVICES slots=$(oliva_slot_names | tr "\\n" ,) paths=$(awk "{ print \\$2 }" "$(oliva_data_file "$OLIVA_SLOT_PATHS")" | tr "\\n" ,)" >> "$OLIVA_TEST_TRACE"'
 # variant <branch> <version> <extra shell>: a synthetic upstream from t1142 with the trace and <extra>.
 variant() {
   ( cd "$UP" && git checkout -q -B "$1" t1142 \
@@ -58,7 +61,7 @@ born() {
     git checkout -q -B release t1142 && git branch -qD main 2>/dev/null
     ./oliva init "$1" >/dev/null 2>&1 || { echo "init failed" >&2; exit 1; }
     sed -i 's/^backend .*/& OLDTREE/' scripts/oliva/slot-services.txt
-    echo 'bogus bogus/' >> scripts/oliva/slot-paths.txt
+    echo 'backend bogus/' >> scripts/oliva/slot-paths.txt   # a slot Oliva knows, a path the destination lacks
     eval "${2:-true}"
     git add -A && git commit -qm "test setup" ) >&2 || return 1
   echo "$dir"
@@ -89,7 +92,7 @@ check "💥 no trace: the app's own engine merged" '! traced 1.14.3 && finished 
 echo "── H2 N1: the destination's engine reads the destination's data, not the app's tree"
 d="$(born h2)"; sync_to "$d"; cp "$TRACE" "$d.trace"
 check "slot-services read from the destination (no OLDTREE)" 'traced 1.14.3 && ! grep -q OLDTREE "$TRACE"'
-check "slot-paths read from the destination (no bogus slot)" 'traced 1.14.3 && ! grep -q "bogus" "$TRACE"'
+check "slot-paths read from the destination (no bogus path)" 'traced 1.14.3 && ! grep -q "bogus" "$TRACE"'
 d="$(born h2x)"; sync_to "$d" oliva-upstream/nodata
 check "💥 an engine reading the cwd's data sees the app's tree (OLDTREE and bogus)" 'traced 1.14.3 && grep -q OLDTREE "$TRACE" && grep -q bogus "$TRACE"'
 # That broken engine also leaves its directory behind (the cleanup trusts OLIVA_DATA_ROOT, which this variant
@@ -153,6 +156,25 @@ for sig in INT TERM; do
   d="$(born "h5b$sig")"; interrupt "$d" "$sig" merge handed
   check "SIG$sig while merging (destination's engine): stopped, no temp dir" '[[ "$(rc "$d")" =~ ^(130|143)$ ]] && traced 1.14.3 && no_tmp_left'
 done
+
+echo "── X48 a ref this app does not have stops the sync, it never reads as \"nothing to bring\""
+# v8.8.8 is tagged upstream after the app was born (its clone would bring it). The sync fetches
+# `oliva-upstream release`, an explicit refspec with no destination: git follows no tag on it (measured,
+# git 2.43, OM11), so a version tag is never brought by the sync itself.
+d="$(born x48a)"; git -C "$UP" tag v8.8.8 release; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" v8.8.8
+check "control: the tag is upstream and not here" 'git -C "$UP" rev-parse -q --verify v8.8.8 >/dev/null && ! git -C "$d" rev-parse -q --verify v8.8.8 >/dev/null'
+cp "$d.sync.log" "$d.sync.first.log"
+check "💥 an upstream tag never fetched here: red (rc $(rc "$d"))" '[[ "$(rc "$d")" != 0 ]]'
+check "it names the one fetch that brings it" 'grep -qF "git fetch oliva-upstream tag v8.8.8 --no-tags" "$d.sync.log"'
+check "it never says \"nada para traer\"" '! grep -q "nada para traer" "$d.sync.log"'
+check "and the tag is still not here (the sync fetched release only)" '! git -C "$d" rev-parse -q --verify v8.8.8 >/dev/null'
+check "nothing changed: same HEAD, no sync branch, no temp dir" '[[ "$(git -C "$d" rev-parse HEAD)" == "$pre" && -z "$(git -C "$d" branch --list "chore/*")" ]] && no_tmp_left'
+( cd "$d" && git fetch -q oliva-upstream tag v8.8.8 --no-tags ); sync_to "$d" v8.8.8
+check "after the named fetch the same command syncs (rc 0, last step printed)" 'finished "$d"'
+d="$(born x48b)"; pre="$(git -C "$d" rev-parse HEAD)"; sync_to "$d" oliva-upstream/relase
+check "💥 a typo in the ref: red, named as not a commit, nothing changed" '[[ "$(rc "$d")" != 0 ]] && grep -q "is not a commit in this repository" "$d.sync.log" && [[ "$(git -C "$d" rev-parse HEAD)" == "$pre" && -z "$(git -C "$d" branch --list "chore/*")" ]]'
+d="$(born x48c)"; sync_to "$d" "$(git -C "$d" rev-parse HEAD)"
+check "control: a ref already merged still says \"nada para traer\", rc 0" '[[ "$(rc "$d")" == 0 ]] && grep -q "nada para traer" "$d.sync.log"'
 
 echo "── N3 the frozen part stays small"
 n="$(awk '/^sync_handoff\(\) \{/{f=1} f{n++} f&&/^\}/{print n; exit}' "$SRC/scripts/oliva/sync.sh")"

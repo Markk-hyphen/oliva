@@ -15,7 +15,9 @@
 #   tests/slot-ownership.sh [workdir]      about 2 minutes, no image built
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${1:-$(mktemp -d)}"; mkdir -p "$WORK"
+source "$SRC/tests/lib/workdir.sh"
+WORK="$(oliva_test_workdir "${1:-}")" || exit 2   # new or empty, outside a git tree (X47)
+oliva_test_guard_src "$SRC"                          # red if this test changes the checkout it runs from
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME OLIVA_STACK
 FAILS=0
@@ -59,6 +61,10 @@ drift_of() { sed -n "/── Drift/,/^$/p" "$1.sync.log"; }
 # The dev config, the x- extension fields dropped (YAML anchors, not applied to any service by themselves).
 devcfg() { ( cd "$1" && docker compose -p slotapp --profile '*' config 2>/dev/null ) | sed "s#$1#<root>#g" \
   | awk '/^x-[a-z-]+:/ { s = 1; next } s && /^[^ ]/ { s = 0 } !s'; }
+# The same, to compare with an older Oliva: JSON, B2's gateway additions (the slot states, dev's bind of
+# gateway/slots) left out (tests/compose-slots.sh asserts them), the x- fields dropped.
+cmpcfg() { ( cd "$1" && docker compose -p slotapp --profile '*' config --format json 2>/dev/null ) | sed "s#$1#<root>#g" \
+  | python3 "$SRC/tests/lib/canon-b2.py" --drop-x; }
 
 BE="migrate backend worker realtime-relay scheduler"
 backend_mounts() {   # services among the five with a bind of backend/ in the dev config
@@ -70,14 +76,14 @@ echo "── O1 a born app resolves the same dev config as at 1.13.2"
 for kind in default custom; do
   o="$(born_or_die "o1old$kind" v1.13.2 "$kind")" || exit 1; n="$(born_or_die "o1new$kind" oliva-wt "$kind")" || exit 1
   cp "$o/.env" "$n/.env"   # the same generated secrets on both sides: a value compared, never printed
-  oc="$(devcfg "$o")"; nc="$(devcfg "$n")"
-  check "$kind: both resolve (${#oc} and ${#nc} bytes)" '[[ -n "$oc" && -n "$nc" ]]'
-  check "$kind: the same dev config as 1.13.2, values included" '[[ "$oc" == "$nc" ]]'
+  oc="$(devcfg "$o")"; nc="$(devcfg "$n")"; ocj="$(cmpcfg "$o")"; ncj="$(cmpcfg "$n")"
+  check "$kind: both resolve (${#oc} and ${#nc} bytes)" '[[ -n "$oc" && -n "$nc" && -n "$ocj" && -n "$ncj" ]]'
+  check "$kind: the same dev config as 1.13.2, values included (B2's gateway states aside)" '[[ "$ocj" == "$ncj" ]]'
   [[ "$kind" == default ]] && check "default: the five services mount backend/ (control: the next check can fail)" '[[ "$(tr " " "\n" <<< "$(backend_mounts "$nc")" | sort | xargs)" == "$(tr " " "\n" <<< "$BE" | sort | xargs)" ]]'
   [[ "$kind" == custom ]] && check "custom: no mount of backend/ on the five services" '[[ -z "$(backend_mounts "$nc")" ]]'
 done
 cp "$WORK/o1newdefault/compose/backend/dev.yml" "$WORK/o1newcustom/compose/backend/dev.yml"
-check "💥 the default's backend dev file in a custom app: its config is not 1.13.2's, PHP mounts back" '[[ "$(devcfg "$WORK/o1newcustom")" != "$oc" && -n "$(backend_mounts "$(devcfg "$WORK/o1newcustom")")" ]]'
+check "💥 the default's backend dev file in a custom app: its config is not 1.13.2's, PHP mounts back" '[[ "$(cmpcfg "$WORK/o1newcustom")" != "$ocj" && -n "$(backend_mounts "$(devcfg "$WORK/o1newcustom")")" ]]'
 
 echo "── O2 a sync that touches no slot: silent"
 for kind in default custom; do
@@ -116,7 +122,8 @@ echo "── O5 the 1.13.2 sync.sh honours the new slot line from the ref"
 d="$(born_or_die o5custom v1.13.2 custom)" || exit 1; pre="$(git -C "$d" rev-parse HEAD)"
 check "control: the app's sync.sh is 1.13.2's (no compose/ line in its own slot-paths.txt)" '! grep -q "compose/backend/" "$d/scripts/oliva/slot-paths.txt" && cmp -s "$d/scripts/oliva/sync.sh" <(git -C "$UP" show v1.13.2:scripts/oliva/sync.sh)'
 sync_to "$d" oliva-wt
-check "custom: compose/backend/dev.yml not received (not in the tree, not in the index)" '[[ ! -e "$d/compose/backend/dev.yml" ]] && [[ -z "$(git -C "$d" ls-files -- compose/backend)" ]]'
+check "custom: the backend's dev files not received (not in the tree, not in the index)" '[[ ! -e "$d/compose/backend/dev.yml" ]] && [[ -z "$(git -C "$d" ls-files -- compose/backend/dev.yml "compose/backend/dev.*.yml")" ]]'
+check "custom: the backend's contract files received (R23: base, prod, shared, staging stay Oliva's)" '[[ -f "$d/compose/backend/base.yml" && -f "$d/compose/backend/prod.yml" && -f "$d/compose/backend/shared.yml" && -f "$d/compose/backend/staging.yml" ]]'
 check "custom: backend/ as it was" 'git -C "$d" diff --quiet "$pre" -- backend'
 check "custom: the other slots' dev files received" '[[ -f "$d/compose/gateway/dev.yml" && -f "$d/compose/frontend/dev.yml" ]]'
 check "custom: the replaced-slot block names compose/backend/" 'grep -q "compose/backend/" "$d.sync.log"'

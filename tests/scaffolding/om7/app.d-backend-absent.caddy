@@ -1,0 +1,4 @@
+@backend_absent path /api /api/* /health
+handle @backend_absent {
+    respond `{"error":"no backend in this app","status":404}` 404
+}

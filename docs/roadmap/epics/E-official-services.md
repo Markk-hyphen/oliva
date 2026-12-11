@@ -3,8 +3,10 @@
 > **Status:** planned (2026-12-05). Scope widened to the whole scaffolding (roadmap item 3): four
 > states per slot — default, official kind, custom, absent — chosen at birth (OS10). Decisions
 > OS6–OS11 taken; the runbook is [`E-official-services-runbook.md`](E-official-services-runbook.md)
-> (1.14.2: the sync hand-off; 1.15.0: the state model, absent slots, the kind mechanism, FastAPI).
-> Nothing built yet. Next: 1.14.2, step P1. · **Origin:** the
+> (1.14.2: the sync hand-off; 1.15.0: the state model, absent slots, the kind mechanism).
+> **Scope cut (OS19, 2026-12-10):** no official kind ships with this epic; the FastAPI kind and its net
+> are the first candidate of the open official-kinds track (roadmap), and the mechanism is proven by an
+> executable test kind. Progress: the runbook's State line. · **Origin:** the
 > backend-slot epic's phase C, which made every slot declared and tested from outside, and the
 > maintainer's question that followed: now that nothing depends on anything, can Oliva offer more
 > than one robust backend and frontend?
@@ -155,6 +157,8 @@ read (the marker's readers, the sync's slot rule, the compose assembly, every gu
 | OS9 | **The sync hands off to the destination's engine** (`sync.sh start` only), released alone as 1.14.2: #55 made every change to the sync's own logic arrive one hop late, and cost 1.13.2 and phase D's manual `init --adopt` step |
 | OS10 | **Four states per slot** (`default`, an official kind by name, `custom`, `absent`), designed together. **The gateway is not absentable**: it is the only published port and what makes one origin |
 | OS11 | **Build order:** the state model, then absent for every slot, then kinds (FastAPI). Release split decided by size, never by cutting the design |
+| OS20 | **Release split** (2026-12-10, end of phase B): 1.15.0 = the state model, absent slots, `./oliva slot`, CI/docs, and the fixes of X48/X49; the kind mechanism goes to 1.16.0. Details: the runbook's OS20 |
+| OS19 | **Official kinds leave the epic: an open track that never closes** (2026-12-10). The epic ships the kind mechanism, proven with fidelity by an executable test kind (the control backend as its files: conformance and `verify` green at birth and after each sync). FastAPI (OS6, OS14, OS16, OM12) is the first candidate of the track, taken on when it is sustainable and a community stands behind it; so is every later kind, one at a time, each with its own phase 0. Details: the runbook's OS19 |
 
 Findings H1–H6, the combination rules C1–C10, measurements OM1–OM6 (Compose `include` and
 `depends_on` semantics on 2.26.0, `git merge-file` and seeded conflicts) and the questions Q1–Q6
@@ -181,3 +185,12 @@ untouched; 1.15.0 bumps `compose_layout` through the hand-off (plus N14: an app 
 5. Testing combinations: each kind against its contract (one control per kind), not every pairing.
 6. Per ecosystem: which tools are stable enough to build the net on.
 7. Queues for official kinds (OS4): when, and with which consumers.
+
+## Scaffolding measurements (step 0, 2026-12-09)
+
+OM7–OM10 and OM13 were measured and the plan re-analysed point by point (R1–R22): results, probes and the
+rewritten phases live in the runbook, [`E-official-services-runbook.md`](E-official-services-runbook.md)
+("Step 0" and "Re-analysis after step 0"). What changed the design: the state file moves to the root
+(`compose.state.yml`), the gateway learns presence and externality from two variables (staging), `.env.backend`
+and the scheduler's crontab join the slot lists, and the combination rules are code over per-state
+capabilities in data (OS9 made the rule file unnecessary).

@@ -48,7 +48,7 @@ guard_cron() { warn_if_cron_inactive "$@"; }
 
 # The FrankenPHP guards (worker-env, worker-image) are about the default backend's image. Under
 # backend=custom they would be falsely loud on every deploy (E5, 1.13.0): FrankenPHP is not there.
-_ug_backend_custom() { [[ "$(oliva_slot backend 2>/dev/null)" == custom ]]; }
+_ug_backend_custom() { ! slot_is_oliva_default backend; }
 
 # 1.4.3: un FRANKENPHP_CONFIG vacío en el env (env_file o environment) pisa el valor que hornea
 # la imagen prod y apaga worker mode sin error. Mismo criterio que el job prod-config del CI,
@@ -67,7 +67,7 @@ guard_worker_env() {
 !! Fix: borrar la línea FRANKENPHP_CONFIG= del .env (y de .env.backend
 !! si está) de este host, y volver a deployar.
 !! Si es un opt-out deliberado a modo clásico (environment: de
-!! compose.prod.yml), este aviso es esperado.
+!! compose/backend/prod.yml), este aviso es esperado.
 !! ================================================================
 
 EOF
@@ -133,7 +133,8 @@ run_upgrade_guards() {
 upgrade_guard_exists() {
   local id="$1" g
   for g in "${UPGRADE_GUARDS[@]}"; do [[ "$g" == "$id" ]] && return 0; done
-  grep -qE "^step +$id( |$)" "$(dirname "${BASH_SOURCE[0]}")/../oliva/verify.sh" 2>/dev/null
+  # A step is a line that runs `step <id> …`, at its start or after `else` (the states step: `else step states …`).
+  grep -qE "^[[:space:]]*(else[[:space:]]+)?step +$id( |$)" "$(dirname "${BASH_SOURCE[0]}")/../oliva/verify.sh" 2>/dev/null
 }
 
 # ── Acciones pendientes ─────────────────────────────────────────────────────────
@@ -157,9 +158,10 @@ oliva_acked_version() {
 # (y >= OLIVA_TAGGED_SINCE), cuyo lugar está en $1 (ej. "host" o "local host decisión").
 # Lee UPGRADING.md de git, no del disco: en el host deploy.sh borra docs/ del working tree.
 pending_upgrade_actions() {
-  git show HEAD:docs/oliva/UPGRADING.md 2>/dev/null | awk \
+  # The sections before 1.12.0 moved to their own file in 1.15.0: an app acknowledged that far back still sees them.
+  { git show HEAD:docs/oliva/UPGRADING.md; git show HEAD:docs/oliva/UPGRADING-archive.md || true; } 2>/dev/null | awk \
     -v acked="$(oliva_acked_version)" -v cur="$(_ug_current_version)" \
-    -v floor="$OLIVA_TAGGED_SINCE" -v places=" $1 " -v slots=" $(oliva_slot_states 2>/dev/null) " '
+    -v floor="$OLIVA_TAGGED_SINCE" -v places=" $1 " -v slots=" $(oliva_states | paste -sd' ') " '
     function vnum(v,  a) { split(v, a, "."); return a[1] * 1000000 + a[2] * 1000 + a[3] }
     BEGIN { lo = vnum(acked); hi = vnum(cur); fl = vnum(floor) }
     /^## [0-9]+\.[0-9]+\.[0-9]+/ { ver = $2; n = vnum(ver); inrange = (n > lo && n <= hi && n >= fl); inact = 0; take = 0; next }

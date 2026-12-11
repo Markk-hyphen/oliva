@@ -14,4 +14,12 @@
 
 backend backend/
 backend docs/examples/
-backend compose/backend/
+# Only the backend's dev files (scaffolding R23): compose/backend/{base,prod,shared,staging}.yml define what Oliva
+# runs for any backend (the contract: build targets, healthcheck, migrate), and keep reaching every app.
+backend compose/backend/dev.yml
+backend compose/backend/dev.queue.yml
+backend compose/backend/dev.scheduler.yml
+backend compose/backend/dev.scheduler+database.yml
+# .env.backend (scaffolding B7, R4): read only by the backend's services; a custom backend's init renders its own, and
+# every Oliva change to it (FrankenPHP defaults) was a conflict inviting PHP variables into another runtime.
+backend .env.backend

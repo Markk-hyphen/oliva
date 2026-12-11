@@ -1,0 +1,35 @@
+# Oliva's compose file: the realtime slot (Oliva's default: the Mercure hub), base level (every stack: dev, prod, shared, staging).
+# Loaded while the realtime slot is present (no `realtime=absent` in .oliva-app).
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  realtime:
+    build:
+      context: ./realtime
+      dockerfile: Dockerfile
+      additional_contexts:
+        # Oliva's list of publicly known secret values (scripts/oliva/), the same named
+        # context the backend build uses. One copy, no duplication. bake reads it (measured).
+        oliva: ./scripts/oliva
+    # Opt-in, like queues and cron (Oliva's philosophy: every service optional). An app with
+    # no realtime pays for neither the hub nor the relay. Since 1.13.0 they have a profile each:
+    # `realtime` is the hub; `realtime-relay` delivers what the default backend dispatches through
+    # the bus. A backend that publishes straight to the hub needs the hub only (E-backend-slot QC10).
+    profiles: ["realtime"]
+    restart: unless-stopped
+    # NO env_file: the hub owns only the Mercure verification key. Passing .env would leak
+    # APP_SECRET/DATABASE_URL/JWT to it (env-check flags that). Just the one secret it uses,
+    # interpolated from this project's .env (gitignored).
+    environment:
+      MERCURE_PUBLISHER_JWT_KEY: ${MERCURE_PUBLISHER_JWT_KEY}
+      # History cap (events kept for reconnects). Not a secret; a valid default so the
+      # Caddyfile never interpolates an empty size. An app overrides it in .env.
+      REALTIME_HISTORY_SIZE: ${REALTIME_HISTORY_SIZE:-1000}
+    networks:
+      - app_network
+
+  # The gateway learns from here that this slot is present (gateway/Caddyfile, gateway/slots/): set by this
+  # file only, so it follows what loads the slot. Never set elsewhere: the layer guard refuses it.
+  gateway:
+    environment:
+      OLIVA_GATEWAY_REALTIME: present

@@ -1,0 +1,22 @@
+# Oliva's compose file: the joint of the backend and queue slots, prod level (production: the prod, shared and staging stacks).
+# Loaded only while both slots are present: what one needs from the other, so that either can be absent
+# without leaving a service half-defined.
+# Never edited in an app: a sync replaces it, and the compose-layout guard compares it with scripts/oliva/compose-layout.sha256.
+services:
+
+  # El worker de producción (hasta 1.8.0 no existía). Comando, profile `queues`,
+  # depends_on y healthcheck vienen de compose/joints/backend+queue/base.yml; acá solo imagen y entorno.
+  worker:
+    image: ${COMPOSE_PROJECT_NAME}-backend:prod
+    build:
+      target: prod
+    environment:
+      - APP_ENV=prod
+    # The JWT key pair, read-only, like the backend: a handler that signs or reads tokens
+    # works here too (until 1.11.0 only the server container had the keys).
+    volumes:
+      - type: bind
+        source: ./secrets/jwt
+        target: /app/config/jwt
+        read_only: true
+        bind: { create_host_path: false }
