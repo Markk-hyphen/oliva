@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Every check on an absent slot (scaffolding B4: R8, R16), live. Three apps born from this working tree, one per
-# combination class, born with `./oliva init --<slot>=absent` (B6):
+# combination class (ABSENT_CLASSES="fe api lean" picks some; CI runs one job per class), born with `./oliva init --<slot>=absent` (B6):
 #   fe    a frontend-only app: backend database queue realtime scheduler absent
 #   api   an API-only app: frontend absent
 #   lean  the default backend alone: realtime queue scheduler absent
@@ -27,7 +27,10 @@ ok()  { echo "   PASS  $*"; }
 bad() { echo "   FAIL  $*"; FAILS=$((FAILS + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 P="abs$$"                                   # project-name prefix: abs<pid>fe, abs<pid>api, …
-APPS=(fe api lean)
+# ABSENT_CLASSES picks the classes (CI runs one job per class, scaffolding G); default: the three.
+read -ra APPS <<< "${ABSENT_CLASSES:-fe api lean}"
+for a in "${APPS[@]}"; do case "$a" in fe|api|lean) ;; *) echo "!! ABSENT_CLASSES: \"$a\" is not a class (fe api lean)"; exit 2 ;; esac; done
+want() { [[ " ${APPS[*]} " == *" $1 "* ]]; }
 cleanup() {
   local a p
   for a in "${APPS[@]}"; do
@@ -72,13 +75,18 @@ summary() { sed -n '/── verify:/,$p' "$1" | grep -E '^   (PASS|FAIL|SKIP|WAR
 no_red() { local s; s="$(summary "$1")"; [[ -n "$s" ]] && ! grep -q "^   FAIL" <<< "$s"; }
 res() { summary "$1" | awk -v s="$2" '$2 == s { $1 = $1; print; exit }'; }   # res <log> <step> → "SKIP mercure (realtime absent)"
 
-echo "── setup: three apps, one per combination class"
-born fe backend database queue realtime scheduler || { echo "!! birth fe failed"; exit 2; }
-born api frontend || { echo "!! birth api failed"; exit 2; }
-born lean realtime queue scheduler || { echo "!! birth lean failed"; exit 2; }
-check "fe: no backend/, frontend/ kept, no secrets/jwt" '[[ ! -e "$FE/backend" && -d "$FE/frontend" && ! -e "$FE/secrets/jwt" ]]'
-check "lean: the backend image's crontab kept (backend/scheduler/crontab), no compose/scheduler" '[[ -f "$LEAN/backend/scheduler/crontab" && ! -e "$LEAN/compose/scheduler" ]]'
+echo "── setup: one app per combination class (${APPS[*]})"
+if want fe; then
+  born fe backend database queue realtime scheduler || { echo "!! birth fe failed"; exit 2; }
+  check "fe: no backend/, frontend/ kept, no secrets/jwt" '[[ ! -e "$FE/backend" && -d "$FE/frontend" && ! -e "$FE/secrets/jwt" ]]'
+fi
+if want api; then born api frontend || { echo "!! birth api failed"; exit 2; }; fi
+if want lean; then
+  born lean realtime queue scheduler || { echo "!! birth lean failed"; exit 2; }
+  check "lean: the backend image's crontab kept (backend/scheduler/crontab), no compose/scheduler" '[[ -f "$LEAN/backend/scheduler/crontab" && ! -e "$LEAN/compose/scheduler" ]]'
+fi
 
+if want fe; then
 echo "── V1 fe (frontend only): verify"
 vrun fe 18201 "$WORK/v-fe.log"; rc=$?
 check "verify rc 0 ($rc)" '(( rc == 0 ))'
@@ -110,7 +118,9 @@ check "a knob for the absent backend: /health not judged, said" \
   '[[ "$(res "$WORK/v-fe-k.log" gateway)" == "PASS gateway" ]] && grep -q "/health goes to GATEWAY_BACKEND_UPSTREAM (not checked)" "$WORK/v-fe-k.log"'
 sed -i '/^GATEWAY_BACKEND_UPSTREAM=/d' "$FE/.env"
 ( cd "$FE" && COMPOSE_PROJECT_NAME="${P}fe-dev" docker compose --profile '*' down -v --remove-orphans >/dev/null 2>&1 )
+fi
 
+if want api; then
 echo "── V2 api (API only): verify"
 vrun api 18202 "$WORK/v-api.log"; rc=$?
 check "verify rc 0 ($rc), no step red" '(( rc == 0 )) && no_red "$WORK/v-api.log"'
@@ -126,7 +136,9 @@ check "💥 frontend.absent answering 200: the gateway step red, naming the abse
   '[[ "$(res "$WORK/v-api-b.log" gateway)" == "FAIL gateway" ]] && grep -q "expected 404: the frontend is absent" "$WORK/v-api-b.log"'
 cp "$WORK/frontend.absent.bak" "$API/gateway/slots/frontend.absent.caddy"
 ( cd "$API" && COMPOSE_PROJECT_NAME="${P}api-dev" docker compose --profile '*' down -v --remove-orphans >/dev/null 2>&1 )
+fi
 
+if want lean; then
 echo "── V3 lean (the default backend alone): verify, then the guards that read a state"
 vrun lean 18203 "$WORK/v-lean.log"; rc=$?
 check "verify rc 0 ($rc), no step red" '(( rc == 0 )) && no_red "$WORK/v-lean.log"'
@@ -154,15 +166,20 @@ check "💥 a crontab task, scheduler absent → queue red naming ./oliva slot s
 ( cd "$LEAN" && git checkout -q -- backend/scheduler/crontab )
 vrun lean 18203 "$WORK/v-lean-0.log" OLIVA_VERIFY_ONLY=queue
 check "control: the three restored → queue PASS" '[[ "$(res "$WORK/v-lean-0.log" queue)" == "PASS queue" ]]'
+fi
 
+if want fe || want api; then
 echo "── D deploys in the shared-infra simulation"
 docker network create proxy_net >/dev/null && docker network create data_net >/dev/null
+if want api; then
 docker run -d --name "${P}pg" --label com.docker.compose.project=infra --network data_net --network-alias postgres \
   -e POSTGRES_USER=app -e POSTGRES_PASSWORD=abs-pw-not-public -e POSTGRES_DB="${P}api" pgvector/pgvector:pg15 >/dev/null
 for _ in $(seq 60); do docker exec "${P}pg" pg_isready -U app >/dev/null 2>&1 && break; sleep 1; done
 sed -i '/^DATABASE_URL=/d' "$API/.env"; echo "DATABASE_URL=postgresql://app:abs-pw-not-public@postgres:5432/${P}api" >> "$API/.env"
+fi
 # edge <alias> <path> → "<code> <content type>" from inside proxy_net, as the edge proxy sees the app.
 edge() { docker run --rm --network proxy_net curlimages/curl:latest -s -o /dev/null -w '%{http_code} %{content_type}' --max-time 5 "http://$1$2" 2>/dev/null; }
+if want fe; then
 ( cd "$FE" && SKIP_PULL=1 timeout 1500 ./scripts/deploy.sh > "$WORK/d-fe.log" 2>&1 ); rc=$?
 check "fe deploy.sh rc 0 ($rc)" '(( rc == 0 ))'
 check "fe deploy: the image gate says SKIP (backend absent)" 'grep -q "SKIP  image gate (backend absent" "$WORK/d-fe.log"'
@@ -171,10 +188,14 @@ check "fe served: /health the gateway's 404 JSON, / 200 HTML ($r)" '[[ "$r" == "
 ( cd "$FE" && SKIP_PULL=1 timeout 1500 ./scripts/deploy-staging.sh > "$WORK/ds-fe.log" 2>&1 ); rc=$?
 check "fe deploy-staging.sh rc 0 ($rc), seeding skipped out loud" '(( rc == 0 )) && grep -q "seeding: SKIP (backend absent" "$WORK/ds-fe.log"'
 r="$(edge "${P}fe-staging-gateway" /)"; check "fe staging served: / 200 HTML ($r)" '[[ "$r" == "200 text/html"* ]]'
+fi
+if want api; then
 ( cd "$API" && SKIP_PULL=1 timeout 1500 ./scripts/deploy.sh > "$WORK/d-api.log" 2>&1 ); rc=$?
 check "api deploy.sh rc 0 ($rc), the image gate ran" '(( rc == 0 )) && ! grep -q "SKIP  image gate" "$WORK/d-api.log"'
 r="$(edge "${P}api-gateway" /health) | $(edge "${P}api-gateway" /)"
 check "api served: /health 200 JSON, / the gateway's 404 ($r)" '[[ "$r" == "200 application/json | 404"* ]]'
+fi
+fi
 
 echo
 if (( FAILS )); then
