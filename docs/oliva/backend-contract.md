@@ -248,6 +248,17 @@ backend; *replaced* is any other that honours the mandatory clauses.
 A replaced backend with the default worker, scheduler or relay is not a valid combination:
 they run the default's code against a schema and messages they do not know.
 
+**Absent** (since 1.15.0): an app with no backend (`./oliva init --backend=absent`) has no database, queue, scheduler
+or hub either; a combination that keeps one of them is refused at birth, naming the flag to change. Under any present
+backend, the queue, the scheduler and the hub may each be absent (`--<slot>=absent` at birth, `./oliva slot` after),
+and every check of this contract that needs them says `SKIP (<slot> absent)`. A custom backend needs a database.
+
+**Kinds.** A *kind* is another implementation of a slot shipped by Oliva: its files, materialized at birth, merged on
+every sync, held to this contract and to a net of its own (dependencies, CVEs, base images, end of life). There is
+no official kind yet: the mechanism ships with 1.16.0 and is proven by a test kind; official ones are taken on one
+at a time, when their net is sustainable and a community stands behind them (`docs/roadmap.md`, "Official kinds: an
+open track").
+
 ## CORS
 
 None needed: the frontend, the backend and the hub are served under one origin by the

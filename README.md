@@ -223,7 +223,7 @@ COMPOSE_PROFILES=queues,cron docker compose up -d
 
 The through-line of Oliva is one move: **turn what is assumed into what is chosen.** Every role (gateway, frontend, backend, realtime, database, queue, worker, scheduler) is a slot, and every slot is meant to be the **default**, a **replacement** that honours its contract, or **absent**.
 
-**Where it is today.** Every role has its own container. The database and the broker can live outside the app (a managed Postgres, a shared server). The backend has a written contract, a conformance suite, and a declared replacement: `--backend=custom`, tested on every deploy. Queues, realtime and the scheduler are opt-in profiles.
+**Where it is today.** Every role has its own container. The database and the broker can live outside the app (a managed Postgres, a shared server). The backend has a written contract, a conformance suite, and a declared replacement: `--backend=custom`, tested on every deploy. Queues, realtime and the scheduler are opt-in profiles. Since 1.15.0 an app is born without the slots it does not need (`./oliva init "Name" --frontend=absent`, `--queue=absent`…) and moves queue, realtime, scheduler and frontend later with `./oliva slot`.
 
 **Next: official backends and frontends.** Oliva is moving to three tiers per slot:
 
@@ -233,7 +233,7 @@ The through-line of Oliva is one move: **turn what is assumed into what is chose
 
 Coming as **official** kinds, in an order to be set by what users actually need: backends such as **FastAPI (Python)** and a **Node API**, and frontends such as **Next.js**. Their first versions will run without queues; queues for them will come later.
 
-**And install-time scaffolding**, designed together with those kinds: an app is born with only the pieces it asked for (`--backend=<kind>`, `--frontend=<kind>`, and later `--queues`, `--shared-infra`), instead of shipping and switching off the rest. `--backend=custom` is its first slice.
+**And install-time scaffolding for those kinds:** `--backend=<kind>`, `--frontend=<kind>`, the next step after absent slots (planned for 1.16.0). Shared infra stays what it is, a property of the host, not a birth flag.
 
 The reasoning, the slot contracts and the sequencing are in [`docs/roadmap.md`](docs/roadmap.md).
 

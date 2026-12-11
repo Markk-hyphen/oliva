@@ -18,12 +18,13 @@ The through-line of every item below is the same move Oliva has been making
 since day one: **turn what is assumed into what is chosen.** Taken to its end,
 that move has three steps:
 
-1. **Some services optional, some infra external.** *(Today.)* `backend`,
-   `frontend` and `database` always come up; `queues` and `cron` hang behind
-   Compose profiles; shared-infra swaps the local Postgres/RabbitMQ for shared
-   ones on the same host.
-2. **No mandatory services.** An app composes only the pieces it needs, and
-   nothing it didn't ask for is present to turn off.
+1. **Some services optional, some infra external.** `queues`, `cron` and the
+   realtime hub hang behind Compose profiles; shared-infra swaps the local
+   Postgres/RabbitMQ for shared ones on the same host.
+2. **No mandatory services.** *(Since 1.15.0.)* An app composes only the pieces
+   it needs, and nothing it didn't ask for is present to turn off: it is born
+   without a slot (`./oliva init --<slot>=absent`) and moves the opt-in ones
+   later (`./oliva slot`).
 3. **Every piece optional *and* replaceable.** Any role can be filled by
    something other than Oliva's implementation. Oliva keeps offering, and
    encouraging, the one it has made robust.
@@ -163,8 +164,9 @@ are the part no automation understands).
 **Official kinds: an open track** (decided 2026-12-10, OS19 of the scaffolding epic). Taking on kinds is
 not an epic with an end: Oliva stays open to supporting more of them for as long as it lasts, one at a
 time, each when it is sustainable to keep its net alive and a community stands behind it. The scaffolding
-epic ships the mechanism (a kind's files materialized at birth and merged on every sync) and proves it with
-an executable test kind; it ships no official kind. FastAPI is the first candidate, with its design already
+epic designs the mechanism (a kind's files materialized at birth and merged on every sync), to be proven
+with an executable test kind; it ships no official kind. The mechanism ships in 1.16.0, after 1.15.0's
+absent slots (OS20). FastAPI is the first candidate, with its design already
 written (the scaffolding runbook, "Phases D and E — carried out of the epic"). Each kind starts with its
 own phase 0: what its net needs, measured, before a line of it is written.
 
@@ -269,9 +271,11 @@ The lever that makes item 2 possible. The distinction is categorical:
 - **Scaffolding = install-time.** The fork is *born* with only what it asked for.
   Nothing to turn off because it was never there.
 
-This is the v2.0 destination the README already names. Every slot state from
-item 2 becomes a choice made here: default by omission, absent or replaced by
-flag. Shared-infra is just one more flag.
+Every slot state from item 2 becomes a choice made here: default by omission,
+absent or replaced by flag. **Shared infra is not one of them** (OS13 of the
+scaffolding epic): it is a property of the host (its `.env`, the script it
+runs, the `shared` level of the compose files), not of the app's birth, and
+an external database or broker is not a slot state.
 
 > **Its first slice shipped in 1.7.0**, and only that slice: `./oliva init` gives a
 > new app its identity (name, its own README, `AGENTS.md`, log and glossary, no
@@ -279,8 +283,12 @@ flag. Shared-infra is just one more flag.
 > own files ([`epics/E-app-birth.md`](roadmap/epics/E-app-birth.md)). The friction
 > log asked for exactly this first: identity is what every app changes.
 >
-> **Service flags are still not built**, for the reason that stood before: which
-> services an app carries at birth needs the slots of item 2 unbundled first.
+> **Absent slots shipped in 1.15.0** (the scaffolding epic,
+> [`epics/E-official-services.md`](roadmap/epics/E-official-services.md)): every slot but the gateway takes
+> `--<slot>=absent` at birth (a combination Oliva cannot run is refused before anything is written), every
+> check and every sync follows the app's states, and `./oliva slot` moves queue, realtime, scheduler and
+> frontend between default and absent after birth. `--backend=custom` (1.13.0) was the first replacement.
+> **Kinds** (`--backend=<kind>`, Oliva's files for another implementation of a slot) come with 1.16.0.
 
 ## 4. Agent layer: one entry point, vendor-neutral spec
 
