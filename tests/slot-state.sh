@@ -138,7 +138,7 @@ mkdir -p backend
 card() { sed -e "s/^Uses queues: pending/Uses queues: $1/" -e "s/^Runs scheduled tasks: pending/Runs scheduled tasks: $2/" "$SRC/scripts/oliva/templates/backend-custom/CONTRACT.md.tpl" > backend/CONTRACT.md; }
 marker name=app backend=custom
 card yes yes; chkB && [[ ! -s "$W/err" ]] && ok "custom, card yes/yes: valid, silent" || bad "custom yes: $(cat "$W/err")"
-card no yes;  ! chkB && says "queue is present, but the backend (custom) does not use it (backend/CONTRACT.md says 'Uses queues: no')" "add \`queue=absent\`" "Uses queues: yes" && ok "custom, card 'Uses queues: no', phase B: refused, both fixes named" || bad "C5 custom: $(cat "$W/err")"
+card no yes;  ! chkB && says "queue is present, but the backend (custom) does not use it (backend/CONTRACT.md says 'Uses queues: no')" "./oliva slot queue absent" "Uses queues: yes" && ok "custom, card 'Uses queues: no', phase B: refused, both fixes named" || bad "C5 custom: $(cat "$W/err")"
 card yes no;  ! chkB && says "scheduler is present, but the backend (custom)" "Runs scheduled tasks: no" && ok "custom, card 'Runs scheduled tasks: no', phase B: refused" || bad "C7 custom: $(cat "$W/err")"
 card no no;   ! chk && says "queue is present, but the backend (custom) does not use it" "scheduler is present, but the backend (custom)" && ok "custom, card no/no, since B6 (absent runs): refused, not just announced" || bad "C5/C7 since B6: $(cat "$W/err")"
 card no no;   ! OLIVA_STATES_FIX=flags chk && says "add --queue=absent" "add --scheduler=absent" && ok "… with OLIVA_STATES_FIX=flags: the fixes are flags" || bad "C5/C7 flags: $(cat "$W/err")"

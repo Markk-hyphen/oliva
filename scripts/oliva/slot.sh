@@ -17,6 +17,10 @@ source scripts/lib/slot-state.sh         # the marker's one reader (A2: a file t
 # shellcheck source=scripts/lib/compose-layout.sh
 source scripts/lib/compose-layout.sh     # compose_layout_guard (and compose-files.sh: oliva_render_state)
 source scripts/oliva/birth-lib.sh        # render, custom_backend_dev_part: what a birth writes, written the same way
+# The guards verify and the deploys run on a slot's use (a move to absent is judged by them).
+source scripts/lib/env-check.sh
+source scripts/lib/queue-guard.sh
+source scripts/lib/cron-guard.sh
 
 # The slots this command moves after birth, and the two states it moves them between.
 MOVABLE="queue realtime scheduler frontend"
@@ -149,6 +153,38 @@ profiles_add() {   # profiles_add <profile>… into .env's COMPOSE_PROFILES (the
   done
 }
 
+profiles_remove() {   # profiles_remove <profile>… from .env's COMPOSE_PROFILES
+  local cur p keep=() out
+  [[ -f .env ]] && grep -qE '^COMPOSE_PROFILES=' .env || return 0
+  cur="$(env_profiles)"
+  IFS=, read -ra cur <<< "$cur"
+  for p in "${cur[@]}"; do [[ -n "$p" && " $* " != *" $p "* ]] && keep+=("$p"); done
+  out="$(IFS=,; echo "${keep[*]}")"
+  sed -i -E "s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=${out}/" .env
+}
+volumes() { docker compose --profile '*' config --volumes 2>/dev/null | LC_ALL=C sort || true; }
+project() { docker compose config 2>/dev/null | sed -n 's/^name: //p' || true; }
+
+# marker_in_birth_order: the slot lines in the data's order, compose_layout last, as ./oliva init writes them (a moved
+# app's marker is then the marker of an app born that way). Through the one writer: unset, then set again.
+marker_in_birth_order() {
+  local s v layout
+  local -a lines=()
+  while IFS= read -r s; do v="$(oliva_marker_get "$s")" || return 1; [[ -n "$v" ]] && lines+=("$s=$v"); done < <(_ss_slots | awk '{ print $1 }')
+  layout="$(oliva_marker_get compose_layout)" || return 1
+  for v in "${lines[@]}"; do oliva_marker_unset "${v%%=*}" || return 1; done
+  [[ -z "$layout" ]] || oliva_marker_unset compose_layout || return 1
+  for v in "${lines[@]}"; do oliva_marker_set "${v%%=*}" "${v#*=}" || return 1; done
+  [[ -z "$layout" ]] || oliva_marker_set compose_layout "$layout"
+}
+# profiles_without <profile>…: .env's COMPOSE_PROFILES without them (what the move leaves).
+profiles_without() {
+  local cur p keep=()
+  IFS=, read -ra cur <<< "$(env_profiles)"
+  for p in "${cur[@]}"; do [[ -n "$p" && " $* " != *" $p "* ]] && keep+=("$p"); done
+  (IFS=,; echo "${keep[*]}")
+}
+
 # slot_vars <slot>: the variables Oliva's and the app's manifests give the slot.
 slot_vars() { cat scripts/oliva/env.manifest env.manifest 2>/dev/null | awk -v s="$1" '!/^[[:space:]]*#/ && $2 == s { print $1 }' | paste -sd' ' || true; }
 
@@ -161,10 +197,20 @@ judge() {
   fi
 }
 
-# materialize <slot> <tag>: the slot's files as a birth with it gives them at <tag>, given the app's other states.
-materialize() {
+# templates <tag>: $tag's own templates (never this tree's) in TPL, and the app's name, for what init renders.
+templates() {
+  [[ -n "${TPL_DIR:-}" ]] && return 0
+  TPL_DIR="$(mktemp -d)"; trap 'rm -rf "$TPL_DIR"' EXIT
+  git archive "$1" scripts/oliva/templates | tar -x -C "$TPL_DIR" || refuse "could not read $1's templates (above)."
+  TPL="$TPL_DIR/scripts/oliva/templates"; name="$(oliva_marker_get name)"
+}
+
+# born_list <slot> <tag>: the slot's files as a birth with it at <tag> gives them, given the app's other states. One line
+# each, tab-separated: `tag <path>` (the file as $tag has it), `render <template> <path>` (what init renders: the starter
+# pages), `custom <part> <path>` (a custom backend's dev file for the slot).
+born_list() {
   local slot="$1" tag="$2" f custom=0
-  local -a others=() files=()
+  local -a others=()
   mapfile -t others < <(other_absent "$slot")
   [[ "$(oliva_state backend)" == custom ]] && custom=1
   while IFS= read -r f; do
@@ -172,26 +218,68 @@ materialize() {
     # A file of a slot still left out (compose/joints/scheduler+database with the database absent). Not reachable in 1.15.0
     # (a custom backend needs a database, C4; no backend takes the scheduler with it, C3); kept for the kinds (1.16.0).
     (( ${#others[@]} )) && in_slots "$f" "${others[@]}" && continue
-    (( custom )) && [[ "$f" == compose/backend/dev.* ]] && continue           # a custom backend's dev files are its own (below)
+    (( custom )) && [[ "$f" == compose/backend/dev.* ]] && continue           # a custom backend's dev files are its own
     if [[ "$slot" == frontend ]] && ! demo_app; then
-      [[ "$f" == frontend/src/js/live.js || " $STARTER " == *" $f "* ]] && continue   # the starter pages (below), no demo
+      [[ "$f" == frontend/src/js/live.js || " $STARTER " == *" $f "* ]] && continue   # no demo: the starter pages
     fi
-    files+=("$f")
+    printf 'tag\t%s\n' "$f"
   done < <(git ls-tree -r --name-only "$tag")
-  (( ${#files[@]} )) || refuse "$tag holds no file of the $slot slot (scripts/oliva/slot-absent-paths.txt): this is a bug in Oliva; report it."
-  printf '%s\0' "${files[@]}" | xargs -0 git checkout -q "$tag" -- || refuse "could not take the $slot slot's files from $tag (above)."
-  # What init renders, from $tag's own templates (never this tree's): the same name, the same pages.
-  TPL_DIR="$(mktemp -d)"; trap 'rm -rf "$TPL_DIR"' EXIT
-  git archive "$tag" scripts/oliva/templates | tar -x -C "$TPL_DIR" || refuse "could not read $tag's templates (above)."
-  TPL="$TPL_DIR/scripts/oliva/templates"; name="$(oliva_marker_get name)"
   if (( custom )); then
-    case "$slot" in queue) custom_backend_dev_part .queue ;; scheduler) custom_backend_dev_part .scheduler ;; esac || refuse "could not write the custom backend's dev file (above)."
+    case "$slot" in
+      queue) printf 'custom\t.queue\tcompose/backend/dev.queue.yml\n' ;;
+      scheduler) printf 'custom\t.scheduler\tcompose/backend/dev.scheduler.yml\n' ;;
+    esac
   fi
   if [[ "$slot" == frontend ]] && ! demo_app; then
-    render "$TPL/frontend/index.html.tpl" frontend/index.html
-    render "$TPL/frontend/main.js.tpl" frontend/src/main.js
-    render "$TPL/frontend/style.css.tpl" frontend/src/style.css
+    printf 'render\tfrontend/index.html.tpl\tfrontend/index.html\nrender\tfrontend/main.js.tpl\tfrontend/src/main.js\nrender\tfrontend/style.css.tpl\tfrontend/src/style.css\n'
   fi
+  return 0
+}
+
+# born_write <kind> <source> <path> <tag> [<destination>]: one line of born_list, written to <destination> (default: <path>).
+born_write() {
+  local dst="${5:-$3}"
+  case "$1" in
+    tag) mkdir -p "$(dirname "$dst")" && git show "$4:$3" > "$dst" ;;
+    render) render "$TPL/$2" "$dst" ;;
+    custom) custom_backend_dev_part "$2" "$dst" ;;
+  esac
+}
+
+# materialize <slot> <tag>: the slot's files, written as born_list says.
+materialize() {
+  local slot="$1" tag="$2" list kind src path
+  list="$(born_list "$slot" "$tag")"
+  grep -q . <<< "$list" || refuse "$tag holds no file of the $slot slot (scripts/oliva/slot-absent-paths.txt): this is a bug in Oliva; report it."
+  templates "$tag"
+  while IFS=$'\t' read -r kind src path; do
+    if [[ "$kind" == tag ]]; then
+      git checkout -q "$tag" -- "$src" || refuse "could not take $src from $tag (above)."    # its mode too
+    else
+      born_write "$kind" "$src" "$path" "$tag" || refuse "could not write $path (above)."
+    fi
+  done <<< "$list"
+}
+
+# app_changes <slot> <tag>: the slot's tracked files that differ from what a birth with it gives (edited), or that a birth
+# does not have (added). One line each: `edited <path>` / `added <path>`.
+app_changes() {
+  local slot="$1" tag="$2" list kind src path want have tmp
+  local -A born=()
+  list="$(born_list "$slot" "$tag")"
+  templates "$tag"; tmp="$(mktemp)"
+  while IFS=$'\t' read -r kind src path; do
+    [[ -n "$kind" ]] || continue
+    if [[ "$kind" == tag ]]; then path="$src"; born[$path]="$(git rev-parse "$tag:$src")"
+    else born_write "$kind" "$src" "$path" "$tag" "$tmp" && born[$path]="$(git hash-object "$tmp")"; fi
+  done <<< "$list"
+  rm -f "$tmp"
+  while IFS= read -r path; do
+    in_slots "$path" "$slot" || continue
+    have="$(git rev-parse "HEAD:$path")"; want="${born[$path]:-}"
+    if [[ -z "$want" ]]; then echo "added $path"; elif [[ "$have" != "$want" ]]; then echo "edited $path"; fi
+  done < <(git ls-files)
+  return 0
 }
 
 to_default() {
@@ -199,7 +287,7 @@ to_default() {
   require_pristine
   before="$(services)"
   materialize "$slot" "$tag"
-  oliva_marker_unset "$slot" || refuse "could not write .oliva-app (above)."
+  oliva_marker_unset "$slot" && marker_in_birth_order || refuse "could not write .oliva-app (above)."
   oliva_render_state || refuse "could not render compose.state.yml (above)."
   judge "$slot=default"
   after="$(services)"
@@ -226,6 +314,93 @@ to_default() {
   info "$slot is back. Next: docker compose up -d --wait. On each host: git pull, ./oliva env init$( [[ -n "$profs" ]] && echo ", COMPOSE_PROFILES with $profs") in its .env, then its deploy."
 }
 
+# The custom backend's card, for the slots it declares.
+card_decl() { case "$1" in queue) echo "Uses queues" ;; realtime) echo "Publishes realtime" ;; scheduler) echo "Runs scheduled tasks" ;; esac; }
+card_cap() { case "$1" in queue) echo supports-queue ;; realtime) echo supports-realtime ;; scheduler) echo supports-scheduler ;; esac; }
+
+# slot_guard <slot>: the check verify and the deploys run on that slot's use, on the dev stack as the tree is now.
+slot_guard() {
+  local -a dev
+  oliva_compose dev || return 1; dev=("${OLIVA_COMPOSE[@]}")
+  case "$1" in
+    queue) queue_guard "${dev[@]}" ;;
+    realtime) realtime_guard "${dev[@]}" ;;
+    scheduler) cron_absent_guard ;;
+    *) return 0 ;;
+  esac
+}
+
+to_absent() {
+  local slot="$1" tag="$2" yes="$3" changes n rc=0 decl before after gone vbefore vafter vgone proj profs left c v
+  require_pristine
+  [[ -f .env ]] || die "no .env here: the checks that judge this move read the stack it defines. ./oliva env init, then run this again. Nothing was changed."
+  # 1. The app's own work in the slot's files: never removed by a command.
+  changes="$(app_changes "$slot" "$tag")"
+  if [[ -n "$changes" ]]; then
+    n="$(grep -c . <<< "$changes")"
+    warn "the $slot slot's files hold this app's own work ($n, compared with what Oliva $(local_oliva_version) gives an app born with it):"
+    sed -n '1,15p' <<< "$changes" | sed 's/^/     /' >&2
+    (( n > 15 )) && warn "     … and $((n - 15)) more"
+    die "$slot stays default: move what is yours out of those paths first (or keep the slot). Nothing was changed."
+  fi
+  # 2. A custom backend that says it uses the slot.
+  decl="$(card_decl "$slot")"
+  if [[ -n "$decl" && "$(oliva_state backend)" == custom ]]; then
+    backend_can "$(card_cap "$slot")" || rc=$?
+    (( rc == 1 )) || die "$slot stays default: backend/CONTRACT.md says '$decl: $( (( rc == 0 )) && echo yes || echo 'pending (or cannot be read)')'$( (( rc == 0 )) && echo ": your backend uses it. Answer 'no' there first if it does not" || echo ": answer it first"). Nothing was changed."
+  fi
+  before="$(services)"; vbefore="$(volumes)"; proj="$(project)"
+  # 3. The move, in the tree.
+  local -a files=()
+  while IFS= read -r -d '' c; do in_slots "$c" "$slot" && files+=("$c"); done < <(git ls-files -z)
+  (( ${#files[@]} )) || refuse "this app has no file of the $slot slot to remove (scripts/oliva/slot-absent-paths.txt): this is a bug in Oliva; report it."
+  git rm -q -- "${files[@]}" || refuse "could not remove the $slot slot's files (above)."
+  oliva_marker_set "$slot" absent && marker_in_birth_order || refuse "could not write .oliva-app (above)."
+  oliva_render_state || refuse "could not render compose.state.yml (above)."
+  judge "$slot=absent"
+  # 4. The use of the slot, as verify and the deploys judge it, on the stack as it would be.
+  # The stack as it would be: its profiles in .env taken out too (the realtime relay without its hub is red, rightly so
+  # before the move, not after it).
+  profs="$(slot_profiles "$slot" | paste -sd' ')"
+  # shellcheck disable=SC2086  # one word per profile
+  COMPOSE_PROFILES="$(profiles_without $profs)" slot_guard "$slot" \
+    || refuse "$slot stays default: with it absent, the check above would be red (this app uses it)."
+  after="$(services)"; vafter="$(volumes)"
+  gone="$(comm -23 <(echo "$before") <(echo "$after") | paste -sd' ')"
+  vgone="$(comm -23 <(echo "$vbefore") <(echo "$vafter") | paste -sd' ')"
+  info "$slot: default → absent, as an app born without it on Oliva $(local_oliva_version):"
+  git add -A
+  echo "   files     removed: $(git diff --cached --name-only --diff-filter=D | awk -F/ '{ print ($2 == "" ? $1 : $1 "/" ($3 == "" ? $2 : $2 "/…")) }' | LC_ALL=C sort -u | paste -sd' ')  ($(git diff --cached --name-only --diff-filter=D | wc -l) files)"
+  echo "   marker    .oliva-app: $slot=absent"
+  echo "   compose   compose.state.yml rendered again${gone:+; services gone: $gone}"
+  [[ -n "$gone" ]] && echo "   stop      this stack's containers of: $gone (stopped and removed; nothing else is touched)"
+  [[ -n "$profs" ]] && echo "   profile   COMPOSE_PROFILES in .env loses: $profs"
+  [[ -n "$vgone" ]] && echo "   volumes   kept, never deleted by this command: $vgone (said again below, with how to delete them)"
+  [[ "$slot" == realtime ]] && echo "   README    yours, not edited: an app born without the hub has no '| Mercure hub |' row in its table"
+  echo "   commit    slot: $slot absent"
+  confirm "$yes" || refuse "not done."
+  git commit -qm "slot: $slot absent (Oliva $(local_oliva_version))" || refuse "the commit failed (above)."
+  # N15: what Compose would leave running under a plain `up -d` (an orphan) is stopped and removed here.
+  if [[ -n "$gone" && -n "$proj" ]]; then
+    for v in $gone; do
+      c="$(docker ps -aq --filter "label=com.docker.compose.project=$proj" --filter "label=com.docker.compose.service=$v" 2>/dev/null || true)"
+      [[ -z "$c" ]] && continue
+      # shellcheck disable=SC2086  # container ids, one word each
+      docker rm -f $c >/dev/null && echo "   stopped   $v ($proj)" || warn "could not remove the $v container (above): docker compose down --remove-orphans does it."
+    done
+  fi
+  # shellcheck disable=SC2086  # one word per profile
+  [[ -z "$profs" ]] || { profiles_remove $profs; info "profiles on in .env: $(env_profiles | grep . || echo '(none)')"; }
+  for v in $vgone; do
+    [[ -n "$proj" ]] && [[ -n "$(docker volume ls -q --filter "name=^${proj}_${v}\$" 2>/dev/null || true)" ]] \
+      && echo "   kept      volume ${proj}_${v} (its data). To delete it: docker volume rm ${proj}_${v}"
+  done
+  local -a pats=(); mapfile -t pats < <(oliva_absent_paths "$slot")
+  left="$(git ls-files --others --ignored --exclude-standard --directory -- "${pats[@]}" | paste -sd' ' || true)"
+  [[ -z "$left" ]] || echo "   left      on disk, ignored by git (generated): $left. Delete them if you want: rm -rf $left"
+  info "$slot is absent. On each host: git pull, then its deploy (it removes the containers no stack defines any more)$( [[ -n "$profs" ]] && echo "; take $profs out of COMPOSE_PROFILES in its .env")."
+}
+
 cmd_move() {
   local slot="$1" to="$2" yes="$3" from why
   _ss_slots | awk -v s="$slot" '$1 == s { f = 1 } END { exit !f }' \
@@ -243,13 +418,15 @@ cmd_move() {
   compose_layout_guard || { local e; for e in "${CL_ERR[@]}"; do warn "compose-layout: $e"; done; die "the compose layout is red already (above): fix it first, a move is judged by it. Nothing was changed."; }
   case "$to" in
     default) to_default "$slot" "$tag" "$yes" ;;
-    absent) die "$slot: default → absent is not done by this version of the command yet. Nothing was changed." ;;
+    absent) to_absent "$slot" "$tag" "$yes" ;;
   esac
 }
 
 # ── main ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 is_app || die "no .oliva-app here: slots belong to an app (Oliva's own repository runs every slot)."
-oliva_states_check || die "fix .oliva-app first (above): every slot is read from it."
+# The marker must be readable. Whether its combination runs is judged after a move (judge), not before: a move is
+# how an app out of a valid combination gets back into one (a custom card answering 'Uses queues: no').
+oliva_marker_check || die "fix .oliva-app first (above): every slot is read from it."
 args=(); yes=0
 for a in "$@"; do
   case "$a" in
@@ -260,7 +437,9 @@ for a in "$@"; do
   esac
 done
 case "${#args[@]}" in
-  0) (( yes )) && die "--yes goes with a move: ./oliva slot <slot> <state> --yes"; cmd_list ;;
+  0) (( yes )) && die "--yes goes with a move: ./oliva slot <slot> <state> --yes"
+     cmd_list
+     oliva_states_check >/dev/null || { warn "this combination is one Oliva does not run (above): verify, doctor and the deploys stop on it."; exit 1; } ;;
   2) cmd_move "${args[0]}" "${args[1]}" "$yes" ;;
   *) die "usage: ./oliva slot   or   ./oliva slot <slot> <default|absent> [--yes]" ;;
 esac

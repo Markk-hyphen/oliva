@@ -246,7 +246,7 @@ oliva_states_check() {
       rc=0; backend_can "$cap" || rc=$?
       (( rc == 1 )) || continue     # yes, or a card's `pending` (the card guard asks for the answer)
       if oliva_state_runs "$slot" absent; then
-        _ss_no "$slot is present, but the backend ($b) does not use it ($(_ss_evidence "$cap")) → $(_ss_fix "add \`$slot=absent\` to $OLIVA_SLOT_MARKER" "add --$slot=absent")$([[ "$b" == custom ]] && echo ", or answer '$card: yes' in backend/CONTRACT.md if it does")."
+        _ss_no "$slot is present, but the backend ($b) does not use it ($(_ss_evidence "$cap")) → $(_ss_fix "./oliva slot $slot absent" "add --$slot=absent")$([[ "$b" == custom ]] && echo ", or answer '$card: yes' in backend/CONTRACT.md if it does")."
       else
         _ss_note "$slot is present but the backend ($b) does not use it ($(_ss_evidence "$cap")): its services stay off while their profile is; \`$slot=absent\` is not run by this version of Oliva yet."
       fi

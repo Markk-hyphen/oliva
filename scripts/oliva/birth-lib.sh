@@ -11,10 +11,10 @@ render() {  # render <template> <destination>
       -e "s|{{DATE}}|$(date +%F)|g" "$1" > "$2"
 }
 
-# custom_backend_dev_part <part>: compose/backend/dev<part>.yml of a custom backend (part: "", .queue, .scheduler).
+# custom_backend_dev_part <part> [<destination>]: compose/backend/dev<part>.yml of a custom backend (part: "", .queue,
+# .scheduler), written there or to <destination>.
 custom_backend_dev_part() {
-  local part="$1" dst tmp body what
-  dst="compose/backend/dev$part.yml"
+  local part="$1" dst="${2:-compose/backend/dev$1.yml}" tmp body what
   case "$part" in
     "") what="the services that run your backend's image in every stack's dev: migrate, backend, realtime-relay" ;;
     .queue) what="the queue worker your image runs (oliva-consume), loaded in dev while the queue slot is present" ;;
@@ -38,5 +38,5 @@ HDR
     cat "$body"
   } > "$tmp"
   chmod 644 "$tmp"
-  mkdir -p compose/backend && mv "$tmp" "$dst"; rm -f "$body"
+  mkdir -p "$(dirname "$dst")" && mv "$tmp" "$dst"; rm -f "$body"
 }
