@@ -60,6 +60,14 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   `compose.shared-infra.yml` stops working (Compose: "no such file"). Use `$(./oliva compose-files
   <dev|prod|shared|staging>)` instead: the list, in its order, for this app's slots.
 
+**Known, not fixed in this version**
+
+- The base images carry CVEs that already have a fix (`./oliva deps audit` on 2026-12-10: composer clean; Trivy
+  HIGH/CRITICAL in the FrankenPHP base, mostly `linux-libc-dev`, plus openssl, libc6 and libzstd1 behind Debian's
+  security updates; Go's `stdlib` in supercronic v0.2.46; the Mercure hub v1.1.6). They are taken on in the next
+  version (rebuilding on Debian's updates, supercronic v0.2.52 with a pinned checksum, Mercure v1.1.8). Nothing to
+  do in the app; your own `deps.sh audit` will list them until then.
+
 **What changed**
 
 - The compose layout (scaffolding B1). `scripts/lib/compose-files.sh` builds every stack's list from the
