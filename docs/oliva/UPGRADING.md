@@ -35,8 +35,8 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 ## 1.15.1
 
 > **Security patch release.** PHP 8.3.38 on FrankenPHP 1.14.2 (both security releases of 2026-12-17),
-> Debian's fixes in the backend image, Symfony 7.4.27 (the 2026-12-16 advisories, 41 of them on 7.4.24) and
-> the frontend's tooling, within their ranges.
+> Debian's fixes in the backend image, Symfony 7.4.27 (the 2026-12-16 advisories, 41 of them on 7.4.24), the
+> Mercure hub 1.1.9 and the frontend's tooling, within their ranges.
 
 **Action required in the app**
 
@@ -71,6 +71,15 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   `access_control`. Oliva's own configuration
   resolves the same before and after (every bundle's `debug:config`, the router, the parameters and the
   services, dev and prod). An app's routes, firewall and trusted-proxy setup are its own: its tests say.
+- **The Mercure hub v1.1.6 → v1.1.9, plus `apk upgrade`** (`realtime/Dockerfile`). 1.1.7 fixed five
+  advisories (subscribers exhausting the hub's memory, disk or CPU; costly URL Patterns), 1.1.9 HTTP/3
+  subscriptions and bolt's history cleanup; Go 1.27.5 and Alpine's fixes take the hub from 25 HIGH/CRITICAL
+  (v1.1.6's image) to 0 (the hub built from v1.1.9). Oliva's hub keeps its configuration (compatibility mode 8: the image's `deprecated_*` build tags are
+  unchanged; bolt capped at `REALTIME_HISTORY_SIZE`, 1000, below Mercure's own new default of 10,000). The cap was
+  and stays approximate: bolt trims on a share of publishes (measured, both versions). What may reach an app's
+  own code: a publish whose `id` is not printable ASCII now gets a 400, and a subscribe request's topics (URL
+  Patterns, URI templates) may total 8 KiB, with costly regexp groups refused. Oliva's publishing (the relay, no
+  custom `id`) and its demo use none of these.
 - **Frontend tooling** within `package.json`'s ranges: `cross-spawn` 7.1.2 closes the critical advisory
   (via eslint); `yarn audit` goes from 6 to 3 moderate, all `css-what` under cssnano 5 (build time only;
   its fix needs cssnano's next major). Runtime packages: `sweetalert2` 11.26.28 only.
