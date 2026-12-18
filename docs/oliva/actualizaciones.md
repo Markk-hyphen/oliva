@@ -135,10 +135,14 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.72.
   image --severity HIGH,CRITICAL --ignore-unfixed <project>-backend:prod
 ```
 
+The three Alpine images do the same with `apk upgrade`: the hub, the gateway and the frontend's production
+image. There too the audit lists what the built image no longer has; Caddy itself moves only with the `FROM`.
+
 Two limits. The upgrade does not move PHP nor FrankenPHP (compiled from source, not Debian packages: the
 runtime layer above still covers them). And Docker caches that layer: a host that rebuilds with its cache
-keeps the Debian packages of its first build until the `FROM` changes. To take Debian's latest on a host
-without waiting for a new `FROM`: `docker compose … build --pull --no-cache backend`, then the deploy.
+keeps the Debian (or Alpine) packages of its first build until the `FROM` changes. To take the latest on a host
+without waiting for a new `FROM`: `docker compose … build --pull --no-cache backend` (or `gateway`, `frontend`,
+`realtime`), then the deploy.
 
 ## Lado fork: traer Oliva
 

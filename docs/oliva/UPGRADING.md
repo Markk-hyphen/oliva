@@ -88,6 +88,9 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   own code: a publish whose `id` is not printable ASCII now gets a 400, and a subscribe request's topics (URL
   Patterns, URI templates) may total 8 KiB, with costly regexp groups refused. Oliva's publishing (the relay, no
   custom `id`) and its demo use none of these.
+- **`apk upgrade` in the gateway and in the frontend's production image** (both `FROM caddy:2.11.9`), as in the
+  hub: their Alpine findings go to 0 HIGH. Hygiene, not an urgent fix: Caddy is a static binary that uses none of
+  those packages, and its own 10 HIGH (Go) stay until Caddy's next release. About 8 MB more per image.
 - **Three publicly known secret values added to the list** (`scripts/oliva/known-public-secrets.sha256`, X53):
   the list promised every value a secret ever had in a tracked file of Oliva, and two in
   `backend/docs/production.md` were missing (`ChangeMe` is not a placeholder to the check: it is case-sensitive).

@@ -4,6 +4,11 @@
 # caddy, not two (see base_images in scripts/oliva/deps.sh).
 FROM caddy:2.11.9
 
+# `apk upgrade` (since 1.15.1), as the hub's and the backend's `apt-get upgrade`: Alpine packages with a
+# published fix that Caddy's image still lacks. Hygiene more than exposure: the only process is Caddy, a
+# static binary no apk package owns (this never moves it). Cache limit: docs/oliva/actualizaciones.md.
+RUN apk upgrade --no-cache
+
 # CSP knob (decision 8 of E-unbundle-roles): one base policy lives in the
 # Caddyfile below; dev adds 'unsafe-inline' to style-src via this env var. Empty
 # in prod (this default). The dev overlay sets it to "'unsafe-inline'".
