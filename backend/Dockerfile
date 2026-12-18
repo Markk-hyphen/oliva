@@ -140,9 +140,17 @@ RUN --mount=type=bind,from=ghcr.io/php/pie:1.5.3-bin,source=/pie,target=/usr/loc
 	rm -rf /var/lib/apt/lists/*
 
 # supercronic — used by the scheduler service
-ENV SUPERCRONIC_VERSION=v0.2.46
+# Verified by its sha256 (X50, since 1.15.1): a release asset replaced upstream must fail the build, not be
+# baked into every app's image. The hash is an ENV, not an ARG, so `--build-arg` cannot skip the check, and
+# on a line of its own (deps.sh reads the version line with awk). Bumping the version means a new hash:
+# GitHub's asset digest (gh api repos/aptible/supercronic/releases/tags/<v>) and the sha1 in the release
+# notes must agree with what you download. amd64 only, as before.
+ENV SUPERCRONIC_VERSION=v0.2.52
+ENV SUPERCRONIC_SHA256=e618162b8c48b42027460defcfebf68349011c99c65e263a9965623a035be48f
 RUN curl -fsSL "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-amd64" \
 	-o /usr/local/bin/supercronic \
+	&& printf '%s  %s\n' "${SUPERCRONIC_SHA256}" /usr/local/bin/supercronic > /tmp/supercronic.sha256 \
+	&& sha256sum -c /tmp/supercronic.sha256 && rm /tmp/supercronic.sha256 \
 	&& chmod +x /usr/local/bin/supercronic
 
 # https://getcomposer.org/doc/03-cli.md#composer-allow-superuser

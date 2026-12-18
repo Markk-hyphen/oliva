@@ -59,6 +59,10 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   (the base has 2 HIGH with a fix, the built image 0). PHP and FrankenPHP are not Debian packages: they move
   only with the `FROM`. `deps.sh audit` still scans the base, so it lists what the upgrade fixed:
   `docs/oliva/actualizaciones.md`, "The image you build", says how to scan what runs, and the cache limit.
+- **supercronic v0.2.46 → v0.2.52, verified by its sha256** (X50): a release asset replaced upstream now fails
+  the build instead of being baked into every image. Its Go findings go from 20 to 6 HIGH; the 6 left are Go
+  1.27.4's `net/http` (fixed in Go 1.27.5, published 2026-12-10, after v0.2.52), waiting on a supercronic
+  release. Oliva runs it with no HTTP listener (no `-prometheus-listen-address`): read, not measured.
 - **Symfony 7.4.24 → 7.4.27** (dev and prod images). Most fixes touch features Oliva does not enable
   (HttpCache, sessions in Redis/PDO, remember-me, login links, RedirectController); the ones that matter
   for every app: the client IP behind a trusted proxy (a hop like `unknown` in `X-Forwarded-For` now stops

@@ -231,7 +231,7 @@ report_images() {
   # supercronic lives in the default backend's image, scheduler present or not (OS18: the joints stay, inert).
   local sc_cur="" sc_new
   if slot_is_oliva_default backend; then
-    sc_cur="$(awk -F= '/SUPERCRONIC_VERSION=/ {print $2; exit}' backend/Dockerfile 2>/dev/null || true)"
+    sc_cur="$(supercronic_version backend/Dockerfile)"
     [[ -n "$sc_cur" ]] || warn "could not read SUPERCRONIC_VERSION from backend/Dockerfile"
   fi
   if [[ -n "$sc_cur" ]]; then
@@ -607,6 +607,11 @@ audit_summary() {
   mkdir -p "$(dirname "$prev")"
   sort -u "$cur" > "$prev"
 }
+
+# supercronic_version <Dockerfile>: the version its `ENV SUPERCRONIC_VERSION=` line pins, or nothing. Anchored on
+# the instruction: until 1.15.1 it took the first line that merely contained the name, and a comment mentioning it
+# (the X50 one did, measured) became the "version" the report compared, with no warning (it warns only on empty).
+supercronic_version() { awk -F= '/^ENV SUPERCRONIC_VERSION=/ {print $2; exit}' "$1" 2>/dev/null || true; }
 
 # Solo las imágenes base (lo usa el CI). No toca paquetes ni el state file.
 cmd_scan_images() {
