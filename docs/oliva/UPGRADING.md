@@ -34,8 +34,9 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 
 ## 1.15.1
 
-> **Security patch release.** Symfony 7.4.27 (the 2026-12-16 advisories, 41 of them on 7.4.24) and the
-> frontend's tooling, within their ranges.
+> **Security patch release.** PHP 8.3.38 on FrankenPHP 1.14.2 (both security releases of 2026-12-17),
+> Debian's fixes in the backend image, Symfony 7.4.27 (the 2026-12-16 advisories, 41 of them on 7.4.24) and
+> the frontend's tooling, within their ranges.
 
 **Action required in the app**
 
@@ -47,6 +48,17 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 
 **What changed**
 
+- **PHP 8.3.37 → 8.3.38, FrankenPHP 1.14.0 → 1.14.2** (`backend/Dockerfile`). PHP fixes 15 vulnerabilities
+  (on thread-safe builds like FrankenPHP's, an argument ending mid-character hung `escapeshellarg()` threads);
+  FrankenPHP 1.14.1 and 1.14.2 fix 16 of their own, worker mode among them (`SID` and `php://input` leaking
+  between requests). New 400s for request targets that bypassed Caddy path rules (`x:admin`, an encoded `?`,
+  a `..` in a `root` built from the request) and a 408/400 for a body that cannot be read whole: none applies
+  to Oliva's Caddyfile (fixed `root`, no worker `match`). A deploy recreates the containers, which is what
+  makes it take effect; `verify` step `php-version` checks the running PHP matches the pin.
+- **`apt-get upgrade` in the backend image**: Debian's fixes published since the FrankenPHP image was built
+  (the base has 2 HIGH with a fix, the built image 0). PHP and FrankenPHP are not Debian packages: they move
+  only with the `FROM`. `deps.sh audit` still scans the base, so it lists what the upgrade fixed:
+  `docs/oliva/actualizaciones.md`, "The image you build", says how to scan what runs, and the cache limit.
 - **Symfony 7.4.24 → 7.4.27** (dev and prod images). Most fixes touch features Oliva does not enable
   (HttpCache, sessions in Redis/PDO, remember-me, login links, RedirectController); the ones that matter
   for every app: the client IP behind a trusted proxy (a hop like `unknown` in `X-Forwarded-For` now stops
