@@ -177,7 +177,8 @@ slot "$D" scheduler absent --yes
 check "💥 a custom card still 'pending' on the scheduler: refused, answer it first" '[[ $RC != 0 ]] && has "pending" && has "answer it first" && same "$D" "$pre"'
 
 echo "── F3 live: the slot's running containers are stopped and removed, its volume kept and named (N15)"
-export GATEWAY_PORT=18094 DB_PORT=55494 RABBITMQ_PORT=55694 RABBITMQ_MANAGEMENT_PORT=55695
+# Host ports under 32768: above it the kernel lends them to outgoing connections, and the bind fails now and then (CI, 2026-12-18).
+export GATEWAY_PORT=18094 DB_PORT=25494 RABBITMQ_PORT=25694 RABBITMQ_MANAGEMENT_PORT=25695
 born f3live --queue=default; L="$D"
 ( cd "$L" && docker compose up -d --wait rabbitmq ) > "$L.up.log" 2>&1 || { cat "$L.up.log" >&2; stop "rabbitmq of $L"; }
 check "control: rabbitmq runs in the app's project" '[[ -n "$(docker ps -q --filter label=com.docker.compose.project=f3live --filter label=com.docker.compose.service=rabbitmq)" ]]'

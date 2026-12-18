@@ -475,6 +475,11 @@ jobs:
         if: steps.own.outputs.yes == 'true'
         name: ./oliva slot, the listing, the refusals and the moves (tests/slot-cmd.sh)
         run: tests/slot-cmd.sh "$RUNNER_TEMP/slot-cmd"
+      -
+        # Once, not per Compose version: it tests git merges. It broke on main unseen (2026-12-18) because only the local battery ran it.
+        if: steps.own.outputs.yes == 'true' && matrix.compose == 'runner'
+        name: The slot rule across a sync (tests/sync-slot-rule.sh)
+        run: tests/sync-slot-rule.sh "$RUNNER_TEMP/sync-slot-rule"
 
   prod-config:
     # Guarda barata (sin build, segundos): el stack prod solo se testea acá vía

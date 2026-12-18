@@ -67,7 +67,7 @@ FE="$WORK/${P}fe"; API="$WORK/${P}api"; LEAN="$WORK/${P}lean"   # real directori
 # the checkout's bind mounts, `migrate` exits 1 and every backend step goes red. As ci.yml's `tests` job does.
 vrun() { local a="$1" port="$2" log="$3"; shift 3
   ( cd "$WORK/$P$a" && env HOST_UID="$(id -u)" HOST_GID="$(id -g)" "$@" COMPOSE_PROJECT_NAME="$P$a-dev" \
-      GATEWAY_PORT="$port" DB_PORT=$((port + 37000)) timeout 1800 scripts/oliva/verify.sh ) > "$log" 2>&1; }
+      GATEWAY_PORT="$port" DB_PORT=$((port + 7000)) timeout 1800 scripts/oliva/verify.sh ) > "$log" 2>&1; }
 summary() { sed -n '/── verify:/,$p' "$1" | grep -E '^   (PASS|FAIL|SKIP|WARN) '; }
 # no_red <log>: verify printed its summary and no step in it is red. A verify that died before its summary (a `die`
 # inside a step, `set -e`) has no FAIL line to find: without the first half, "no step red" would hold on it.

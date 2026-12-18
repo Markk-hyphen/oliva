@@ -18,7 +18,7 @@ keeps honouring it on every sync.
 after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
 (the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
-with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). Next: the deferred deps cycle (1.15.1: Debian's updates in the backend image, supercronic v0.2.52 with a checksum, Mercure v1.1.8), then phase C (1.16.0). Branch `feat/scaffolding` (pushed). **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). The deferred deps cycle shipped as **1.15.1** (2026-12-18). Next: phase C (1.16.0); its first measurements are done (ledger, "Phase C, measurements") and OS21 is decided. **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -68,6 +68,7 @@ if `generate` dies inside the substitution, `env_set` writes an empty value (�
 | OS18 (Q7) | **With queue, realtime or scheduler absent, the default backend keeps its joint code** (AMQP transports, Mercure bundle, supercronic), inert: its files stay identical in every default app (owned hash, 3-way, drift); the absent slot's services, images, ports, secrets and directories go. Revisit when a backend kind makes the joints per state. Maintainer, 2026-12-09. |
 | OS19 | **Official kinds are not part of this epic: they are an open track that never closes.** Phases D (the FastAPI kind) and E (its net) leave the epic; OS14, OS16 and OM12 travel with them as the design of the first candidate. Oliva takes on a kind when it is sustainable and a community stands behind it, one at a time, each with its own phase 0 (roadmap, "Official kinds: an open track"). The epic ships the **mechanism** (C1–C5) and proves it with fidelity, not with files alone: the test kind is executable (its files are the control backend of `tests/custom-backend/backend`, which already passes conformance), born with `--backend=testkind`, built, `./oliva conformance` and `verify` green at v1 and again after each sync (v2, v3, with app edits inside the slot), and it carries a small lockfile for C5's `lock` class. Until an official kind ships, `--backend=<name>` for a name that is not one refuses saying no official kind exists yet and that `--backend=custom` is available. Maintainer, 2026-12-10. |
 | OS20 | **The release split (OS11, decided at the end of phase B): 1.15.0 ships the state model (A), absent slots (B), `./oliva slot` (F) and CI/docs (G), plus the fixes of X48 (a sync to an unknown ref says "nothing to bring", rc 0) and X49 (the straight crossing's cascade of reds) found by OM11. The kind mechanism (C, with its executable test kind) goes to 1.16.0.** Why: B is done and proven on the three apps (OM11); F cannot wait (the guards of B4 and UPGRADING's B6 action already name `./oliva slot`); C is the riskiest phase and gives the three apps nothing today. Maintainer, 2026-12-10. |
+| OS21 | **The kind rule's base comes from git, located by the marker and checked against the files; no receipt.** (1) The marker records the Oliva version the slot's files came from. (2) The base is `kinds/<slot>/<kind>/` at the **oldest first-parent commit of the merged ref holding that `OLIVA_VERSION`**: never any ancestor (87 ancestors of `release` say 1.14.2, one on its first-parent line), never the app's tree, where the app may have edited `kinds/`; the new side is read from the ref too. (3) Before merging, what that version brought over the previous different one is looked for in the slot: **none of it there → refused, naming the version; some files without it → named, and the sync goes on** (the app rejected it, or the record is false: the content cannot tell). No version, or one not on that line (a typo, a shallow clone) → refused. Discarded, measured (M2): a receipt in the app (a second source of truth: regenerated, edited or wrong, it loses changes silently), the merge base alone (silent after a merge by hand), exact matches of the owned files (blind when all were edited; refuses a backport), and the nearest version by changed lines (**approved first, then withdrawn**: it refuses, on every sync, an app that rejected one big change on purpose). Maintainer, 2026-12-18. |
 
 ## The questions behind OS12–OS17 (answered 2026-12-09; kept for their origin)
 
@@ -684,10 +685,16 @@ confined to the slot's lists (refused at load otherwise); `needs database`, `sup
 declared hooks; env manifest rows; tier. A lint: a `renamed` line whose old path is not in the previous version's
 manifest is reported as stale (OM10 rule 2).
 **C2 — birth by materialization:** copy the kind's files into the slot, record the kind's version in the marker
-(`backend=fastapi` plus the version the files came from, needed by C3 for the base).
+(`backend=fastapi` plus the version the files came from, needed by C3 for the base: OS21). The marker's reader
+refuses unknown keys today (`OLIVA_MARKER_KEYS`): the new key goes there, and only birth and a finished sync write it.
 **C3 — the kind rule in the sync**, after the identity and slot rules, from OM10's prototype with its three rules:
 EOL-aware merge, one-hop renames, owned-edited-unchanged left as drift; owned edited by the app always seeded;
-modes set explicitly; conflicts seeded in the index (rerere records the text ones only, R18).
+modes set explicitly; conflicts seeded in the index (rerere records the text ones only, R18). The base: OS21.
+Two things measured before starting (ledger): `cmd_start` must merge with `--no-commit` and commit after the rules
+(M1), and the slot rule must keep the default's files out of a kind's slot, as it does for `custom`. Open, to settle
+here: the way out of OS21's refusal for an app that rejected *everything* a version brought. The message must offer
+it, for that version only; re-dating the marker is not it (the rule would take the app's files for unedited ones and
+update them).
 **C4 — drift and fingerprint** (N6, R19): doctor, verify, deploys; "the marker says fastapi, the files are the
 default's" → red naming both.
 **C5 — `sync.sh locks` per kind** (the `lock` class: regenerated, never merged).
@@ -699,7 +706,7 @@ Without an official kind shipped, `--backend=<name>` that names none refuses: "n
 `--backend=custom` is available".
 - 💥 each of OM10's mutations against the product code, plus: a manifest line `owned compose/frontend/dev.yml` in
   a backend kind → refused at load; the marker's kind version removed → C3 refuses (no base), never merges
-  against nothing.
+  against nothing; and every situation of `tests/scaffolding/kind-base/probe.py` through the real `sync.sh start`.
 
 ### Phases D and E — carried out of the epic (OS19)
 
@@ -1366,3 +1373,19 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
   **For B7:** `sync.sh locks` regenerates `frontend/yarn.lock` when Oliva's side has one (`git cat-file -e
   "$theirs:frontend/yarn.lock"`), so with the frontend absent it would call `run_yarn` (now refused, loudly): the slot
   rule must keep the frontend's lock out, and `locks` skip it.
+- **Phase C, measurements** (2026-12-17/18, no product code).
+  - **M1, the sync's flow:** with today's `git merge --no-ff` (a clean merge commits at once, the rules amend it), a
+    conflict seeded by the kind rule leaves `UU` with no merge in progress: the amend fails (128), rerere records
+    nothing, and the merge commit stays without the kind. With `--no-commit`, then the rules, then the commit: refused
+    while anything is unmerged, recorded by rerere, two parents. `rerere.autoupdate`, which `sync.sh` turns on, stages
+    a replayed resolution: C3 decides whether an owned file may skip the review that way.
+  - **The slot rule and a kind:** an app with `backend=<kind>` synced to a version that changes the default backend
+    gets the default's new files in `backend/`, with no conflict and no word: `slot_owned_by_app` is `custom` only.
+  - **M2, the base** (`tests/scaffolding/kind-base/probe.py`: real merges with OM10's prototype, 17 situations, 7 ways;
+    the kind has a rename, a delete, a binary and a rewritten file). Situations with a silent loss: evidence (OS21) 0,
+    nearest 0, the merge base 3, exact matches 3, the app's tree 4, the marker alone 5, a receipt 6; with the evidence
+    check mutated away, 5, and the probe is red. `nearest` refuses the app that rejected one big change; exact matches
+    refuse a backport. **Known limit of OS21:** a false record plus one change of that version ported by hand passes,
+    naming every file that lacks the rest. A record older than the files is not refused: it cost conflicts, no loss. The
+    version lookup was checked on the real history, 1.13.0 to 1.15.1: the commit found on `release` is the tag's, and
+    on `main` it has the same product files. Not measured: a kind of real size, and the rule inside `sync.sh`.

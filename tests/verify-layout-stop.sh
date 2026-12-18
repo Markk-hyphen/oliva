@@ -40,7 +40,8 @@ case_() {
 }
 # Nothing should start; a verify that does not stop (a regression) starts the stack: never on the host's usual
 # ports (another app's dev stack holds them), and removed by its project label, even when Compose cannot resolve it.
-export GATEWAY_PORT=18091 DB_PORT=55491 RABBITMQ_PORT=55691 RABBITMQ_MANAGEMENT_PORT=55692
+# Host ports under 32768: above it the kernel lends them to outgoing connections, and the bind fails now and then (CI, 2026-12-18).
+export GATEWAY_PORT=18091 DB_PORT=25491 RABBITMQ_PORT=25691 RABBITMQ_MANAGEMENT_PORT=25692
 clean() {
   docker ps -aq --filter "label=com.docker.compose.project=$1" | xargs -r docker rm -f >/dev/null 2>&1
   docker volume ls -q --filter "label=com.docker.compose.project=$1" | xargs -r docker volume rm >/dev/null 2>&1
