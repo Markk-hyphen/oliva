@@ -770,6 +770,16 @@ jobs:
           fi
           tests/deps-summary.sh
 
+      -
+        # Oliva's own test (X53): every secret-shaped value in a file that reaches an app is refused.
+        name: publicly known secrets (tests/known-public-secrets.sh)
+        run: |
+          if [ ! -f tests/known-public-secrets.sh ]; then
+            echo "::notice::not Oliva's own repository (no tests/known-public-secrets.sh): nothing to do"
+            exit 0
+          fi
+          tests/known-public-secrets.sh
+
   lint:
     name: Docker Lint
     runs-on: ubuntu-latest

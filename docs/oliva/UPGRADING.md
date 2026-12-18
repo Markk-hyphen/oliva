@@ -36,7 +36,8 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 
 > **Security patch release.** PHP 8.3.38 on FrankenPHP 1.14.2 (both security releases of 2026-12-17),
 > Debian's fixes in the backend image, Symfony 7.4.27 (the 2026-12-16 advisories, 41 of them on 7.4.24), the
-> Mercure hub 1.1.9 and the frontend's tooling, within their ranges.
+> Mercure hub 1.1.9 and the frontend's tooling, within their ranges; three more publicly known secret values
+> refused (X53: see the `[host]` action).
 
 **Action required in the app**
 
@@ -45,6 +46,13 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   back; `composer why-not symfony/http-foundation 7.4.27` names it.
 - [decision] PHPUnit 12.5.50 no longer requires `myclabs/deep-copy`, so a lock without another package
   needing it drops it. If your own tests use `DeepCopy\…`, add it: `composer require --dev myclabs/deep-copy`.
+- [host, guard: env] Three more values are refused as publicly known (X53): `ChangeMe` and
+  `ChangeThisMercureHubJWTSecretKey` (both in `backend/docs/production.md`, which every app has) and Mercure's
+  own documented default, `!ChangeThisMercureHubJWTSecretKey!`. A host whose `.env` holds one of them as a secret
+  has its deploy stopped before `down` (`APP_SECRET is a publicly known value → ./oliva env init`), and the hub
+  and the production backend refuse to start on it. On that host: `./oliva env init` (it generates a new value;
+  the Mercure key pair stays equal), then deploy. What was signed with the old value stops verifying once (for
+  `APP_SECRET`, Symfony's signed URLs, remember-me cookies, CSRF tokens of forms already open).
 
 **What changed**
 
@@ -80,6 +88,11 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
   own code: a publish whose `id` is not printable ASCII now gets a 400, and a subscribe request's topics (URL
   Patterns, URI templates) may total 8 KiB, with costly regexp groups refused. Oliva's publishing (the relay, no
   custom `id`) and its demo use none of these.
+- **Three publicly known secret values added to the list** (`scripts/oliva/known-public-secrets.sha256`, X53):
+  the list promised every value a secret ever had in a tracked file of Oliva, and two in
+  `backend/docs/production.md` were missing (`ChangeMe` is not a placeholder to the check: it is case-sensitive).
+  `env check`, `env init`, the hub's and the backend's entrypoints read the same list. Oliva's CI now checks that
+  every secret-shaped value in a file that reaches an app is refused (`tests/known-public-secrets.sh`).
 - **Frontend tooling** within `package.json`'s ranges: `cross-spawn` 7.1.2 closes the critical advisory
   (via eslint); `yarn audit` goes from 6 to 3 moderate, all `css-what` under cssnano 5 (build time only;
   its fix needs cssnano's next major). Runtime packages: `sweetalert2` 11.26.28 only.
