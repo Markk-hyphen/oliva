@@ -120,6 +120,30 @@ disponible** (`--ignore-unfixed`), y lee `.trivyignore` para los CVEs aceptados.
 pin de Trivy se bumpea en el ciclo de deps como cualquier otra imagen (nunca < 0.71.1:
 la v0.69.4 estuvo comprometida en un incidente de supply-chain).
 
+### The image you build (since 1.15.1)
+
+Since 1.15.1 the default backend's Dockerfile runs `apt-get upgrade` over the FrankenPHP base: FrankenPHP
+publishes its image on its own releases, not on Debian's, and between two of them the base carries Debian
+packages that already have a fix (measured 2026-12-10: every HIGH/CRITICAL of the base had one). So the
+backend image you run has fewer findings than the base `deps.sh audit` scans: **the audit over-reports the
+backend's Debian layer**, it never under-reports it. To see what runs, scan the built image with the same
+Trivy:
+
+```bash
+OLIVA_STACK=prod docker compose $(./oliva compose-files prod) build backend
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.72.0 \
+  image --severity HIGH,CRITICAL --ignore-unfixed <project>-backend:prod
+```
+
+The three Alpine images do the same with `apk upgrade`: the hub, the gateway and the frontend's production
+image. There too the audit lists what the built image no longer has; Caddy itself moves only with the `FROM`.
+
+Two limits. The upgrade does not move PHP nor FrankenPHP (compiled from source, not Debian packages: the
+runtime layer above still covers them). And Docker caches that layer: a host that rebuilds with its cache
+keeps the Debian (or Alpine) packages of its first build until the `FROM` changes. To take the latest on a host
+without waiting for a new `FROM`: `docker compose … build --pull --no-cache backend` (or `gateway`, `frontend`,
+`realtime`), then the deploy.
+
 ## Lado fork: traer Oliva
 
 Una app nueva nace con `git clone -b release` + `./oliva init "<nombre>"` (ver README).

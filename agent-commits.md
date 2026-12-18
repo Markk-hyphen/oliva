@@ -1677,3 +1677,41 @@ Phase 2 (realtime hub, target 1.10.0) starts at the runbook's step 1 and must de
 - **Measured, not argued:** every step with its 💥 cases, each alone with a clean control; the twins (a slot moved back vs an app born with it) equal in their whole trees; the battery (29 tests) and OM11 on the three apps' copies on the final code.
 - **Found by running:** X48 (a sync to a ref never fetched passed silently), X49 (14 reds hiding the one fix), the move that the upfront states check blocked, the marker order, a `while` under `pipefail` failing silently.
 - **Scope kept (OS19, OS20):** the kind mechanism (C) goes to 1.16.0; official kinds are an open track. The deps cycle (base images' CVEs, supercronic's checksum X50) deferred past the release by the maintainer, and said in the notes.
+
+## [friction · X51] `deps.sh update` survives an update that removes a package (1.15.1)
+**Hash:** `bf125da`; this entry in a later commit
+**Branch:** `main` (before the deps branch was cut), carried by `chore/deps-2026-12-17`
+**Date:** 2026-12-17
+
+### Changes
+| File | Type | Description |
+|---|---|---|
+| `scripts/oliva/deps.sh` | modified | `lock_diff_summary` (awk) replaces `join` over two `sort`ed lists: needs no order, prints C-sorted lines, lists removed packages (`→ (eliminado)`). |
+| `tests/deps-summary.sh` | new | Offline fixture test: S0 reproduces the old failure under `en_US.UTF-8` (SKIP where the locale is missing); S1–S8 the summary's cases. |
+| `.github/workflows/ci.yml` | modified | The test runs next to `deps-slot`. |
+
+### Why
+- **Found by running the 2026-12-17 cycle, not by reading:** under `en_US.UTF-8`, `sort` ignores punctuation (`symfony/cache-contracts` before `symfony/cache`) and `join` checks its order only when a line has no pair. The first update that removed a package (`myclabs/deep-copy`) ended `join: input is not in sorted order`, exit 1, under `set -e`: after writing the locks, before `verify`, nothing committed and no word of what to do. A silent-ish failure in the tool that keeps every app current.
+- **Why awk and not `LC_ALL=C sort`:** forcing the locale fixes this order but keeps a summary that depends on two sorts agreeing with `join`; reading both lists into a map needs no order at all, and adding the removed packages came for free.
+- **Proven:** control green; each mutation alone red on its own cases (old join: S1 S3 S5 S5b S7 S8; no removed loop: S3 S7; no final sort: S8; no MAJOR mark: S5 S5b). CI 50210713111.
+
+## [friction · X53] three publicly known secret values refused; every product file's secrets checked (1.15.1)
+**Hash:** `326587d`; this entry in the next commit
+**Branch:** `chore/deps-2026-12-17`
+**Date:** 2026-12-18
+
+### Changes
+| File | Type | Description |
+|---|---|---|
+| `scripts/oliva/known-public-secrets.sha256` | modified | Three hashes appended (append-only): `ChangeMe` and `ChangeThisMercureHubJWTSecretKey` (shown in `backend/docs/production.md`), `!ChangeThisMercureHubJWTSecretKey!` (Mercure's documented default). |
+| `tests/known-public-secrets.sh` | new | Static: every secret-shaped `NAME=value` (name ending in SECRET, PASSWORD, PASSPHRASE, `_KEY`, `_TOKEN`) in a product file (tracked, not a project path) is a placeholder, a listed value or a neutral DSN; interpolations and `%param%` skipped; rc 2 on an empty project-paths list or nothing scanned. |
+| `.github/workflows/ci.yml` | modified | Step "publicly known secrets", Oliva's repository only. |
+| `docs/oliva/UPGRADING.md` | modified | 1.15.1: `[host, guard: env]` action, `./oliva env init` on a host holding one of the values, and what stops verifying when `APP_SECRET` changes. |
+| `docs/friction-log.md` | modified | X53, fixed. |
+| `agent-commits.md` | modified | This entry (next commit). |
+
+### Why
+- **A security failure with no noise:** the list's header promises every value a secret ever had in a tracked Oliva file, but two values in a doc that reaches every app were not in it, and the placeholder match is case-sensitive (`ChangeMe` is not `changeme…`). A production hub or backend started on them with no message. Found while testing the hub's key guard in the Mercure step (the probe hung because the guard let Mercure's own default through), so fixed in the same release per the rule for silent failures with security impact, with the maintainer's OK.
+- **A test, not only three hashes:** the bug class is "a tracked value nobody listed"; the test closes it for the next doc that shows an example. `tests/` stays out on purpose: its fixtures stand for real values.
+- **The app's cost is stated:** a host already running one of these values has its deploy stopped before `down` by `env check`; hence the labelled action, guarded by `env`, rather than prose.
+- **Proven:** test red before (4 values, `production.md:64/65/91/92`), green after (17); eight mutations with a control, each as expected; `env check --prod` refuses each value (the old list let `ChangeMe` through); `env init` repairs, keeping the Mercure pair equal; the rebuilt hub and the production backend refuse them at start; `lint_upgrade_actions` green, 💥 `guard: envx` red. CI 50239122290.

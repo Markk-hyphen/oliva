@@ -22,7 +22,12 @@
 # 1.14.0-php8.3.37 (2026-11-26): PHP 8.3.37 (2026-11-19, security) is only published on
 # FrankenPHP 1.14.0 (no 1.13.5-php8.3.37 exists), so the PHP patch brings a FrankenPHP minor
 # with it. After any FrankenPHP minor, verify.sh [mercure] is mandatory.
-FROM dunglas/frankenphp:1.14.0-php8.3.37 AS frankenphp_upstream
+# 1.14.2-php8.3.38 (2026-12-17): PHP 8.3.38 (same day, security: 15 fixes, ZTS escapeshellarg hang
+# and escapeshellcmd injection among them) exists only on FrankenPHP 1.14.2 (no 1.14.1-php8.3.38),
+# itself two security releases (1.14.1, 1.14.2): worker-mode leaks between requests (SID, php://input),
+# new 400s for request targets that bypassed path rules. None of their behaviour changes touches this
+# Caddyfile: fixed `root`, no worker `match`, no `max_threads`.
+FROM dunglas/frankenphp:1.14.2-php8.3.38 AS frankenphp_upstream
 
 # The different stages of this Dockerfile are meant to be built into separate images
 # https://docs.docker.com/develop/develop-images/multistage-build/#stop-at-a-specific-build-stage
@@ -49,8 +54,15 @@ ENV SYMFONY_TRUSTED_PROXIES=PRIVATE_SUBNETS
 VOLUME /app/var/
 
 # persistent / runtime deps
+# `apt-get upgrade` (since 1.15.1): the FrankenPHP image is rebuilt on its own releases, not on
+# Debian's, so between two of them it carries Debian packages with a published fix (2026-12-10: every
+# HIGH/CRITICAL of the base had one). PHP and FrankenPHP are not dpkg packages: this never moves them.
+# Its limit: Docker caches this layer, so a host rebuilding with its cache keeps the packages of its
+# first build until the FROM changes; `docker compose build --pull --no-cache backend` takes Debian's
+# latest. And `deps.sh audit` (Trivy) scans the BASE image, not this one: it keeps listing what this
+# line fixed. To see what runs: docs/oliva/actualizaciones.md ("the image you build").
 # hadolint ignore=DL3008
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
 	acl \
 	curl \
 	file \
@@ -128,9 +140,17 @@ RUN --mount=type=bind,from=ghcr.io/php/pie:1.5.3-bin,source=/pie,target=/usr/loc
 	rm -rf /var/lib/apt/lists/*
 
 # supercronic — used by the scheduler service
-ENV SUPERCRONIC_VERSION=v0.2.46
+# Verified by its sha256 (X50, since 1.15.1): a release asset replaced upstream must fail the build, not be
+# baked into every app's image. The hash is an ENV, not an ARG, so `--build-arg` cannot skip the check, and
+# on a line of its own (deps.sh reads the version line with awk). Bumping the version means a new hash:
+# GitHub's asset digest (gh api repos/aptible/supercronic/releases/tags/<v>) and the sha1 in the release
+# notes must agree with what you download. amd64 only, as before.
+ENV SUPERCRONIC_VERSION=v0.2.52
+ENV SUPERCRONIC_SHA256=e618162b8c48b42027460defcfebf68349011c99c65e263a9965623a035be48f
 RUN curl -fsSL "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-amd64" \
 	-o /usr/local/bin/supercronic \
+	&& printf '%s  %s\n' "${SUPERCRONIC_SHA256}" /usr/local/bin/supercronic > /tmp/supercronic.sha256 \
+	&& sha256sum -c /tmp/supercronic.sha256 && rm /tmp/supercronic.sha256 \
 	&& chmod +x /usr/local/bin/supercronic
 
 # https://getcomposer.org/doc/03-cli.md#composer-allow-superuser
