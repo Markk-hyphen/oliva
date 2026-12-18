@@ -18,7 +18,7 @@ keeps honouring it on every sync.
 after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
 (the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
-with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). The deferred deps cycle shipped as **1.15.1** (2026-12-18). Next: phase C (1.16.0); its first measurements are done (ledger, "Phase C, measurements") and OS21 is decided. **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). The deferred deps cycle shipped as **1.15.1** (2026-12-18). Next: phase C (1.16.0); its measurements are done (ledger, "Phase C, measurements"), OS21–OS24 are decided, and C1 is in progress on `feat/kinds`. **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -69,6 +69,9 @@ if `generate` dies inside the substitution, `env_set` writes an empty value (�
 | OS19 | **Official kinds are not part of this epic: they are an open track that never closes.** Phases D (the FastAPI kind) and E (its net) leave the epic; OS14, OS16 and OM12 travel with them as the design of the first candidate. Oliva takes on a kind when it is sustainable and a community stands behind it, one at a time, each with its own phase 0 (roadmap, "Official kinds: an open track"). The epic ships the **mechanism** (C1–C5) and proves it with fidelity, not with files alone: the test kind is executable (its files are the control backend of `tests/custom-backend/backend`, which already passes conformance), born with `--backend=testkind`, built, `./oliva conformance` and `verify` green at v1 and again after each sync (v2, v3, with app edits inside the slot), and it carries a small lockfile for C5's `lock` class. Until an official kind ships, `--backend=<name>` for a name that is not one refuses saying no official kind exists yet and that `--backend=custom` is available. Maintainer, 2026-12-10. |
 | OS20 | **The release split (OS11, decided at the end of phase B): 1.15.0 ships the state model (A), absent slots (B), `./oliva slot` (F) and CI/docs (G), plus the fixes of X48 (a sync to an unknown ref says "nothing to bring", rc 0) and X49 (the straight crossing's cascade of reds) found by OM11. The kind mechanism (C, with its executable test kind) goes to 1.16.0.** Why: B is done and proven on the three apps (OM11); F cannot wait (the guards of B4 and UPGRADING's B6 action already name `./oliva slot`); C is the riskiest phase and gives the three apps nothing today. Maintainer, 2026-12-10. |
 | OS21 | **The kind rule's base comes from git, located by the marker and checked against the files; no receipt.** (1) The marker records the Oliva version the slot's files came from. (2) The base is `kinds/<slot>/<kind>/` at the **oldest first-parent commit of the merged ref holding that `OLIVA_VERSION`**: never any ancestor (87 ancestors of `release` say 1.14.2, one on its first-parent line), never the app's tree, where the app may have edited `kinds/`; the new side is read from the ref too. (3) Before merging, what that version brought over the previous different one is looked for in the slot: **none of it there → refused, naming the version; some files without it → named, and the sync goes on** (the app rejected it, or the record is false: the content cannot tell). No version, or one not on that line (a typo, a shallow clone) → refused. Discarded, measured (M2): a receipt in the app (a second source of truth: regenerated, edited or wrong, it loses changes silently), the merge base alone (silent after a merge by hand), exact matches of the owned files (blind when all were edited; refuses a backport), and the nearest version by changed lines (**approved first, then withdrawn**: it refuses, on every sync, an app that rejected one big change on purpose). Maintainer, 2026-12-18. |
+| OS22 | **What a kind can do and what an app uses are two facts, in two files.** `kind.txt` says what the kind supports (data, the same in every app); `backend/CONTRACT.md`, which the kind ships with its clauses answered (class `shared`: the app edits its declarations, the kind its clauses), says what this app uses. "Uses queues: yes" under a kind that supports none is refused, and `./oliva slot queue absent` reads the card under a kind as it does under `custom`. Discarded: `kind.txt` alone (it cannot know whether this app sends messages: a worker that never runs would go unsaid). Maintainer, 2026-12-18. |
+| OS23 | **A kind's compose files (`compose/backend/dev*.yml`) are not edited in an app**, like the default's: the `compose-layout` guard compares them with the kind's own copies, and the app's dev changes go in `compose.override.yml`. base, prod, shared and staging stay Oliva's for every backend. Discarded: handing them to the app as under `custom` (nothing would tell an edit, a missing file or the default's file in their place). Maintainer, 2026-12-18. |
+| OS24 | **A kind's lockfile is updated from the app's lock, replaying exactly the versions the kind changed, and never below what the app already has**; each package kept for that reason is named. The base is OS21's. The kind's build refuses a lock that does not match its manifest (uv: `--locked`, never `--frozen`). Accepted cost: a version the app keeps may be a combination the kind never tested. Discarded, measured (M5): resolving from the app's lock (misses the kind's versions), from the kind's lock (moves the app's own packages), from nothing (both), and merging the lock as text. Maintainer, 2026-12-18. |
 
 ## The questions behind OS12–OS17 (answered 2026-12-09; kept for their origin)
 
@@ -696,8 +699,14 @@ here: the way out of OS21's refusal for an app that rejected *everything* a vers
 it, for that version only; re-dating the marker is not it (the rule would take the app's files for unedited ones and
 update them).
 **C4 — drift and fingerprint** (N6, R19): doctor, verify, deploys; "the marker says fastapi, the files are the
-default's" → red naming both.
-**C5 — `sync.sh locks` per kind** (the `lock` class: regenerated, never merged).
+default's" → red naming both. The compose guard by kind (OS23; M4's prototype told ten cases apart). What misleads
+today (M3): the compose guard advises restoring the default's files, the sync calls `backend/Dockerfile` "the
+framework's" and says to take Oliva's, the card's messages say `backend=custom`, `verify` and `doctor` say "your
+backend's own, outside Oliva's net". `./oliva slot` under a kind reads the card (OS22), writes the kind's dev files and
+never the default's. A deploy removes `docs/` and the root's `*.md` on its host: drift there is not drift.
+**C5 — `sync.sh locks` per kind** (the `lock` class: regenerated, never merged; OS24). After the run, the command
+compares the result with the kind's new lock itself: the tool's own check passes on a lock that merely lacks the
+kind's updates (M5).
 **The test kind** under `tests/` (not shipped), three versions, proves C1–C5: OM10's run (every assertion) as a
 real sync through `sync.sh start`, not the prototype. **Executable (OS19):** its files are the control backend
 (`tests/custom-backend/backend`) plus a small lockfile, so a birth `--backend=testkind` builds and passes `./oliva
@@ -1389,3 +1398,23 @@ a custom app's `.env.backend` is the app's from now on). Release with method ite
     naming every file that lacks the rest. A record older than the files is not refused: it cost conflicts, no loss. The
     version lookup was checked on the real history, 1.13.0 to 1.15.1: the commit found on `release` is the tag's, and
     on `main` it has the same product files. Not measured: a kind of real size, and the rule inside `sync.sh`.
+  - **M3, every reader of the backend's state** (twin apps on 1.15.1 with the control backend, one `custom`, one with a
+    probe kind; real tools). With a card and the naive fix (`slot_owned_by_app` true for a kind), conformance and the
+    whole `verify` are green: nothing in the stack itself needs a kind's name. **Silent:** the sync brings the
+    default's files; `./oliva slot queue default` writes the default's `dev.queue.yml`, byte for byte, and every check
+    is green if the kind has directories of the same names; under the naive fix nobody sees an edited kind file, nor
+    `backend/` holding another backend (static steps): the fix is a list of the kind's own, not the app's ownership.
+    **Loud but misleading:** listed in C4. **A dead end:** `kind.txt` without queues and a card saying yes: the states
+    check asks for `./oliva slot queue absent`, which refuses.
+  - **M4, compose:** the four stacks of the kind app resolve identical to the custom one's. A kind with no
+    `dev.queue.yml` while the queue is present leaves a worker with no target and no image name, unsaid: refused at
+    load (C1). The guard's prototype: clean, edited, missing, the default's file in its place, an extra file, the queue
+    absent with and without its file, a kind incomplete, an edited `base.yml`, and custom and default as controls.
+  - **M5, the lock** (real uv 0.14.0; a kind of three direct packages, an app with two of its own): OS24's rule
+    receives every version of the kind and moves none of the app's; without "never below the app's" it took an app's
+    fastapi from 0.116.1 down to 0.115.6, unsaid. Also seen: a package the kind adds, one it drops, one the app dropped;
+    nothing to replay leaves the lock byte-identical; a failure (no network, an impossible pin) leaves it untouched,
+    then beside a newer manifest, which `--locked` refuses and `--frozen` installs. The manifest itself conflicted when
+    the app's line was next to the kind's: a person resolves it before `locks`. Not measured: other package managers, a
+    lock holding two versions of one package, a kind of real size. **Open before the first official kind:** `deps.sh`
+    skips a kind's packages as "outside Oliva's net" (phase E's).
