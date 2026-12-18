@@ -41,9 +41,14 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 
 **Action required in the app**
 
-- [merge] Run `scripts/oliva/sync.sh locks` as the sync says: it brings your lock to Symfony 7.4.27. If
-  `composer audit` on your branch still lists `symfony/*` advisories, a package of your own holds Symfony
-  back; `composer why-not symfony/http-foundation 7.4.27` names it.
+- [merge] If `backend/composer.json` conflicts on `phpunit/phpunit` (your own updates raised its floor too), keep
+  the higher one (`^12.5.50` or yours), then run `locks`.
+- [merge] Run `scripts/oliva/sync.sh locks` as the sync says: it brings the packages Oliva ships to Symfony
+  7.4.27. It never moves the Symfony packages only your app requires (`symfony/mailer`, `symfony/mime`,
+  `symfony/telegram-notifier`…), and the 2026-12-16 advisories cover some of those too. If it ends with "Found N
+  security vulnerability advisories", finish and merge the sync, then run `scripts/oliva/deps.sh update` (your whole
+  lock within its ranges, `verify`, a commit on its own branch). If an advisory is still listed after that, a
+  package holds Symfony back: `composer why-not <package> 7.4.27` names it.
 - [decision] PHPUnit 12.5.50 no longer requires `myclabs/deep-copy`, so a lock without another package
   needing it drops it. If your own tests use `DeepCopy\…`, add it: `composer require --dev myclabs/deep-copy`.
 - [host, guard: env] Three more values are refused as publicly known (X53): `ChangeMe` and
