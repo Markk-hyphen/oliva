@@ -232,9 +232,10 @@ cut_born() {
   echo "$dir"
 }
 # The next version, as Oliva would ship it: a change in every slot's files, and the layout's sums rewritten.
-NEXT='echo 1.15.1 > OLIVA_VERSION
-  echo "# synthetic 1.15.1" >> compose/queue/base.yml
-  echo "# synthetic 1.15.1" >> compose/realtime/base.yml
+# 99.0.0, never a number Oliva will use: at the real next version the apps are born on it and nothing is handed off.
+NEXT='echo 99.0.0 > OLIVA_VERSION
+  echo "# synthetic 99.0.0" >> compose/queue/base.yml
+  echo "# synthetic 99.0.0" >> compose/realtime/base.yml
   mkdir -p realtime && echo new > realtime/new-thing.txt
   echo "SYNTH_BACKEND=1" >> .env.backend
   echo "<?php // synthetic" > backend/src/SynthThing.php
@@ -246,17 +247,17 @@ layout_ok() { ( cd "$1" && OLIVA_VERIFY_ONLY="states compose-layout" scripts/oli
 present_none() { local d="$1" p; shift; for p in "$@"; do [[ -e "$d/$p" ]] && { echo "present: $p" >&2; return 1; }; git -C "$d" ls-files --error-unmatch -- "$p" >/dev/null 2>&1 && { echo "tracked: $p" >&2; return 1; }; done; return 0; }
 drift_of() { sed -n '/── Drift/,/^$/p' "$1.sync.log"; }
 
-echo "── S11 B7 frontend-only app (backend database queue realtime scheduler absent) → 1.15.1 that changes them"
+echo "── S11 B7 frontend-only app (backend database queue realtime scheduler absent) → 99.0.0 that changes them"
 d="$(cut_born k1 --backend=absent --database=absent --queue=absent --realtime=absent --scheduler=absent)" || stop "cut_born k1"
 synth "$d" cut next "$NEXT"; sync_to "$d" next
-check "the sync ran to its end, handed off to 1.15.1's engine (rc $(cat "$d.sync.rc"))" 'finished "$d" && grep -q "handing off to the sync engine of Oliva 1.15.1" "$d.sync.log"'
+check "the sync ran to its end, handed off to 99.0.0's engine (rc $(cat "$d.sync.rc"))" 'finished "$d" && grep -q "handing off to the sync engine of Oliva 99.0.0" "$d.sync.log"'
 check "no conflict left (compose/queue/base.yml was modify/delete), tree clean" '[[ -z "$(conflicts "$d")" && -z "$(git -C "$d" status --porcelain --untracked-files=no)" ]]'
 check "nothing of an absent slot came back (backend/, .env.backend, compose/queue, realtime/, compose/realtime)" \
   'present_none "$d" backend .env.backend compose/queue compose/realtime realtime compose/backend docs/examples'
 check "the absent block says it, per slot" 'grep -q "^── Absent slots" "$d.sync.log" && grep -q "\[queue=absent\]  compose/queue" "$d.sync.log" && grep -q "\[realtime=absent\]  realtime" "$d.sync.log" && grep -q "\[backend=absent\]  .env.backend" "$d.sync.log"'
-check "the present frontend received 1.15.1 (synth.js, .env.frontend's line)" '[[ -f "$d/frontend/src/synth.js" ]] && grep -q SYNTH_FRONTEND "$d/.env.frontend"'
+check "the present frontend received 99.0.0 (synth.js, .env.frontend's line)" '[[ -f "$d/frontend/src/synth.js" ]] && grep -q SYNTH_FRONTEND "$d/.env.frontend"'
 check "drift does not list an absent slot's file" '! grep -qE "compose/queue|realtime/|\.env\.backend|backend/" <<< "$(drift_of "$d")"'
-layout_ok "$d"; check "compose-layout green after the sync (R13: no absent file back, sums of 1.15.1)" 'grep -q "PASS  compose-layout" "$d.layout.log"'
+layout_ok "$d"; check "compose-layout green after the sync (R13: no absent file back, sums of 99.0.0)" 'grep -q "PASS  compose-layout" "$d.layout.log"'
 
 echo "── S12 B7 API app (frontend absent): yarn.lock changed upstream, locks skip yarn"
 d="$(cut_born k2 --frontend=absent)" || stop "cut_born k2"
@@ -264,7 +265,7 @@ synth "$d" cut next "$NEXT"; sync_to "$d" next
 check "the sync ran to its end, no conflict" 'finished "$d" && [[ -z "$(conflicts "$d")" ]]'
 check "no frontend/, no .env.frontend" 'present_none "$d" frontend .env.frontend compose/frontend'
 check "the dependencies line does not name frontend/yarn.lock" '! grep -q "yarn.lock" <<< "$(grep "cambió dependencias" "$d.sync.log")"'
-check "the backend received 1.15.1 (SynthThing.php, .env.backend's line)" '[[ -f "$d/backend/src/SynthThing.php" ]] && grep -q SYNTH_BACKEND "$d/.env.backend"'
+check "the backend received 99.0.0 (SynthThing.php, .env.backend's line)" '[[ -f "$d/backend/src/SynthThing.php" ]] && grep -q SYNTH_BACKEND "$d/.env.backend"'
 ( cd "$d" && scripts/oliva/sync.sh locks > "$d.locks.log" 2>&1 ); lrc=$?
 check "sync.sh locks: rc 0, SKIP yarn (frontend absent), never regenerating it (rc $lrc)" '(( lrc == 0 )) && grep -q "SKIP yarn (frontend absent)" "$d.locks.log" && ! grep -q "regenerando frontend/yarn.lock" "$d.locks.log"'
 layout_ok "$d"; check "compose-layout green after the sync" 'grep -q "PASS  compose-layout" "$d.layout.log"'
@@ -281,7 +282,7 @@ d="$(cut_born k4)" || stop "cut_born k4"
 synth "$d" cut next "$NEXT"; sync_to "$d" next
 check "finished, no conflict, no absent block" 'finished "$d" && [[ -z "$(conflicts "$d")" ]] && ! grep -q "^── Absent slots" "$d.sync.log"'
 check "every change arrived (compose/queue, realtime/new-thing.txt, .env.backend, SynthThing.php, synth.js)" \
-  'grep -q "synthetic 1.15.1" "$d/compose/queue/base.yml" && [[ -f "$d/realtime/new-thing.txt" && -f "$d/backend/src/SynthThing.php" && -f "$d/frontend/src/synth.js" ]] && grep -q SYNTH_BACKEND "$d/.env.backend"'
+  'grep -q "synthetic 99.0.0" "$d/compose/queue/base.yml" && [[ -f "$d/realtime/new-thing.txt" && -f "$d/backend/src/SynthThing.php" && -f "$d/frontend/src/synth.js" ]] && grep -q SYNTH_BACKEND "$d/.env.backend"'
 
 echo "── S15 💥 the destination's engine without the absent rule: the files come back, and the layout guard says so (R13)"
 d="$(cut_born k5 --queue=absent)" || stop "cut_born k5"
@@ -292,7 +293,7 @@ synth "$d" cut next-norule "$NEXT"'
   grep -q "absent=\"\" # MUTATED" scripts/oliva/sync.sh'
 sync_to "$d" next-norule
 eng="$(git -C "$d" show next-norule:scripts/oliva/sync.sh)"
-check "control of the mutation: the destination engine ran with it, past the data check" 'grep -q "handing off to the sync engine of Oliva 1.15.1" "$d.sync.log" && grep -qF "absent=\"\" # MUTATED" <<< "$eng" && ! grep -q "names nothing" "$d.sync.log"'
+check "control of the mutation: the destination engine ran with it, past the data check" 'grep -q "handing off to the sync engine of Oliva 99.0.0" "$d.sync.log" && grep -qF "absent=\"\" # MUTATED" <<< "$eng" && ! grep -q "names nothing" "$d.sync.log"'
 check "💥 compose/queue is back in the app" '[[ -f "$d/compose/queue/base.yml" ]] || grep -q "compose/queue" <<< "$(conflicts "$d")"'
 ( cd "$d" && git add -A && git commit -qm "taken as merged" --no-edit ) >/dev/null 2>&1
 layout_ok "$d"; check "💥 compose-layout red, naming the absent slot's file" '! grep -q "PASS  compose-layout" "$d.layout.log" && grep -q "compose/queue" "$d.layout.log"'

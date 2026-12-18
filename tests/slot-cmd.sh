@@ -207,9 +207,10 @@ docker network ls -q --filter label=com.docker.compose.project=f4 | xargs -r doc
 echo "── F2 a slot brought back is Oliva's again: the next sync brings its changes; one still absent stays out"
 born f2s --queue=absent; S1="$D"; born f2t --queue=absent; S2="$D"
 slot "$S1" queue default --yes; [[ $RC == 0 ]] || stop "the move of $S1"
-( cd "$CUT" && echo "# changed in $VER-next" >> compose/queue/base.yml && echo "1.15.1" > OLIVA_VERSION \
-  && bash scripts/lib/compose-layout.sh --write-sums >/dev/null && git commit -qam "release: Oliva 1.15.1 (test): the queue changed" \
-  && git tag -a v1.15.1 -m next ) || stop "the next cut"
+# 99.0.0, never a number Oliva will use: with a real next version this broke on main the day it was released.
+( cd "$CUT" && echo "# changed in $VER-next" >> compose/queue/base.yml && echo "99.0.0" > OLIVA_VERSION \
+  && bash scripts/lib/compose-layout.sh --write-sums >/dev/null && git commit -qam "release: Oliva 99.0.0 (test): the queue changed" \
+  && git tag -a v99.0.0 -m next ) || stop "the next cut"
 ( cd "$S1" && scripts/oliva/sync.sh start ) > "$S1.sync.log" 2>&1; rc1=$?
 ( cd "$S2" && scripts/oliva/sync.sh start ) > "$S2.sync.log" 2>&1; rc2=$?
 check "the app whose queue came back: synced (rc $rc1), the queue's change arrived, the layout green" '[[ $rc1 == 0 ]] && grep -q "changed in $VER-next" "$S1/compose/queue/base.yml" && ( cd "$S1" && source scripts/lib/compose-layout.sh && compose_layout_guard )'
