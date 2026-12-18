@@ -683,11 +683,17 @@ R11).
 
 ### Phase C — the kind mechanism (proven by an executable test kind, OS19)
 
-**C1 — the manifest** (`kind.txt`): classes (`owned`, `shared`, `app`, `lock`), mode, `renamed <old> <new>`; paths
-confined to the slot's lists (refused at load otherwise); `needs database`, `supports queue|realtime|scheduler`;
-declared hooks; env manifest rows; tier. A lint: a `renamed` line whose old path is not in the previous version's
-manifest is reported as stale (OM10 rule 2).
-**C2 — birth by materialization:** copy the kind's files into the slot, record the kind's version in the marker
+**C1 — the manifest** (`kind.txt`; done 2026-12-18): `scripts/lib/kind.sh`, its one reader; the format is its header.
+Classes (`owned`, `shared`, `app`, `lock`) with mode, `renamed <old> <new>`, capabilities (the words of
+`slot-states.txt`), `hook locks`; the files under `files/` at the path they take in the app; variables in the kind's own
+`env.manifest`. Refused at load: a path outside the slot's, a listed file missing or a shipped one unlisted, and a
+backend kind that is not complete (Dockerfile, card with its mandatory clauses done, `.env.backend`, one dev file per
+slot it supports, defining only the services that run its image). `oliva_states_check` asks it, so `doctor`, `verify`,
+both deploys and CI stop on a kind they cannot read; an app without a kind never loads it. The lint (stale `renamed`,
+a file git ignores, a mode that differs) runs on every kind shipped. **No tier field:** every kind Oliva ships is
+official, and a field with one value decides nothing. **Not wired yet:** its variables into `env init` and `env check`
+(C2, the birth needs them); the `locks` hook's arguments (C5).
+**C2 — birth by materialization:** copy the kind's files into the slot (mode from the manifest), wire its variables, record the kind's version in the marker
 (`backend=fastapi` plus the version the files came from, needed by C3 for the base: OS21). The marker's reader
 refuses unknown keys today (`OLIVA_MARKER_KEYS`): the new key goes there, and only birth and a finished sync write it.
 **C3 — the kind rule in the sync**, after the identity and slot rules, from OM10's prototype with its three rules:

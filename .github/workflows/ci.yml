@@ -444,6 +444,10 @@ jobs:
         name: The marker's one reader and the slots' rules (tests/slot-state.sh)
         run: tests/slot-state.sh
       -
+        name: A kind's manifest, every way it can be wrong (tests/kind-manifest.sh)
+        if: steps.own.outputs.yes == 'true'
+        run: tests/kind-manifest.sh
+      -
         if: steps.own.outputs.yes == 'true'
         name: The slots' rules in doctor, verify and both deploys (tests/states-check.sh)
         run: tests/states-check.sh "$RUNNER_TEMP/states-check"

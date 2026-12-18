@@ -161,7 +161,7 @@ backend_can() {
     *)
       f="$(_ss_data "$OLIVA_KINDS_DIR")/backend/$st/kind.txt"
       [[ -r "$f" ]] || { _ss_msg "$f is missing: the kind \"$st\" cannot say what it supports."; return 2; }
-      awk -v c="$cap" '$1 == c { f = 1 } END { exit !f }' "$f" ;;
+      awk -v c="$cap" '{ sub(/\r$/, "") } $1 == c { f = 1 } END { exit !f }' "$f" ;;
   esac
 }
 
@@ -208,6 +208,15 @@ oliva_states_check() {
   if ! declare -F oliva_card_read >/dev/null; then
     # shellcheck source=/dev/null
     source "$(dirname "${BASH_SOURCE[0]}")/backend-slot.sh" || { _ss_msg "states: backend-slot.sh cannot be loaded."; return 1; }
+  fi
+  # An official kind is what its manifest says (C1): one Oliva cannot read whole is refused here, before anything asks it.
+  local kst; kst="$(oliva_state backend)" || return 1
+  if [[ " default custom absent " != *" $kst "* ]]; then
+    if ! declare -F oliva_kind_read >/dev/null; then
+      # shellcheck source=/dev/null
+      source "$(dirname "${BASH_SOURCE[0]}")/kind.sh" || { _ss_msg "states: kind.sh cannot be loaded."; return 1; }
+    fi
+    oliva_kind_read backend "$kst" >/dev/null || { _ss_msg "the $kst kind is not valid (above): these files are Oliva's, so restore them as Oliva ships them → git log -- $OLIVA_KINDS_DIR/backend/$kst"; return 1; }
   fi
   local -A S; local line errs=0 s b rc tied=() order=() c4=0 states
   states="$(oliva_states)" || { _ss_msg "states: the marker's slots cannot be read."; return 1; }

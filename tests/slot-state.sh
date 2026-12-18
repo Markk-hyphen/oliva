@@ -10,10 +10,11 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"
 W="$(mktemp -d)"; trap 'chmod -R u+rw "$W" 2>/dev/null; rm -rf "$W"' EXIT
 FAILS=0; ok() { echo "   PASS  $*"; }; bad() { echo "   FAIL  $*"; FAILS=$((FAILS+1)); }
 cd "$W" || exit 1
-mkdir -p scripts/oliva scripts/lib kinds/backend/testkind
-cp "$SRC/scripts/oliva/slot-states.txt" scripts/oliva/
-cp "$SRC/scripts/lib/slot-state.sh" "$SRC/scripts/lib/backend-slot.sh" scripts/lib/
-printf 'needs-database\nsupports-queue\n' > kinds/backend/testkind/kind.txt
+mkdir -p scripts/oliva scripts/lib
+cp "$SRC"/scripts/oliva/{slot-states,slot-paths,slot-services}.txt scripts/oliva/
+cp "$SRC/scripts/lib/slot-state.sh" "$SRC/scripts/lib/backend-slot.sh" "$SRC/scripts/lib/kind.sh" scripts/lib/
+source "$SRC/tests/lib/testkind.sh"
+testkind_write kinds/backend/testkind; testkind_without kinds/backend/testkind supports-realtime supports-scheduler
 export OLIVA_KINDS_DIR="$W/kinds"
 run() { bash -c 'source scripts/lib/backend-slot.sh; "$@"' _ "$@" 2>"$W/err"; }
 rc_of() { run "$@" >/dev/null; echo $?; }
@@ -126,7 +127,7 @@ marker name=app backend=absent database=absent queue=absent realtime=absent sche
 chkB && ok "a frontend-only app (backend and every tied slot absent): valid" || bad "frontend-only: $(cat "$W/err")"
 marker name=app database=absent
 ! chkB && says "database is absent, but the backend (default) needs one" && ! says "sends its updates through a database table" && ok "database absent under the default backend: refused once (the realtime rule does not repeat the fix)" || bad "C4: $(cat "$W/err")"
-mkdir -p kinds/backend/hubkind; printf 'supports-realtime\npublishes-through-database\n' > kinds/backend/hubkind/kind.txt
+testkind_write kinds/backend/hubkind; testkind_without kinds/backend/hubkind needs-database supports-queue supports-scheduler; echo publishes-through-database >> kinds/backend/hubkind/kind.txt
 marker name=app backend=hubkind database=absent queue=absent scheduler=absent
 ! chkB && says "realtime is present and the backend (hubkind) sends its updates through a database table" && ok "realtime through a database table with no database (a kind that needs none otherwise): refused" || bad "C6: $(cat "$W/err")"
 marker name=app backend=hubkind database=absent queue=absent scheduler=absent realtime=absent
