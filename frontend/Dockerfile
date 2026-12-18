@@ -23,6 +23,8 @@ COPY . .
 RUN yarn run build
 
 FROM caddy:2.11.9 AS production
+# Alpine's published fixes, as in gateway/Dockerfile (since 1.15.1; the reason and the limit are there).
+RUN apk upgrade --no-cache
 WORKDIR /usr/share/caddy
 COPY --from=builder /usr/src/app/dist /usr/share/caddy
 COPY --link Caddyfile /etc/caddy/Caddyfile

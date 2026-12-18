@@ -51,4 +51,18 @@ for must in 'dunglas/frankenphp:' 'caddy:' 'node:'; do
   else echo "   FAIL  checkout: ${must}* is missing from the image list"; fails=$((fails + 1)); fi
 done
 
+# 3. supercronic's pin (X50, 1.15.1): read from the ENV instruction, never from a comment that names it, nor from
+#    the SHA256 line next to it.
+cat > "$tmp/Dockerfile.sc" <<'DOCKERFILE'
+# deps.sh reads `SUPERCRONIC_VERSION=` with awk: this comment must not be the answer
+ENV SUPERCRONIC_SHA256=e618162b8c48b42027460defcfebf68349011c99c65e263a9965623a035be48f
+ENV SUPERCRONIC_VERSION=v9.9.9
+DOCKERFILE
+check "supercronic: the ENV line, not a comment naming it" "v9.9.9" "$(supercronic_version "$tmp/Dockerfile.sc")"
+check "supercronic: nothing when there is no pin" "" "$(supercronic_version "$tmp/Dockerfile")"
+check "checkout: supercronic's pin is a version" "1" "$(supercronic_version backend/Dockerfile | grep -cE '^v[0-9]+\.[0-9]+\.[0-9]+$')"
+sc_sum="$(awk -F= '/^ENV SUPERCRONIC_SHA256=/ {print $2; exit}' backend/Dockerfile)"
+check "checkout: supercronic is pinned by a sha256" "1" "$(grep -cE '^[0-9a-f]{64}$' <<<"$sc_sum")"
+check "checkout: the build checks that sha256" "1" "$(grep -c 'sha256sum -c /tmp/supercronic.sha256' backend/Dockerfile)"
+
 (( fails == 0 )) && echo "OK" || { echo "$fails failed"; exit 1; }

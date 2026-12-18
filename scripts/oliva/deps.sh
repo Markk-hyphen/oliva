@@ -231,7 +231,7 @@ report_images() {
   # supercronic lives in the default backend's image, scheduler present or not (OS18: the joints stay, inert).
   local sc_cur="" sc_new
   if slot_is_oliva_default backend; then
-    sc_cur="$(awk -F= '/SUPERCRONIC_VERSION=/ {print $2; exit}' backend/Dockerfile 2>/dev/null || true)"
+    sc_cur="$(supercronic_version backend/Dockerfile)"
     [[ -n "$sc_cur" ]] || warn "could not read SUPERCRONIC_VERSION from backend/Dockerfile"
   fi
   if [[ -n "$sc_cur" ]]; then
@@ -608,6 +608,11 @@ audit_summary() {
   sort -u "$cur" > "$prev"
 }
 
+# supercronic_version <Dockerfile>: the version its `ENV SUPERCRONIC_VERSION=` line pins, or nothing. Anchored on
+# the instruction: until 1.15.1 it took the first line that merely contained the name, and a comment mentioning it
+# (the X50 one did, measured) became the "version" the report compared, with no warning (it warns only on empty).
+supercronic_version() { awk -F= '/^ENV SUPERCRONIC_VERSION=/ {print $2; exit}' "$1" 2>/dev/null || true; }
+
 # Solo las imágenes base (lo usa el CI). No toca paquetes ni el state file.
 cmd_scan_images() {
   echo "# Scan de imágenes base — Trivy ${TRIVY_VERSION} (HIGH/CRITICAL con fix)"
@@ -615,6 +620,28 @@ cmd_scan_images() {
 }
 
 # ── update ─────────────────────────────────────────────────────────────────────
+# lock_diff_summary <before> <after>: one line per package whose version changed, appeared or left,
+# from two "name version" lists. Neither list needs any order: it used `join`, which needs both sorted
+# by its own key, while `sort` under a UTF-8 locale ignores punctuation (symfony/cache-contracts sorted
+# before symfony/cache). join only checks the order when a line has no pair, so it held until an update
+# removed a package (2026-12-17, myclabs/deep-copy): then join failed, and under set -e the update died
+# after the lock was written, before verify, with nothing committed and no word of what to do.
+# ⇑ MAJOR: los techos frenan majors de las deps DIRECTAS; una transitiva puede saltar si la
+# directa declara compatibilidad (orm acepta dbal ^3 || ^4). Mirar el changelog antes de mergear.
+# En 0.x el "major" es el minor (semver de composer: ^0.4 = 0.4.*).
+lock_diff_summary() {
+  LC_ALL=C awk '
+    function major(v,  p) { sub(/^v/, "", v); split(v, p, "."); return p[1] == "0" ? p[1] "." p[2] : p[1] }
+    NR == FNR { b[$1] = $2; next }
+    { a[$1] = $2 }
+    END {
+      for (n in a)
+        if (!(n in b)) print "- " n ": (nuevo) → " a[n]
+        else if (b[n] != a[n]) print "- " n ": " b[n] " → " a[n] (major(b[n]) != major(a[n]) ? "  ⇑ MAJOR" : "")
+      for (n in b) if (!(n in a)) print "- " n ": " b[n] " → (eliminado)"
+    }' "$1" "$2" | LC_ALL=C sort
+}
+
 cmd_update() {
   require_clean_tree
   local branch before after php=1 fe=1 summary="" files=()
@@ -645,12 +672,7 @@ cmd_update() {
 
   if (( php )); then
     ( cd backend && jq -r '(.packages + ."packages-dev")[] | "\(.name) \(.version)"' composer.lock | sort ) > "$after"
-    # ⇑ MAJOR: los techos frenan majors de las deps DIRECTAS; una transitiva puede saltar si la
-    # directa declara compatibilidad (orm acepta dbal ^3 || ^4). Mirar el changelog antes de mergear.
-    # En 0.x el "major" es el minor (semver de composer: ^0.4 = 0.4.*).
-    summary="$(join -a2 -e '(nuevo)' -o '0,1.2,2.2' "$before" "$after" | awk '
-      function major(v,  p) { sub(/^v/, "", v); split(v, p, "."); return p[1] == "0" ? p[1] "." p[2] : p[1] }
-      $2 != $3 { m = ($2 != "(nuevo)" && major($2) != major($3)) ? "  ⇑ MAJOR" : ""; print "- " $1 ": " $2 " → " $3 m }')"
+    summary="$(lock_diff_summary "$before" "$after")"
     echo "$summary"
     info "audit"
     run_composer audit --locked || warn "composer audit reporta CVEs: revisar antes de mergear"

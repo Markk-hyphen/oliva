@@ -28,8 +28,9 @@ http://:80 {
 			# modern mode is a watched pending item (E-unbundle-roles, decisions phase 2).
 			protocol_version_compatibility 8
 			# Bolt keeps the last N events so a client reconnecting with Last-Event-ID
-			# recovers what it missed. Capped (bolt has no default cap); kept across a
-			# restart, lost on a deploy (storage decision). No volume is mounted on /data.
+			# recovers what it missed. Capped at Oliva's 1000, not Mercure's own default
+			# (none before 1.1.7, 10000 since); kept across a restart, lost on a deploy
+			# (storage decision). No volume is mounted on /data.
 			transport bolt {
 				path /data/mercure.db
 				size {$REALTIME_HISTORY_SIZE:1000}

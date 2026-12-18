@@ -32,6 +32,82 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > (exit 141, X46), and `release.sh` refuses to publish it. When it grows, move the oldest sections
 > there, unchanged.
 
+## 1.15.1
+
+> **Security patch release.** PHP 8.3.38 on FrankenPHP 1.14.2 (both security releases of 2026-12-17),
+> Debian's fixes in the backend image, Symfony 7.4.27 (the 2026-12-16 advisories, 41 of them on 7.4.24), the
+> Mercure hub 1.1.9 and the frontend's tooling, within their ranges; three more publicly known secret values
+> refused (X53: see the `[host]` action).
+
+**Action required in the app**
+
+- [merge] If `backend/composer.json` conflicts on `phpunit/phpunit` (your own updates raised its floor too), keep
+  the higher one (`^12.5.50` or yours), then run `locks`.
+- [merge] Run `scripts/oliva/sync.sh locks` as the sync says: it brings the packages Oliva ships to Symfony
+  7.4.27. It never moves the Symfony packages only your app requires (`symfony/mailer`, `symfony/mime`,
+  `symfony/telegram-notifier`…), and the 2026-12-16 advisories cover some of those too. If it ends with "Found N
+  security vulnerability advisories", finish and merge the sync, then run `scripts/oliva/deps.sh update` (your whole
+  lock within its ranges, `verify`, a commit on its own branch). If an advisory is still listed after that, a
+  package holds Symfony back: `composer why-not <package> 7.4.27` names it.
+- [decision] PHPUnit 12.5.50 no longer requires `myclabs/deep-copy`, so a lock without another package
+  needing it drops it. If your own tests use `DeepCopy\…`, add it: `composer require --dev myclabs/deep-copy`.
+- [host, guard: env] Three more values are refused as publicly known (X53): `ChangeMe` and
+  `ChangeThisMercureHubJWTSecretKey` (both in `backend/docs/production.md`, which every app has) and Mercure's
+  own documented default, `!ChangeThisMercureHubJWTSecretKey!`. A host whose `.env` holds one of them as a secret
+  has its deploy stopped before `down` (`APP_SECRET is a publicly known value → ./oliva env init`), and the hub
+  and the production backend refuse to start on it. On that host: `./oliva env init` (it generates a new value;
+  the Mercure key pair stays equal), then deploy. What was signed with the old value stops verifying once (for
+  `APP_SECRET`, Symfony's signed URLs, remember-me cookies, CSRF tokens of forms already open).
+
+**What changed**
+
+- **PHP 8.3.37 → 8.3.38, FrankenPHP 1.14.0 → 1.14.2** (`backend/Dockerfile`). PHP fixes 15 vulnerabilities
+  (on thread-safe builds like FrankenPHP's, an argument ending mid-character hung `escapeshellarg()` threads);
+  FrankenPHP 1.14.1 and 1.14.2 fix 16 of their own, worker mode among them (`SID` and `php://input` leaking
+  between requests). New 400s for request targets that bypassed Caddy path rules (`x:admin`, an encoded `?`,
+  a `..` in a `root` built from the request) and a 408/400 for a body that cannot be read whole: none applies
+  to Oliva's Caddyfile (fixed `root`, no worker `match`). A deploy recreates the containers, which is what
+  makes it take effect; `verify` step `php-version` checks the running PHP matches the pin.
+- **`apt-get upgrade` in the backend image**: Debian's fixes published since the FrankenPHP image was built
+  (the base has 2 HIGH with a fix, the built image 0). PHP and FrankenPHP are not Debian packages: they move
+  only with the `FROM`. `deps.sh audit` still scans the base, so it lists what the upgrade fixed:
+  `docs/oliva/actualizaciones.md`, "The image you build", says how to scan what runs, and the cache limit.
+- **supercronic v0.2.46 → v0.2.52, verified by its sha256** (X50): a release asset replaced upstream now fails
+  the build instead of being baked into every image. Its Go findings go from 20 to 6 HIGH; the 6 left are Go
+  1.27.4's `net/http` (fixed in Go 1.27.5, published 2026-12-10, after v0.2.52), waiting on a supercronic
+  release. Oliva runs it with no HTTP listener (no `-prometheus-listen-address`): read, not measured.
+- **Symfony 7.4.24 → 7.4.27** (dev and prod images). Most fixes touch features Oliva does not enable
+  (HttpCache, sessions in Redis/PDO, remember-me, login links, RedirectController); the ones that matter
+  for every app: the client IP behind a trusted proxy (a hop like `unknown` in `X-Forwarded-For` now stops
+  the client IP there; an app that trusts the `Forwarded` header, which Oliva does not, gets a 400 on one
+  it cannot parse instead of a fallback), multipart uploads (`FileBag`), routing that could bypass
+  `access_control`. Oliva's own configuration
+  resolves the same before and after (every bundle's `debug:config`, the router, the parameters and the
+  services, dev and prod). An app's routes, firewall and trusted-proxy setup are its own: its tests say.
+- **The Mercure hub v1.1.6 → v1.1.9, plus `apk upgrade`** (`realtime/Dockerfile`). 1.1.7 fixed five
+  advisories (subscribers exhausting the hub's memory, disk or CPU; costly URL Patterns), 1.1.9 HTTP/3
+  subscriptions and bolt's history cleanup; Go 1.27.5 and Alpine's fixes take the hub from 25 HIGH/CRITICAL
+  (v1.1.6's image) to 0 (the hub built from v1.1.9). Oliva's hub keeps its configuration (compatibility mode 8: the image's `deprecated_*` build tags are
+  unchanged; bolt capped at `REALTIME_HISTORY_SIZE`, 1000, below Mercure's own new default of 10,000). The cap was
+  and stays approximate: bolt trims on a share of publishes (measured, both versions). What may reach an app's
+  own code: a publish whose `id` is not printable ASCII now gets a 400, and a subscribe request's topics (URL
+  Patterns, URI templates) may total 8 KiB, with costly regexp groups refused. Oliva's publishing (the relay, no
+  custom `id`) and its demo use none of these.
+- **`apk upgrade` in the gateway and in the frontend's production image** (both `FROM caddy:2.11.9`), as in the
+  hub: their Alpine findings go to 0 HIGH. Hygiene, not an urgent fix: Caddy is a static binary that uses none of
+  those packages, and its own 10 HIGH (Go) stay until Caddy's next release. About 8 MB more per image.
+- **Three publicly known secret values added to the list** (`scripts/oliva/known-public-secrets.sha256`, X53):
+  the list promised every value a secret ever had in a tracked file of Oliva, and two in
+  `backend/docs/production.md` were missing (`ChangeMe` is not a placeholder to the check: it is case-sensitive).
+  `env check`, `env init`, the hub's and the backend's entrypoints read the same list. Oliva's CI now checks that
+  every secret-shaped value in a file that reaches an app is refused (`tests/known-public-secrets.sh`).
+- **Frontend tooling** within `package.json`'s ranges: `cross-spawn` 7.1.2 closes the critical advisory
+  (via eslint); `yarn audit` goes from 6 to 3 moderate, all `css-what` under cssnano 5 (build time only;
+  its fix needs cssnano's next major). Runtime packages: `sweetalert2` 11.26.28 only.
+- **`deps.sh update`** no longer dies when an update removes a package: under a UTF-8 locale its summary
+  (`join` over `sort`) failed after writing the lock, before `verify`, with nothing committed. The summary
+  now also lists removed packages.
+
 ## 1.15.0
 
 > **Oliva's compose files are split by slot and level, and each app's list comes from its `.oliva-app`.**
