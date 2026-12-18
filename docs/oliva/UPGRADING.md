@@ -32,6 +32,36 @@ parece "manual" es estado que vive donde git no llega (un `.env`, otro host); es
 > (exit 141, X46), and `release.sh` refuses to publish it. When it grows, move the oldest sections
 > there, unchanged.
 
+## 1.15.1
+
+> **Security patch release.** Symfony 7.4.27 (the 2026-12-16 advisories, 41 of them on 7.4.24) and the
+> frontend's tooling, within their ranges.
+
+**Action required in the app**
+
+- [merge] Run `scripts/oliva/sync.sh locks` as the sync says: it brings your lock to Symfony 7.4.27. If
+  `composer audit` on your branch still lists `symfony/*` advisories, a package of your own holds Symfony
+  back; `composer why-not symfony/http-foundation 7.4.27` names it.
+- [decision] PHPUnit 12.5.50 no longer requires `myclabs/deep-copy`, so a lock without another package
+  needing it drops it. If your own tests use `DeepCopy\…`, add it: `composer require --dev myclabs/deep-copy`.
+
+**What changed**
+
+- **Symfony 7.4.24 → 7.4.27** (dev and prod images). Most fixes touch features Oliva does not enable
+  (HttpCache, sessions in Redis/PDO, remember-me, login links, RedirectController); the ones that matter
+  for every app: the client IP behind a trusted proxy (a hop like `unknown` in `X-Forwarded-For` now stops
+  the client IP there; an app that trusts the `Forwarded` header, which Oliva does not, gets a 400 on one
+  it cannot parse instead of a fallback), multipart uploads (`FileBag`), routing that could bypass
+  `access_control`. Oliva's own configuration
+  resolves the same before and after (every bundle's `debug:config`, the router, the parameters and the
+  services, dev and prod). An app's routes, firewall and trusted-proxy setup are its own: its tests say.
+- **Frontend tooling** within `package.json`'s ranges: `cross-spawn` 7.1.2 closes the critical advisory
+  (via eslint); `yarn audit` goes from 6 to 3 moderate, all `css-what` under cssnano 5 (build time only;
+  its fix needs cssnano's next major). Runtime packages: `sweetalert2` 11.26.28 only.
+- **`deps.sh update`** no longer dies when an update removes a package: under a UTF-8 locale its summary
+  (`join` over `sort`) failed after writing the lock, before `verify`, with nothing committed. The summary
+  now also lists removed packages.
+
 ## 1.15.0
 
 > **Oliva's compose files are split by slot and level, and each app's list comes from its `.oliva-app`.**
