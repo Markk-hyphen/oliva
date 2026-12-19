@@ -371,7 +371,7 @@ cmd_init() {
 # Checks around it (C7, C8): a staging secret equal to production's counts as unhealthy and is replaced;
 # a healthy value of staging's own is never rewritten; .env.staging and secrets/jwt-staging must be ignored
 # by git and never tracked; a secrets/jwt-staging that is a copy of production's pair stops it.
-_in_app_manifest() { awk -v n="$1" '!/^[[:space:]]*#/ && $1 == n && $3 != "share" { f = 1 } END { exit !f }' env.manifest 2>/dev/null; }
+_in_app_manifest() { oliva_var_is_set_per_env "$1"; }   # the app's, or its backend kind's
 
 cmd_init_staging() {
   local create="${1:-0}" rows name slot kind rule why failed=0 bslot f val

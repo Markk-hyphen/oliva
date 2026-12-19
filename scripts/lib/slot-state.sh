@@ -10,6 +10,7 @@
 #   oliva_marker_check              → validates every line of the marker
 #   oliva_state <slot>              → default | <kind> | custom | absent   (no line, or no marker: default)
 #   oliva_states                    → "<slot>=<state>" for every slot, one per line
+#   oliva_kind <slot>               → the official kind that fills the slot; nothing when none does (1: cannot be read)
 #   slot_present <slot>             → 0 when the slot is filled (any state but absent)
 #   slot_is_oliva_default <slot>    → 0 for Oliva's default (the backend: Oliva's PHP, Doctrine, composer)
 #   slot_owned_by_app <slot>        → 0 when the app owns the slot's paths (custom): the sync keeps them its
@@ -29,7 +30,9 @@ OLIVA_SLOT_STATES="${OLIVA_SLOT_STATES:-scripts/oliva/slot-states.txt}"
 OLIVA_KINDS_DIR="${OLIVA_KINDS_DIR:-scripts/oliva/kinds}"
 OLIVA_SLOT_ABSENT_PATHS="${OLIVA_SLOT_ABSENT_PATHS:-scripts/oliva/slot-absent-paths.txt}"
 # Keys of the marker that are not slots: the app's identity and the compose layout it crossed to.
-OLIVA_MARKER_KEYS="name born_on adopted_on date compose_layout"
+# backend_from: the Oliva version the files of the backend's kind came from (OS21: the base of the next sync's merge).
+# Written at birth and by a finished sync, never by hand; it goes with an official kind and only with one.
+OLIVA_MARKER_KEYS="name born_on adopted_on date backend_from compose_layout"
 
 _ss_data() { case "$1" in /*) echo "$1" ;; *) echo "${OLIVA_DATA_ROOT:-.}/$1" ;; esac; }
 _ss_msg() { echo "!! $*" >&2; }   # prints only: every caller returns explicitly (safe under set -e)
@@ -61,6 +64,9 @@ oliva_marker_check() {
     key="${line%%=*}"; val="${line#*=}"
     if [[ -n "${seen[$key]:-}" ]]; then _ss_msg "$OLIVA_SLOT_MARKER: \"$key\" appears twice (\"$key=${seen[$key]}\" and \"$line\"): keep one line."; bad=1; continue; fi
     seen[$key]="$val"
+    if [[ "$key" == backend_from && ! "$val" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      _ss_msg "$OLIVA_SLOT_MARKER: backend_from=$val is not an Oliva version (X.Y.Z). Restore the line as it was: git log -p -- $OLIVA_SLOT_MARKER"; bad=1; continue
+    fi
     [[ " $OLIVA_MARKER_KEYS " == *" $key "* ]] && continue
     st="$(awk -v s="$key" '$1 == s { $1 = ""; print }' <<< "$slots")"
     if [[ -z "$st" ]]; then
@@ -129,6 +135,18 @@ oliva_states() {
     st="$(oliva_marker_get "$s")" || return 1
     echo "$s=${st:-default}"
   done < <(_ss_slots)
+}
+
+# A state that is a name of its own is a kind: oliva_marker_check accepted it because its directory exists.
+oliva_kind() {
+  local st; st="$(oliva_state "$1")" || return 1
+  case "$st" in default|custom|absent) ;; *) echo "$st" ;; esac
+}
+# _ss_kind_lib: the kind's reader, loaded only by an app that has one.
+_ss_kind_lib() {
+  declare -F oliva_kind_read >/dev/null && return 0
+  # shellcheck source=/dev/null
+  source "$(dirname "${BASH_SOURCE[0]}")/kind.sh" || { _ss_msg "kind.sh cannot be loaded."; return 1; }
 }
 
 slot_present() { local st; st="$(oliva_state "$1")" || return 2; [[ "$st" != absent ]]; }
@@ -210,12 +228,13 @@ oliva_states_check() {
     source "$(dirname "${BASH_SOURCE[0]}")/backend-slot.sh" || { _ss_msg "states: backend-slot.sh cannot be loaded."; return 1; }
   fi
   # An official kind is what its manifest says (C1): one Oliva cannot read whole is refused here, before anything asks it.
-  local kst; kst="$(oliva_state backend)" || return 1
-  if [[ " default custom absent " != *" $kst "* ]]; then
-    if ! declare -F oliva_kind_read >/dev/null; then
-      # shellcheck source=/dev/null
-      source "$(dirname "${BASH_SOURCE[0]}")/kind.sh" || { _ss_msg "states: kind.sh cannot be loaded."; return 1; }
-    fi
+  local kst kfrom; kst="$(oliva_kind backend)" || return 1; kfrom="$(oliva_marker_get backend_from)" || return 1
+  if [[ -z "$kst" && -n "$kfrom" ]]; then
+    _ss_msg "$OLIVA_SLOT_MARKER: backend_from=$kfrom says which version an official backend came from, but backend is $(oliva_state backend) → one of the two lines was edited by hand: git log -p -- $OLIVA_SLOT_MARKER"; return 1
+  fi
+  if [[ -n "$kst" ]]; then
+    [[ -n "$kfrom" ]] || { _ss_msg "$OLIVA_SLOT_MARKER: backend=$kst without backend_from: Oliva cannot tell which version its files came from, so no sync could update them safely → restore the line: git log -p -- $OLIVA_SLOT_MARKER"; return 1; }
+    _ss_kind_lib || return 1
     oliva_kind_read backend "$kst" >/dev/null || { _ss_msg "the $kst kind is not valid (above): these files are Oliva's, so restore them as Oliva ships them → git log -- $OLIVA_KINDS_DIR/backend/$kst"; return 1; }
   fi
   local -A S; local line errs=0 s b rc tied=() order=() c4=0 states

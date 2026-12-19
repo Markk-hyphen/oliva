@@ -17,6 +17,10 @@
 #                      backend/ is the app's from then on; no sync writes there. Not with --demo
 #                      (the demo publishes from the default backend). --backend=default is a no-op.
 #
+#   --backend=<kind>   an official backend other than the default, shipped by Oliva in scripts/oliva/kinds/backend/.
+#                      Its files are copied into the app; each sync brings Oliva's changes to them. Oliva ships none
+#                      yet: the flag names the ones there are. Not with --demo.
+#
 #   --<slot>=absent    the app is born without that slot (scaffolding B6): backend, frontend, database, queue,
 #                      realtime, scheduler (never the gateway). Its files are left out (scripts/oliva/slot-absent-
 #                      paths.txt), its services are never defined, its variables never generated. Checked before
@@ -80,7 +84,7 @@ while (( $# )); do
   esac
 done
 
-backend="${REQ[backend]:-default}"
+backend="${REQ[backend]:-default}" kind=""
 if (( adopt )); then
   # --adopt declares what an app already is; a slot changes after birth with ./oliva slot (phase F), not here.
   for k in "${!REQ[@]}"; do
@@ -90,8 +94,13 @@ if (( adopt )); then
 fi
 case "$backend" in
   default|custom|absent) ;;
-  *) die "--backend=$backend: Oliva knows --backend=default (the default backend, Symfony on FrankenPHP), --backend=custom (your own, honouring docs/oliva/backend-contract.md) and --backend=absent (no backend: a frontend-only app)." ;;
+  *) kinds="$(_ss_kinds backend | paste -sd' ')"
+     if grep -qxF -- "$backend" <<< "${kinds// /$'\n'}" && [[ -n "$backend" ]]; then kind="$backend"
+     else die "--backend=$backend: Oliva knows --backend=default (the default backend, Symfony on FrankenPHP), --backend=custom (your own, honouring docs/oliva/backend-contract.md) and --backend=absent (no backend: a frontend-only app). $(if [[ -n "$kinds" ]]; then echo "Official backends in this version: ${kinds// /, }."; else echo "There is no other official backend yet: --backend=custom is available."; fi)"; fi ;;
 esac
+if [[ -n "$kind" ]] && (( demo )); then
+  die "--demo and --backend=$kind do not go together: the demo publishes its live canvas from the default backend's PHP (LiveController). Leave out --demo."
+fi
 if [[ "$backend" == custom ]] && (( demo )); then
   die "--demo and --backend=custom do not go together: the demo publishes its live canvas from the default backend's PHP (LiveController), which a custom backend does not have. Leave out --demo."
 fi
@@ -342,6 +351,7 @@ check_birth_states() {
   # Oliva's data is still read from this tree (OLIVA_DATA_ROOT).
   dir="$(mktemp -d)"; root="$PWD"
   for k in "${!REQ[@]}"; do [[ "${REQ[$k]}" == default ]] || echo "$k=${REQ[$k]}"; done > "$dir/your flags"
+  [[ -z "$kind" ]] || echo "backend_from=$(local_oliva_version)" >> "$dir/your flags"
   if [[ "$backend" == custom ]]; then card="$dir/CONTRACT.md"; render "$TPL/backend-custom/CONTRACT.md.tpl" "$card"; fi
   # shellcheck disable=SC2034  # read by oliva_states_check, a function of this same subshell
   ( cd "$dir" && OLIVA_DATA_ROOT="$root" OLIVA_SLOT_MARKER="your flags" OLIVA_STATES_FIX=flags OLIVA_CARD="${card:-$OLIVA_CARD}" \
@@ -403,6 +413,29 @@ if [[ "$backend" == custom ]]; then
   echo "   backend/Dockerfile (one stage to fill)  backend/CONTRACT.md (every clause pending)  .env.backend  compose/backend/dev{,.queue,.scheduler}.yml"
 fi
 
+# An official kind (official kinds, C2): the default's files leave every path of the slot, the kind's take them, with
+# the class's file modes set from its manifest. It was read whole by the check above; read again, never assumed.
+if [[ -n "$kind" ]]; then
+  info "backend: $kind (an official backend of Oliva's; the default one is left out)"
+  _ss_kind_lib || die "cannot load the kinds' reader (above): nothing was committed; git reset --hard && git clean -fd undoes this run."
+  kind_rows="$(oliva_kind_read backend "$kind")" || die "the $kind backend cannot be read (above): nothing was committed; git reset --hard && git clean -fd undoes this run."
+  while read -r s p; do
+    [[ "$s" == backend ]] || continue
+    git rm -rq --ignore-unmatch -- "$p" || die "could not leave the default backend's $p out (above): nothing was committed."
+  done < scripts/oliva/slot-paths.txt
+  n=0
+  while IFS=$'\t' read -r what _ p mode; do
+    [[ "$what" == file ]] || continue
+    install -D -m "$mode" -- "$(oliva_kind_dir backend "$kind")/files/$p" "$p" || die "could not write $p (above): nothing was committed."
+    n=$((n + 1))
+  done <<< "$kind_rows"
+  awk -v k="$kind" '
+    /^docker compose exec backend bin\/console make:entity$/ { print "docker compose up -d --build backend   # build and start the " k " backend (backend/)"; next }
+    /^docker compose exec backend bin\/console make:migration$/ { print "./oliva conformance           # the backend against the contract (backend/CONTRACT.md)"; next }
+    { print }' README.md > README.md.tmp && mv README.md.tmp README.md
+  echo "   $n files of the $kind backend, as Oliva $(local_oliva_version) ships it"
+fi
+
 # Each absent slot takes its files with it (scripts/oliva/slot-absent-paths.txt): after the custom backend's files, so
 # a custom backend's dev.queue.yml goes with an absent queue. The commit below stages the deletions.
 if (( ${#ABSENT[@]} )); then
@@ -428,6 +461,8 @@ if (( ${#ABSENT[@]} )); then
 fi
 
 write_marker born_on
+# Next to the identity, before the slots: ./oliva slot rewrites the lines after it in this same order.
+if [[ -n "$kind" ]]; then oliva_marker_set backend_from "$(local_oliva_version)" || die "could not write $OLIVA_APP_MARKER (above)."; fi
 for k in $SLOTS; do
   [[ -n "${REQ[$k]:-}" && "${REQ[$k]}" != default ]] || continue
   oliva_marker_set "$k" "${REQ[$k]}" || die "could not write $OLIVA_APP_MARKER (above)."
@@ -441,8 +476,9 @@ asked=()
 [[ "${REQ[queue]:-}" == default ]] && { demo_profiles="${demo_profiles:-} queues"; asked+=(--queue=default); }
 if [[ "${REQ[realtime]:-}" == default ]]; then
   demo_profiles="${demo_profiles:-} realtime"; asked+=(--realtime=default)
-  # The default backend publishes through the bus: the relay delivers to the hub. A custom one posts to it itself.
-  [[ "$backend" == default ]] && demo_profiles+=" realtime-relay"
+  # A backend that publishes through the bus (the default, a kind that says so) needs the relay; a custom one posts to
+  # the hub itself.
+  backend_can publishes-through-database && demo_profiles+=" realtime-relay"
 fi
 [[ "${REQ[scheduler]:-}" == default ]] && { demo_profiles="${demo_profiles:-} cron"; asked+=(--scheduler=default); }
 if [[ -n "${demo_profiles:-}" ]] && [[ -f .env ]]; then
@@ -463,6 +499,12 @@ git commit -q -m "init: $name on Oliva $(local_oliva_version)"
 if [[ "$backend" == custom ]]; then
   info "$name is born on Oliva $(local_oliva_version), with its own backend (backend=custom)."
   custom_price
+elif [[ -n "$kind" ]]; then
+  info "$name is born on Oliva $(local_oliva_version), with the official $kind backend."
+  echo "   backend/ came from Oliva: each sync brings its changes and keeps yours, or asks you."
+  echo "   backend/CONTRACT.md is the app's to answer at its end: whether it uses queues, realtime, scheduled tasks."
+  echo "   The backend is a birth choice: the schema and the data belong to it."
+  echo "   Next: docker compose up -d --wait, then ./oliva doctor"
 else
   info "$name is born on Oliva $(local_oliva_version). Next:"
   echo "   docker compose up -d --wait"

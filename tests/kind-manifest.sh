@@ -95,6 +95,7 @@ e() { printf '%s\n' "$1" > $K/env.manifest; }
 e "A frontend plain -";                     refused "another slot's" 'A is of the slot "frontend"'
 e "POSTGRES_PASSWORD backend secret gen:hex32"; refused "a name Oliva reads elsewhere" 'POSTGRES_PASSWORD is already one of Oliva'
 e "A backend secret gen:hex4";              refused "a weak generator" 'unknown or weak generator'
+e "JWT_PASSPHRASE backend secret gen:hex32"; refused "JWT_PASSPHRASE" "a name of its own"
 e "APP_SECRET backend share -";             refused "a share row" 'only an app shares'
 e $'A backend plain -\nA backend plain -';  refused "a variable twice" 'declares a variable twice: A'
 
@@ -109,7 +110,7 @@ printf 'services:\n  worker:\n    image: x\n' > $K/files/compose/backend/dev.cac
 
 echo "── the states check asks the manifest"
 chk() { bash -c 'set -euo pipefail; source scripts/lib/slot-state.sh; oliva_states_check' > "$W/out" 2> "$W/err"; }
-printf 'name=app\nbackend=testkind\ncompose_layout=1.15.0\n' > .oliva-app
+printf 'name=app\nbackend=testkind\nbackend_from=1.15.0\ncompose_layout=1.15.0\n' > .oliva-app
 chk && [[ ! -s "$W/err" ]] && ok "a valid kind: valid, silent" || bad "states: $(cat "$W/err")"
 t "suports-queue"; ! chk && says "is not a line Oliva knows" && says "the testkind kind is not valid" && ok "a broken kind: refused, with the reason and the fix" || bad "states broken: $(cat "$W/err")"; fresh
 t "suports-queue"; printf 'name=app\ncompose_layout=1.15.0\n' > .oliva-app; chk && [[ ! -s "$W/err" ]] && ok "… and an app that does not use it is not asked" || bad "unused kind: $(cat "$W/err")"; fresh
@@ -121,6 +122,7 @@ lint && [[ ! -s "$W/err" ]] && ok "a valid kind: clean" || bad "lint: $(cat "$W/
 chmod 644 $K/files/backend/oliva-seed; ! lint && says "oliva-seed is 755, files/backend/oliva-seed is 644" && ok "a mode that differs: seen" || bad "mode: $(cat "$W/err")"; fresh
 echo '{}' > $K/files/backend/x.lock; printf 'lock backend/x.lock\nhook locks\n' >> $K/kind.txt; mkdir $K/hooks; echo x > $K/hooks/locks; ! lint && says "hooks/locks is not executable" && ok "a hook that cannot run: seen" || bad "hook: $(cat "$W/err")"; fresh
 echo A=1 > $K/files/backend/.env; t "owned backend/.env"; ! lint && says "files/backend/.env is ignored by git" && ok "a file git ignores: seen" || bad "ignored: $(cat "$W/err")"; fresh
+mkdir -p $K/files/backend/config; echo x > $K/files/backend/config/reference.php; t "owned backend/config/reference.php"; ! lint && says "no app would commit it" && ok "a file the app would not commit: seen" || bad "app-ignored: $(cat "$W/err")"; fresh
 t "renamed backend/gone.py backend/server.py"; ! lint "$W/good" && says "stale \`renamed backend/gone.py" && ok "a stale rename: seen" || bad "stale: $(cat "$W/err")"; fresh
 cp -a "$W/good" "$W/prev"; mv "$W/prev/files/backend/server.py" "$W/prev/files/backend/main.py"; sed -i 's#backend/server.py#backend/main.py#' "$W/prev/kind.txt"
 t "renamed backend/main.py backend/server.py"; lint "$W/prev" && ok "a rename of this version: clean" || bad "rename lint: $(cat "$W/err")"; fresh

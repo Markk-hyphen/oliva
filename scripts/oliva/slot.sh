@@ -135,7 +135,7 @@ services() { docker compose --profile '*' config --services 2>/dev/null | LC_ALL
 slot_profiles() {
   case "$1" in
     queue) echo queues ;; scheduler) echo cron ;;
-    realtime) echo realtime; [[ "$(oliva_state backend)" == default ]] && echo realtime-relay ;;
+    realtime) echo realtime; backend_can publishes-through-database && echo realtime-relay ;;
   esac
   return 0
 }

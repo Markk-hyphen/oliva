@@ -276,6 +276,15 @@ jobs:
             exit 0
           fi
           tests/custom-backend/ci.sh "$RUNNER_TEMP/control-app"
+      -
+        # Oliva ships no official kind yet: the test kind (the control backend, packaged as one) keeps the path alive.
+        name: An app born with an official kind, live (tests/kind-birth.sh)
+        run: |
+          if [ ! -f tests/kind-birth.sh ]; then
+            echo "::notice::not Oliva's own repository (no tests/kind-birth.sh): nothing to do"
+            exit 0
+          fi
+          tests/kind-birth.sh --live "$RUNNER_TEMP/kind-birth"
 
   absent-slots:
     # Scaffolding B4: three apps born from this checkout with slots left out (frontend only, API only, the

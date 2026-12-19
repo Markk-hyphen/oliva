@@ -199,6 +199,7 @@ _kd_env() {
     [[ -n "$name" ]] || continue
     [[ "$s" == "$slot" ]] || _kd_no "env.manifest: $name is of the slot \"$s\": a $slot kind declares the variables of the $slot slot."
     [[ "$kind" != share ]] || _kd_no "env.manifest: $name is a share row: only an app shares a secret of Oliva's."
+    [[ "$name" != JWT_PASSPHRASE ]] || _kd_no "env.manifest: JWT_PASSPHRASE opens the key pair \`./oliva env init\` makes for the default backend: give the kind's a name of its own."
     grep -qxF -- "$name" <<< "$oliva" && _kd_no "env.manifest: $name is already one of Oliva's, in another slot."
   done <<< "$rows"
   [[ -z "$(awk -F'\t' '{ print $1 }' <<< "$rows" | sort | uniq -d)" ]] || _kd_no "env.manifest declares a variable twice: $(awk -F'\t' '{ print $1 }' <<< "$rows" | sort | uniq -d | paste -sd' ')."
@@ -217,6 +218,11 @@ oliva_kind_lint() {
       hook) [[ -x "$dir/hooks/$a" ]] || { _ss_msg "$dir/hooks/$a is not executable."; bad=1; }; a="hooks/$a" ;;
       *) continue ;;
     esac
+    # Where the app will have it too: the app's .gitignore is Oliva's, and \`git add\` would leave the file out of its
+    # first commit, unsaid.
+    if [[ "$name" == file ]] && git check-ignore -q --no-index -- "$b" 2>/dev/null; then
+      _ss_msg "$dir/kind.txt: $b is ignored by Oliva's .gitignore: no app would commit it."; bad=1
+    fi
     if git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 && git -C "$dir" check-ignore -q -- "$a" 2>/dev/null; then
       _ss_msg "$dir/$a is ignored by git: it would be on this machine and in no app."; bad=1
     fi

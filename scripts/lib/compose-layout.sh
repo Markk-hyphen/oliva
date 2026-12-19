@@ -86,6 +86,30 @@ _cl_app_owned() {
   return 1
 }
 
+# _cl_kind_files <kind>: under an official kind the backend's dev files are the kind's, as Oliva ships them in
+# scripts/oliva/kinds/ (OS23): each one present while its slots are, byte for byte, and no other. Adds to CL_ERR.
+_cl_kind_files() {
+  local kind="$1" rows dir f pres src want=" "
+  _ss_kind_lib && rows="$(oliva_kind_read backend "$kind")" || { CL_ERR+=("the $kind kind cannot be read (above), so its compose files cannot be checked"); return 0; }
+  dir="$(oliva_kind_dir backend "$kind")/files"; dir="${dir#./}"
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    want+="$f "; src="$dir/$f"
+    pres=0; _cl_file_present "$f" || pres=$?
+    if (( pres == 1 )); then
+      [[ ! -e "$f" ]] || CL_ERR+=("$f is a file of a slot this app left out ($(_cl_file_slots "$f" | paste -sd' ')): delete it (git rm $f). A sync does not bring it back")
+    elif (( pres == 0 )); then
+      if [[ ! -f "$f" ]]; then CL_ERR+=("$f is missing: the $kind backend ships it for a slot this app has, and dev would run without it, silently. Restore it: cp $src $f")
+      elif ! cmp -s -- "$src" "$f"; then CL_ERR+=("$f differs from the $kind backend's: Oliva's compose files are not edited in an app. Move what is yours to compose.override.yml (dev only) or compose.app.yml (every stack), then restore it: cp $src $f"); fi
+    fi
+  done <<< "$(awk -F'\t' '$1 == "file" && $3 ~ /^compose\// { print $3 }' <<< "$rows")"
+  for f in compose/backend/dev*.yml; do
+    [[ -e "$f" && "$want" != *" $f "* ]] || continue
+    CL_ERR+=("$f is not one of the $kind backend's compose files, and dev loads it when its slots are present. Move what you need to compose.override.yml (dev only) or compose.app.yml (every stack), then delete it")
+  done
+  return 0
+}
+
 compose_layout_guard() {
   CL_ERR=(); CL_STOP=0
   local f want have ver
@@ -133,10 +157,12 @@ compose_layout_guard() {
     CL_ERR+=("compose/backend/dev.yml is missing: under backend=custom it is your backend's dev setup, and the dev stack lists it. Restore it (git log -- compose/backend/dev.yml)")
   fi
   if ! _cl_is_oliva && [[ -f "$OLIVA_COMPOSE_SUMS" ]] && (( readable )); then
-    local pres
+    local pres kind; kind="$(oliva_kind backend)" || return 1
+    [[ -z "$kind" ]] || _cl_kind_files "$kind"
     while read -r want f; do
       [[ -z "$f" || "$want" == \#* ]] && continue
       _cl_app_owned "$f" && continue
+      [[ -n "$kind" && "$f" == compose/backend/dev*.yml ]] && continue   # the kind's own list judges them, below
       pres=0; _cl_file_present "$f" || pres=$?
       if (( pres == 1 )); then
         # R13: an absent slot's file must be missing (the lists never load it; one left here is a trap).
@@ -157,6 +183,7 @@ compose_layout_guard() {
     known=" $(_ss_slots | awk '{ print $1 }' | tr '\n' ' ') "
     while IFS= read -r f; do
       grep -qE "^[0-9a-f]+[[:space:]]+${f//+/\\+}\$" "$OLIVA_COMPOSE_SUMS" && continue
+      [[ -n "$kind" && "$f" == compose/backend/dev*.yml ]] && continue   # judged with the kind's
       ok=0; x="${f#compose/backend/dev.}"; x="${x%.yml}"
       if [[ "$f" == compose/backend/dev.*.yml ]] && _cl_app_owned "$f"; then
         ok=1

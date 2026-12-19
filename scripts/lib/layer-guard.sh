@@ -189,6 +189,8 @@ _lg_oliva_vars() {
   done < <(find compose -name '*.yml' -type f 2>/dev/null | LC_ALL=C sort)
   {
     awk '!/^[[:space:]]*#/ && NF { print $1 }' scripts/oliva/env.manifest 2>/dev/null
+    # The variables of the official kind that fills the backend slot are Oliva's too.
+    f="$(oliva_kind backend)"; [[ -z "$f" ]] || awk '!/^[[:space:]]*#/ && NF { print $1 }' "$OLIVA_KINDS_DIR/backend/$f/env.manifest" 2>/dev/null
     awk '$1 == "var" { print $2 }' "$LG_DATA" 2>/dev/null
     awk '/^    environment:/ { e = 1; next }
          e && /^      - [A-Za-z_][A-Za-z0-9_]*=/ { l = $0; sub(/^ *- */, "", l); sub(/=.*/, "", l); print l; next }

@@ -39,16 +39,21 @@ done < <(grep '^slot ' scripts/oliva/slot-states.txt)
 printf 'name=app\r\nbackend=custom\r\n' > .oliva-app
 [[ "$(run oliva_state backend)" == custom ]] && ok "CRLF marker read" || bad "CRLF: $(cat "$W/err")"
 
+echo "── backend_from (official kinds, OS21)"
+marker name=app backend=testkind backend_from=1.16.0; [[ "$(rc_of oliva_marker_check)$(run oliva_kind backend)" == 0testkind ]] && ok "a kind and its version" || bad "kind marker: $(cat "$W/err")"
+marker name=app backend=custom; [[ -z "$(run oliva_kind backend)" && ! -s "$W/err" ]] && ok "custom is no official kind" || bad "oliva_kind custom"
+for v in 1.16 v1.16.0 "" 1.16.0x; do marker name=app backend=testkind "backend_from=$v"; [[ "$(rc_of oliva_marker_check)" == 1 ]] && err_has "is not an Oliva version" && ok "backend_from=$v: refused" || bad "backend_from=$v: $(cat "$W/err")"; done
+
 echo "── capabilities"
 cap() { local s="$1" c="$2"; run "$c" "$s"; echo $?; }
 row() { echo "$(cap "$1" slot_present)$(cap "$1" slot_is_oliva_default)$(cap "$1" slot_owned_by_app)$(cap "$1" slot_tested_from_outside)"; }
 marker name=app;                  [[ "$(row backend)" == 0011 ]] && ok "default: present, Oliva's, not the app's, not tested from outside" || bad "default row $(row backend)"
 marker name=app backend=custom;   [[ "$(row backend)" == 0100 ]] && ok "custom: present, not Oliva's, the app's, tested from outside" || bad "custom row $(row backend)"
-marker name=app backend=testkind; [[ "$(row backend)" == 0110 ]] && ok "a kind: present, not Oliva's, not the app's, tested from outside" || bad "kind row $(row backend)"
+marker name=app backend_from=1.15.0 backend=testkind; [[ "$(row backend)" == 0110 ]] && ok "a kind: present, not Oliva's, not the app's, tested from outside" || bad "kind row $(row backend)"
 marker name=app queue=absent;     [[ "$(row queue)" == 1111 ]] && ok "absent: nothing" || bad "absent row $(row queue)"
 marker name=app
 [[ "$(rc_of backend_can supports-queue)$(rc_of backend_can supports-scheduler)$(rc_of backend_can needs-database)" == 000 ]] && ok "default backend: needs a database, supports queue and scheduler (data)" || bad "default caps"
-marker name=app backend=testkind
+marker name=app backend_from=1.15.0 backend=testkind
 [[ "$(rc_of backend_can supports-queue)$(rc_of backend_can supports-realtime)" == 01 ]] && ok "a kind's capabilities from its kind.txt" || bad "kind caps"
 marker name=app backend=absent
 [[ "$(rc_of backend_can needs-database)" == 1 ]] && ok "absent backend: supports nothing" || bad "absent caps"
@@ -128,11 +133,11 @@ chkB && ok "a frontend-only app (backend and every tied slot absent): valid" || 
 marker name=app database=absent
 ! chkB && says "database is absent, but the backend (default) needs one" && ! says "sends its updates through a database table" && ok "database absent under the default backend: refused once (the realtime rule does not repeat the fix)" || bad "C4: $(cat "$W/err")"
 testkind_write kinds/backend/hubkind; testkind_without kinds/backend/hubkind needs-database supports-queue supports-scheduler; echo publishes-through-database >> kinds/backend/hubkind/kind.txt
-marker name=app backend=hubkind database=absent queue=absent scheduler=absent
+marker name=app backend_from=1.15.0 backend=hubkind database=absent queue=absent scheduler=absent
 ! chkB && says "realtime is present and the backend (hubkind) sends its updates through a database table" && ok "realtime through a database table with no database (a kind that needs none otherwise): refused" || bad "C6: $(cat "$W/err")"
-marker name=app backend=hubkind database=absent queue=absent scheduler=absent realtime=absent
+marker name=app backend_from=1.15.0 backend=hubkind database=absent queue=absent scheduler=absent realtime=absent
 chkB && ok "the same kind with realtime absent: valid" || bad "C6 fixed: $(cat "$W/err")"
-marker name=app backend=testkind
+marker name=app backend_from=1.15.0 backend=testkind
 ! chkB && says "scheduler is present, but the backend (testkind) does not use it (the testkind kind" && ok "scheduler present under a kind that does not support it: refused, the kind named as evidence" || bad "C7 kind: $(cat "$W/err")"
 # A custom backend answers from its card.
 mkdir -p backend

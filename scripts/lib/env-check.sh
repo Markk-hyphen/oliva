@@ -33,6 +33,23 @@ OLIVA_PUBLIC_LIST="scripts/oliva/known-public-secrets.sha256"
 # by `./oliva env init`. backend/config/jwt is where dev kept it before; `env init` moves it.
 OLIVA_JWT_KEYS=(secrets/jwt/private.pem backend/config/jwt/private.pem)
 
+# oliva_kind_manifest → the variables file of the official kind that fills the backend slot; nothing when no kind
+# does, or when it declares none.
+oliva_kind_manifest() {
+  local k; k="$(oliva_kind backend)" || return 1
+  [[ -n "$k" ]] || return 0
+  k="$(oliva_data_file "${OLIVA_KINDS_DIR#./}")/backend/$k/env.manifest"; k="${k#./}"
+  [[ ! -f "$k" ]] || echo "$k"
+}
+# oliva_var_is_set_per_env <name> → 0 for a variable of the app's env.manifest or of its backend kind's: staging sets
+# its own value (Oliva's other variables have a rule each).
+oliva_var_is_set_per_env() {
+  local k; k="$(oliva_kind_manifest)" || return 1
+  local -a fs=(); [[ -f env.manifest ]] && fs+=(env.manifest); [[ -z "$k" ]] || fs+=("$k")
+  (( ${#fs[@]} )) || return 1
+  awk -v n="$1" '!/^[[:space:]]*#/ && $1 == n && $3 != "share" { f = 1 } END { exit !f }' "${fs[@]}"
+}
+
 # ── Manifests ────────────────────────────────────────────────────────────────────
 # Prints NAME<TAB>SLOT<TAB>KIND<TAB>VALUE for every variable; 1 (with the errors on
 # stderr) on a malformed line.
@@ -40,8 +57,14 @@ OLIVA_JWT_KEYS=(secrets/jwt/private.pem backend/config/jwt/private.pem)
 # replaced slot: the default's variables are not the replacement's). The app's own manifest is
 # always read whole: its variables are its replacement's.
 oliva_manifest_rows() {
-  local f rc=0 skip
+  local f rc=0 skip kf
+  local -a files=()
   for f in "${OLIVA_MANIFESTS[@]}"; do
+    # An official backend's variables are read just before the app's, wherever the app's are.
+    if [[ "$f" == env.manifest ]]; then kf="$(oliva_kind_manifest)" || return 1; [[ -z "$kf" ]] || files+=("$kf"); fi
+    files+=("$f")
+  done
+  for f in "${files[@]}"; do
     [[ -f "$f" ]] || continue
     skip=" "; [[ "$f" == "${OLIVA_MANIFESTS[0]}" ]] && skip=" ${OLIVA_MANIFEST_SKIP_SLOTS:-} "
     awk -v f="$f" -v oliva="${OLIVA_MANIFESTS[0]}" -v skip="$skip" '
@@ -305,7 +328,7 @@ _ec_staging_checks() {
     [[ "$services" == *" $svc "* ]] || continue
     local app=0; [[ -n "${APPSVC[$svc]:-}" ]] && app=1
     local in_app_manifest=0
-    awk -v n="$name" '!/^[[:space:]]*#/ && $1 == n && $3 != "share" { f = 1 } END { exit !f }' env.manifest 2>/dev/null && in_app_manifest=1
+    oliva_var_is_set_per_env "$name" && in_app_manifest=1
     if (( app )); then sv="${AENV[$svc|$name]:-}"; pv="${PAENV[$svc|$name]:-}"; else sv="${RES[$name]:-}"; pv="${PRES[$name]:-}"; fi
     case "$kind" in
       secret)
@@ -507,7 +530,8 @@ env_check() {
   local -a SEC_N=() SEC_V=()
   local -A OLIVA_SECRET=()
   local orows
-  orows="$(OLIVA_MANIFESTS=("${OLIVA_MANIFESTS[0]}"); export OLIVA_MANIFEST_SKIP_SLOTS="$skipset"; oliva_manifest_rows 2>/dev/null)"
+  local okf; okf="$(oliva_kind_manifest)"   # a kind's secrets are Oliva's backend's: they leak the same way
+  orows="$(OLIVA_MANIFESTS=("${OLIVA_MANIFESTS[0]}" ${okf:+"$okf"}); export OLIVA_MANIFEST_SKIP_SLOTS="$skipset"; oliva_manifest_rows 2>/dev/null)"
   while IFS=$'\t' read -r name slot kind rule; do
     [[ -n "$name" ]] || continue   # no row at all reads as one empty line (B3: every slot skipped)
     case "$kind" in secret|stateful|derived) ;; *) continue ;; esac
@@ -1029,7 +1053,8 @@ env_check() {
       if [[ -n "${SLOT_ERR[$slot]:-}${SLOT_WARN[$slot]:-}" ]]; then state="the app's service"
       else [[ "$mode" == full ]] || continue; state="the app's service  ok"; fi
     elif [[ "$slot" == backend && "$bphp" == no ]]; then
-      state="$bslot ($(if slot_owned_by_app backend; then echo "your own backend"; else echo "not Oliva's default backend"; fi)): Oliva's backend variables (APP_SECRET, JWT_PASSPHRASE, SYMFONY_TRUSTED_HOSTS) and JWT keys are the default backend's, not checked; your backend's own come from env.manifest"
+      if slot_owned_by_app backend; then state="your own backend"; else state="an official backend of Oliva's"; fi
+      state="$bslot ($state): Oliva's backend variables (APP_SECRET, JWT_PASSPHRASE, SYMFONY_TRUSTED_HOSTS) and JWT keys are the default backend's, not checked; $(if slot_owned_by_app backend; then echo "your backend's own come from env.manifest"; else echo "its own come from $(okf="$(oliva_kind_manifest)"; echo "${okf:-its kind, which declares none}"), yours from env.manifest"; fi)"
     elif _ec_absent "$slot"; then
       # Realtime under Oliva's default backend (B3): absent, its rows still read.
       state="absent, its keys still checked: Oliva's default backend signs Mercure tokens with MERCURE_JWT_SECRET"

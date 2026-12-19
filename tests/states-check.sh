@@ -107,10 +107,13 @@ marker "$d" "$WORK/dflt.marker" backend=absent;            refused "$d" "tied" "
 marker "$d" "$WORK/dflt.marker" database=absent;           refused "$d" "no-database" "database is absent, but the backend (default) needs one"
 source "$SRC/tests/lib/testkind.sh"; HK="$d/scripts/oliva/kinds/backend/hubkind"
 testkind_write "$HK"; testkind_without "$HK" needs-database; echo publishes-through-database >> "$HK/kind.txt"
-marker "$d" "$WORK/dflt.marker" backend=hubkind database=absent; refused "$d" "realtime-db" "realtime is present and the backend (hubkind) sends its updates through a database table"
+marker "$d" "$WORK/dflt.marker" backend_from=1.15.0 backend=hubkind database=absent; refused "$d" "realtime-db" "realtime is present and the backend (hubkind) sends its updates through a database table"
 # A kind Oliva cannot read whole (official kinds, C1).
 echo "owned compose/frontend/dev.yml" >> "$HK/kind.txt"
-marker "$d" "$WORK/dflt.marker" backend=hubkind; refused "$d" "kind-outside" '"compose/frontend/dev.yml" is outside the backend slot'
+marker "$d" "$WORK/dflt.marker" backend_from=1.15.0 backend=hubkind; refused "$d" "kind-outside" '"compose/frontend/dev.yml" is outside the backend slot'
+sed -i '$d' "$HK/kind.txt"
+marker "$d" "$WORK/dflt.marker" backend=hubkind; refused "$d" "kind-no-version" "backend=hubkind without backend_from"
+marker "$d" "$WORK/dflt.marker" backend_from=1.15.0; refused "$d" "version-no-kind" "but backend is default"
 sed -i 's/^Uses queues: .*/Uses queues: no/' "$c/backend/CONTRACT.md"
 refused "$c" "custom-queue" "queue is present, but the backend (custom) does not use it (backend/CONTRACT.md says 'Uses queues: no')"
 sed -i -e 's/^Uses queues: .*/Uses queues: yes/' -e 's/^Runs scheduled tasks: .*/Runs scheduled tasks: no/' "$c/backend/CONTRACT.md"

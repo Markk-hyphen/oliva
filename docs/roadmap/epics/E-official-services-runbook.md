@@ -18,7 +18,7 @@ keeps honouring it on every sync.
 after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
 (the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
-with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). The deferred deps cycle shipped as **1.15.1** (2026-12-18). Next: phase C (1.16.0); its measurements are done (ledger, "Phase C, measurements"), OS21–OS24 are decided, and C1 is in progress on `feat/kinds`. **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). The deferred deps cycle shipped as **1.15.1** (2026-12-18). Next: phase C (1.16.0); its measurements are done (ledger, "Phase C, measurements"), OS21–OS24 are decided, and C1 and C2 are done on `feat/kinds`. **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -693,9 +693,15 @@ both deploys and CI stop on a kind they cannot read; an app without a kind never
 a file git ignores, a mode that differs) runs on every kind shipped. **No tier field:** every kind Oliva ships is
 official, and a field with one value decides nothing. **Not wired yet:** its variables into `env init` and `env check`
 (C2, the birth needs them); the `locks` hook's arguments (C5).
-**C2 — birth by materialization:** copy the kind's files into the slot (mode from the manifest), wire its variables, record the kind's version in the marker
-(`backend=fastapi` plus the version the files came from, needed by C3 for the base: OS21). The marker's reader
-refuses unknown keys today (`OLIVA_MARKER_KEYS`): the new key goes there, and only birth and a finished sync write it.
+**C2 — birth by materialization** (done 2026-12-18): `./oliva init --backend=<kind>` empties the slot's paths of the
+default's files and copies the kind's (mode from the manifest), checked whole before anything is written. The marker
+records `backend_from=<version>` (OS21's base), next to the identity lines; it goes with an official kind and only
+with one, and a kind without it stops `doctor`, `verify` and the deploys. The kind's variables are read between
+Oliva's and the app's: `env init` generates its secrets, staging gets its own, `env check` finds them leaking into a
+service of the app, and the app's layer cannot set them. **Brought forward from C4:** the compose guard by kind (OS23),
+without which no kind app could be green. **Left to C4, seen live:** `verify` and `doctor` say "your backend's own,
+outside Oliva's net" and advise `HOST_UID` on a backend whose dev file sets no user; `./oliva slot queue default` still
+writes the default's dev file (the guard now refuses the move instead of leaving it in place).
 **C3 — the kind rule in the sync**, after the identity and slot rules, from OM10's prototype with its three rules:
 EOL-aware merge, one-hop renames, owned-edited-unchanged left as drift; owned edited by the app always seeded;
 modes set explicitly; conflicts seeded in the index (rerere records the text ones only, R18). The base: OS21.
