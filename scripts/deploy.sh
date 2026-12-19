@@ -108,6 +108,12 @@ EOF
   exit 1
 fi
 
+# The backend's files against the marker (lib/backend-slot.sh, since 1.16.0): another backend than the one .oliva-app
+# names would be built and judged as it. Before env check, which reads the variables of the backend it names.
+if ! backend_files_guard; then
+  echo "!! DEPLOY ABORTED (see above). Nothing was stopped: the current stack is still running." >&2
+  exit 1
+fi
 echo ">> env check"
 if ! env_check quiet "${COMPOSE[@]}"; then
   cat >&2 <<EOF

@@ -61,7 +61,8 @@
 #                 built. PASS conformant, FAIL a mandatory clause failed, WARN not tested for this image
 #
 # Results: PASS, FAIL, SKIP, WARN (says something, fails nothing). Under backend=custom the steps that
-# read PHP say `SKIP <step> (backend=custom: outside Oliva's net)`, and a closing line names them.
+# read PHP say `SKIP <step> (backend=custom: outside Oliva's net)`, and a closing line names them; under an
+# official kind they say whose check it is.
 #   [prod-build]  buildea las imágenes de prod (composer --no-dev, dump-env, vite build)
 #   [gate]        the image gate on the prod image just built (since 1.13.0, scripts/lib/image-gate.sh):
 #                 every command its services run exists, no oliva-seed/probe in prod, GET /health
@@ -134,7 +135,7 @@ step_default() {
   only_off "$1" && return 0
   if slot_absent backend; then RESULTS+=("SKIP  $1 (backend absent)"); return 0; fi
   if (( ! BACKEND_PHP )); then
-    RESULTS+=("SKIP  $1 (backend=$BACKEND_STATE: outside Oliva's net)"); CUSTOM_OWN+=("$1"); return 0
+    RESULTS+=("SKIP  $1 ($(backend_skip_reason))"); CUSTOM_OWN+=("$1"); return 0
   fi
   step "$@"
 }
@@ -184,6 +185,7 @@ do_app() {
     done
     [[ "$(head -1 AGENTS.md 2>/dev/null)" == "@docs/oliva/agent-guide.md" ]] \
       || { warn "AGENTS.md does not import the framework guide: its first line must be @docs/oliva/agent-guide.md"; return 1; }
+    backend_files_guard || return 1
     if (( BACKEND_OUTSIDE )); then
       echo "backend=$BACKEND_STATE (backend/CONTRACT.md)"
       backend_card_guard "${DEV[@]}" || return 1
@@ -315,7 +317,7 @@ do_migrations() {
   [[ -n "$cid" ]] || { warn "migrate has not run in this stack"; return 1; }
   code="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
   [[ "$code" == 0 ]] || { warn "the last migrate run exited $code: docker compose logs migrate"; return 1; }
-  echo "the last migrate run exited 0 (whether migrations are pending is your backend's to check)"
+  echo "the last migrate run exited 0 (whether migrations are pending is the backend's own to check)"
 }
 do_schema() { be bin/console doctrine:schema:validate; }
 # The contract's Tests hook. Whether it exists is told by the runtime's own message, not by the exit
@@ -332,7 +334,7 @@ do_tests() {
   rm -f "$tmp"
   return $rc
 }
-# Under backend=custom: the ./oliva conformance verdict for the prod image just built.
+# Under a custom or an official backend: the ./oliva conformance verdict for the prod image just built.
 do_conformance() {
   local img out rc=0
   img="$("${PROD[@]}" config --images 2>/dev/null | grep -E -- '-backend:prod$' | sed -n 1p)"
@@ -494,7 +496,7 @@ step names       do_names
 step_default prod-worker do_prod_worker
 if only_off ci-build; then :
 elif slot_absent backend; then RESULTS+=("SKIP  ci-build (backend absent)")
-elif (( ! BACKEND_PHP )); then RESULTS+=("SKIP  ci-build (backend=$BACKEND_STATE: outside Oliva's net)"); CUSTOM_OWN+=(ci-build)
+elif (( ! BACKEND_PHP )); then RESULTS+=("SKIP  ci-build ($(backend_skip_reason))"); CUSTOM_OWN+=(ci-build)
 elif fork_has_extensions; then step ci-build do_ci_build
 else RESULTS+=("SKIP  ci-build (php-extensions.txt vacío)"); fi
 (( BACKEND_OUTSIDE )) && step conformance do_conformance
@@ -504,6 +506,7 @@ echo
 echo "── verify: $(basename "$PWD") ──"
 printf '   %s\n' "${RESULTS[@]}"
 if (( ${#CUSTOM_OWN[@]} )); then
-  echo "   backend=$BACKEND_STATE: ${#CUSTOM_OWN[@]} checks are your backend's own, outside Oliva's net: ${CUSTOM_OWN[*]}"
+  if slot_owned_by_app backend; then echo "   backend=$BACKEND_STATE: ${#CUSTOM_OWN[@]} checks are your backend's own, outside Oliva's net: ${CUSTOM_OWN[*]}"
+  else echo "   backend=$BACKEND_STATE: ${#CUSTOM_OWN[@]} checks read the default backend, not this one: ${CUSTOM_OWN[*]}. This one is checked by health, migrations, tests, gate and conformance"; fi
 fi
 exit $FAILED

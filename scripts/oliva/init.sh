@@ -167,7 +167,8 @@ declare_custom() {   # the marker line and the card, nothing else
   # The card first, the marker line last: a failure in between leaves nothing declared.
   if [[ -f backend/CONTRACT.md ]]; then echo "   kept      backend/CONTRACT.md"
   else render "$TPL/backend-custom/CONTRACT.md.tpl" backend/CONTRACT.md; echo "   created   backend/CONTRACT.md (every clause pending: go through it)"; fi
-  oliva_marker_set backend custom || die "could not write backend=custom to $OLIVA_APP_MARKER (above)."
+  # An official backend the app takes over: no sync updates it from here on, so no version to record.
+  oliva_marker_set backend custom && oliva_marker_unset backend_from || die "could not write backend=custom to $OLIVA_APP_MARKER (above)."
 }
 
 has_upstream() { git remote get-url "$OLIVA_REMOTE" >/dev/null 2>&1; }
@@ -215,6 +216,8 @@ if is_app; then
     git add -A
     git commit -q -m "init: declare backend=custom for $name"
     info "done: backend=custom declared and committed."
+    # From here on the card is what Oliva knows of the backend: a present slot it answers "no" for is red in verify.
+    oliva_states_check || echo "!! verify and the deploys stop on the lines above until they are done (they are the next step, not a failure of this one)." >&2
     custom_price
     exit 0
   fi

@@ -14,6 +14,8 @@ cd "$(dirname "$0")/../.."
 source scripts/oliva/lib.sh
 # shellcheck source=scripts/lib/slot-state.sh
 source scripts/lib/slot-state.sh         # the marker's one reader (A2: a file that calls it loads it)
+# shellcheck source=scripts/lib/backend-slot.sh
+source scripts/lib/backend-slot.sh       # the contract card: what the app uses of its backend
 # shellcheck source=scripts/lib/compose-layout.sh
 source scripts/lib/compose-layout.sh     # compose_layout_guard (and compose-files.sh: oliva_render_state)
 source scripts/oliva/birth-lib.sh        # render, custom_backend_dev_part: what a birth writes, written the same way
@@ -41,6 +43,7 @@ meaning() {   # meaning <slot> <state> → one line
     scheduler:default) echo "supercronic, running backend/scheduler/crontab (profile cron)" ;;
     scheduler:absent)  echo "no scheduler: backend/scheduler/crontab is not run" ;;
     gateway:default)   echo "Caddy, the stack's one HTTP entry" ;;
+    backend:*)         echo "an official backend of Oliva's, copied into backend/ and updated by each sync" ;;
     *)                 echo "the $2 $1" ;;
   esac
 }
@@ -52,7 +55,7 @@ env_profiles() { [[ -f .env ]] && sed -n 's/^[[:space:]]*COMPOSE_PROFILES=//p' .
 # fixed <slot> → why this slot does not move after birth (empty: it moves).
 fixed() {
   case "$1" in
-    backend)  echo "the backend is chosen at birth: another backend is other code, owning the app's data. A new app: ./oliva init \"Name\" --backend=<default|custom|absent>" ;;
+    backend)  echo "the backend is chosen at birth: another backend is other code, owning the app's data. A new app: ./oliva init \"Name\" --backend=<default|$(_ss_kinds backend | sed 's/$/|/' | tr -d '\n')custom|absent>" ;;
     database) echo "the database is chosen at birth: it holds the app's data, and Oliva does not create or drop one under a running app. A new app: ./oliva init \"Name\" --database=<default|absent>" ;;
     gateway)  echo "every request enters through the gateway: it is always there" ;;
   esac
@@ -189,8 +192,21 @@ profiles_without() {
 slot_vars() { cat scripts/oliva/env.manifest env.manifest 2>/dev/null | awk -v s="$1" '!/^[[:space:]]*#/ && $2 == s { print $1 }' | paste -sd' ' || true; }
 
 # judge: the checks verify runs first, on the tree as the move left it.
+# A refusal that was there before the move is not the move's: two slots the backend does not use leave one at a time,
+# and each would be refused for the other. STATES_BEFORE: the refusals before it (cmd_move).
+states_refusals() { oliva_states_check 2>&1 >/dev/null | grep '^!!' || true; }
 judge() {
-  oliva_states_check || refuse "with $1, .oliva-app would describe a combination Oliva does not run (above)."
+  local after new
+  if ! oliva_states_check >/dev/null 2>&1; then   # reader-error-shown: printed below
+    after="$(states_refusals)"
+    new="$(grep -vxF -- "$STATES_BEFORE" <<< "$after" || true)"
+    if [[ -z "$after" || -z "$STATES_BEFORE" || -n "$new" ]]; then
+      oliva_states_check || true
+      refuse "with $1, .oliva-app would describe a combination Oliva does not run (above)."
+    fi
+    warn "red before this move and still red after it (verify and the deploys stop on it until it is done):"
+    sed 's/^!! /     /' <<< "$after" >&2
+  fi
   if ! compose_layout_guard; then
     local e; for e in "${CL_ERR[@]}"; do warn "compose-layout: $e"; done
     refuse "with $1, the compose layout would be red (above): this is a bug in Oliva's slot data or in this command; report it."
@@ -207,9 +223,10 @@ templates() {
 
 # born_list <slot> <tag>: the slot's files as a birth with it at <tag> gives them, given the app's other states. One line
 # each, tab-separated: `tag <path>` (the file as $tag has it), `render <template> <path>` (what init renders: the starter
-# pages), `custom <part> <path>` (a custom backend's dev file for the slot).
+# pages), `custom <part> <path>` (a custom backend's dev file for the slot), `kind <source in $tag> <path>` (an official
+# backend's file for the slot, from its kind at $tag).
 born_list() {
-  local slot="$1" tag="$2" f custom=0
+  local slot="$1" tag="$2" f custom=0 k; k="$(oliva_kind backend)" || return 1
   local -a others=()
   mapfile -t others < <(other_absent "$slot")
   [[ "$(oliva_state backend)" == custom ]] && custom=1
@@ -218,12 +235,22 @@ born_list() {
     # A file of a slot still left out (compose/joints/scheduler+database with the database absent). Not reachable in 1.15.0
     # (a custom backend needs a database, C4; no backend takes the scheduler with it, C3); kept for the kinds (1.16.0).
     (( ${#others[@]} )) && in_slots "$f" "${others[@]}" && continue
-    (( custom )) && [[ "$f" == compose/backend/dev.* ]] && continue           # a custom backend's dev files are its own
+    # The default's dev files: not a custom backend's nor an official kind's.
+    if (( custom )) || [[ -n "$k" ]]; then [[ "$f" == compose/backend/dev.* ]] && continue; fi
     if [[ "$slot" == frontend ]] && ! demo_app; then
       [[ "$f" == frontend/src/js/live.js || " $STARTER " == *" $f "* ]] && continue   # no demo: the starter pages
     fi
     printf 'tag\t%s\n' "$f"
   done < <(git ls-tree -r --name-only "$tag")
+  if [[ -n "$k" ]]; then
+    local src="scripts/oliva/kinds/backend/$k/files/"
+    while IFS= read -r f; do
+      f="${f#"$src"}"
+      in_slots "$f" "$slot" || continue
+      (( ${#others[@]} )) && in_slots "$f" "${others[@]}" && continue
+      printf 'kind\t%s\t%s\n' "$src$f" "$f"
+    done < <(git ls-tree -r --name-only "$tag" -- "$src")
+  fi
   if (( custom )); then
     case "$slot" in
       queue) printf 'custom\t.queue\tcompose/backend/dev.queue.yml\n' ;;
@@ -241,6 +268,7 @@ born_write() {
   local dst="${5:-$3}"
   case "$1" in
     tag) mkdir -p "$(dirname "$dst")" && git show "$4:$3" > "$dst" ;;
+    kind) mkdir -p "$(dirname "$dst")" && git show "$4:$2" > "$dst" ;;
     render) render "$TPL/$2" "$dst" ;;
     custom) custom_backend_dev_part "$2" "$dst" ;;
   esac
@@ -261,6 +289,17 @@ materialize() {
   done <<< "$list"
 }
 
+# kind_shipped <path> <tag> <blob>: an app that made an official kind its own (backend=custom) still has that kind's dev
+# files as Oliva shipped them: not its own work.
+kind_shipped() {
+  local k
+  slot_owned_by_app backend || return 1
+  for k in $(_ss_kinds backend); do
+    [[ "$(git rev-parse -q --verify "$2:scripts/oliva/kinds/backend/$k/files/$1" 2>/dev/null)" == "$3" ]] && return 0
+  done
+  return 1
+}
+
 # app_changes <slot> <tag>: the slot's tracked files that differ from what a birth with it gives (edited), or that a birth
 # does not have (added). One line each: `edited <path>` / `added <path>`.
 app_changes() {
@@ -277,6 +316,7 @@ app_changes() {
   while IFS= read -r path; do
     in_slots "$path" "$slot" || continue
     have="$(git rev-parse "HEAD:$path")"; want="${born[$path]:-}"
+    if [[ "$have" != "$want" ]] && kind_shipped "$path" "$tag" "$have"; then continue; fi
     if [[ -z "$want" ]]; then echo "added $path"; elif [[ "$have" != "$want" ]]; then echo "edited $path"; fi
   done < <(git ls-files)
   return 0
@@ -314,8 +354,10 @@ to_default() {
   info "$slot is back. Next: docker compose up -d --wait. On each host: git pull, ./oliva env init$( [[ -n "$profs" ]] && echo ", COMPOSE_PROFILES with $profs") in its .env, then its deploy."
 }
 
-# The custom backend's card, for the slots it declares.
+# The card of a custom or an official backend, for the slots it declares. Under an official one kind.txt says what it
+# can do and the card what this app uses (OS22): the card decides whether a slot can go.
 card_decl() { case "$1" in queue) echo "Uses queues" ;; realtime) echo "Publishes realtime" ;; scheduler) echo "Runs scheduled tasks" ;; esac; }
+card_says() { oliva_card_read 2>/dev/null | awk -F'\t' -v d="$1" '$1 == "decl" && $2 == d { print $3 }' || true; }   # empty: unreadable
 card_cap() { case "$1" in queue) echo supports-queue ;; realtime) echo supports-realtime ;; scheduler) echo supports-scheduler ;; esac; }
 
 # slot_guard <slot>: the check verify and the deploys run on that slot's use, on the dev stack as the tree is now.
@@ -331,7 +373,7 @@ slot_guard() {
 }
 
 to_absent() {
-  local slot="$1" tag="$2" yes="$3" changes n rc=0 decl before after gone vbefore vafter vgone proj profs left c v
+  local slot="$1" tag="$2" yes="$3" changes n said decl before after gone vbefore vafter vgone proj profs left c v
   require_pristine
   [[ -f .env ]] || die "no .env here: the checks that judge this move read the stack it defines. ./oliva env init, then run this again. Nothing was changed."
   # 1. The app's own work in the slot's files: never removed by a command.
@@ -343,11 +385,19 @@ to_absent() {
     (( n > 15 )) && warn "     … and $((n - 15)) more"
     die "$slot stays default: move what is yours out of those paths first (or keep the slot). Nothing was changed."
   fi
-  # 2. A custom backend that says it uses the slot.
+  # 2. A backend whose card says this app uses the slot.
   decl="$(card_decl "$slot")"
-  if [[ -n "$decl" && "$(oliva_state backend)" == custom ]]; then
-    backend_can "$(card_cap "$slot")" || rc=$?
-    (( rc == 1 )) || die "$slot stays default: backend/CONTRACT.md says '$decl: $( (( rc == 0 )) && echo yes || echo 'pending (or cannot be read)')'$( (( rc == 0 )) && echo ": your backend uses it. Answer 'no' there first if it does not" || echo ": answer it first"). Nothing was changed."
+  if [[ -n "$decl" ]] && slot_tested_from_outside backend; then
+    said="$(card_says "$decl")"
+    case "$said" in
+      no) ;;
+      yes)
+        if [[ -n "$(oliva_kind backend)" ]] && ! backend_can "$(card_cap "$slot")"; then
+          die "$slot stays default: backend/CONTRACT.md says '$decl: yes', and the $(oliva_state backend) backend cannot (its kind.txt): answer 'no' there, commit, and run this again. Nothing was changed."
+        fi
+        die "$slot stays default: backend/CONTRACT.md says '$decl: yes': your backend uses it. Answer 'no' there first if it does not. Nothing was changed." ;;
+      *) die "$slot stays default: backend/CONTRACT.md says '$decl: pending (or cannot be read)': answer it first. Nothing was changed." ;;
+    esac
   fi
   before="$(services)"; vbefore="$(volumes)"; proj="$(project)"
   # 3. The move, in the tree.
@@ -415,6 +465,7 @@ cmd_move() {
   if [[ "$from" == "$to" ]]; then info "$slot is already $to: nothing to do."; return 0; fi
   [[ "$from" == default || "$from" == absent ]] || die "$slot is $from: ./oliva slot moves it between default and absent only. Nothing was changed."
   local tag; tag="$(require_tag)" || exit 1
+  STATES_BEFORE="$(states_refusals)"
   compose_layout_guard || { local e; for e in "${CL_ERR[@]}"; do warn "compose-layout: $e"; done; die "the compose layout is red already (above): fix it first, a move is judged by it. Nothing was changed."; }
   case "$to" in
     default) to_default "$slot" "$tag" "$yes" ;;

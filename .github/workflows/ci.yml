@@ -294,6 +294,15 @@ jobs:
             exit 0
           fi
           tests/kind-sync.sh --live "$RUNNER_TEMP/kind-sync"
+      -
+        # Its files against the marker, the tools' messages, ./oliva slot: static.
+        name: An app on an official kind, day to day (tests/kind-files.sh)
+        run: |
+          if [ ! -f tests/kind-files.sh ]; then
+            echo "::notice::not Oliva's own repository (no tests/kind-files.sh): nothing to do"
+            exit 0
+          fi
+          tests/kind-files.sh "$RUNNER_TEMP/kind-files"
 
   absent-slots:
     # Scaffolding B4: three apps born from this checkout with slots left out (frontend only, API only, the

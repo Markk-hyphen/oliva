@@ -209,7 +209,8 @@ drops a database under a running app), and the gateway is always there: those ar
   **stops and removes the slot's containers** in this project, and **keeps its volumes**, naming each with the
   command that deletes it. Ignored files left on disk (`frontend/node_modules`) are named, not deleted.
 - **Every move is judged by the checks verify runs first** (the slot combination, the compose layout) and undone
-  whole when one is red: nothing half-done stays. A custom backend whose card answers `no` for a present queue or
+  whole when the move turned it red: nothing half-done stays. What was red before it (a second slot the backend does
+  not use) is said, and left for its own move. A custom backend whose card answers `no` for a present queue or
   scheduler is red until `./oliva slot <slot> absent`: the move is the fix.
 - **`README.md` is the app's:** a move never edits it (a born app's table lists the hub; the output says so).
 - **Other machines:** a move is a commit. On each host, after `git pull`: `./oliva env init` and the profile in that

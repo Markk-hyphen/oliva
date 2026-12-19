@@ -149,6 +149,13 @@ check "control: the states check is red on it before the move, naming ./oliva sl
 slot "$A" queue absent --yes
 check "the move runs (rc $RC) and gives the tree of the app born without the queue" '[[ $RC == 0 ]] && diff <(tree_of "$A") <(tree_of "$B") >&2'
 
+NAME=Twin born x2-custom --backend=custom
+sed -i "s/^Uses queues: .*/Uses queues: no/; s/^Runs scheduled tasks: .*/Runs scheduled tasks: no/" "$D/backend/CONTRACT.md"; git -C "$D" commit -qam "the card answers no twice"
+slot "$D" queue absent --yes
+check "two unused slots: the first move runs, naming the one still red" '[[ $RC == 0 ]] && has "red before this move" && has "./oliva slot scheduler absent" && ! has "with queue=absent"'
+slot "$D" scheduler absent --yes
+check "the second too, and the states check is green" '[[ $RC == 0 ]] && ! has "red before this move" && ( cd "$D" && source scripts/lib/slot-state.sh && oliva_states_check )'
+
 echo "── F3 💥 evidence of use: refused, naming it, the app as it was"
 born f3e --realtime=default --scheduler=default --queue=default; pre="$(git -C "$D" rev-parse HEAD)"
 echo "<p>mine</p>" >> "$D/frontend/index.html"; git -C "$D" commit -qam "an edit"; pre="$(git -C "$D" rev-parse HEAD)"

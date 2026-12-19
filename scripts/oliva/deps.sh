@@ -43,6 +43,7 @@ php_backend() {
 # backend is not "outside Oliva's net": there is none (B4's wording in verify, B5 here).
 skip_php() {
   if dep_absent backend; then echo "SKIP (backend absent)"
+  elif [[ -n "$(oliva_kind backend)" ]]; then echo "SKIP (backend=$(oliva_state backend): this version of Oliva does not read its packages: check them with their own tool)"
   else echo "SKIP (backend=$(oliva_state backend): outside Oliva's net)"; fi
 }
 # dep_absent <slot> → 0 when the marker says the slot is absent (scaffolding B5): its images, runtimes and packages are

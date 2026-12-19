@@ -111,6 +111,12 @@ EOF
   exit 1
 fi
 
+# The backend's files against the marker (lib/backend-slot.sh, since 1.16.0), as deploy.sh: before env check, which
+# reads the variables of the backend the marker names.
+if ! backend_files_guard; then
+  echo "!! STAGING DEPLOY ABORTED (see above). Nothing was stopped." >&2
+  exit 1
+fi
 echo ">> env check"
 if ! env_check quiet "${COMPOSE[@]}"; then
   echo "!! STAGING DEPLOY ABORTED: the configuration or the environment is not fit (above). Nothing was stopped." >&2

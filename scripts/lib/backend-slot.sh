@@ -79,7 +79,11 @@ OLIVA_CARD_DECLARATIONS="Uses queues|Publishes realtime|Runs scheduled tasks"
 
 oliva_card_read() {
   local card="${1:-$OLIVA_CARD}"
-  [[ -f "$card" ]] || { echo "!! $card is missing: this app declares backend=custom, and the card is how Oliva knows where its backend stands. Restore it (git log -- $card), or write it again: ./oliva init --adopt --backend=custom" >&2; return 1; }
+  [[ -f "$card" ]] || {
+    local k; k="$(oliva_kind backend 2>/dev/null)" || k=""   # reader-error-shown: the states check names it
+    if [[ -n "$k" ]]; then echo "!! $card is missing: it is where this app says what it uses of the $k backend (queues, realtime, scheduled tasks). Restore it (git log -- $card), or start from Oliva's: cp $OLIVA_KINDS_DIR/backend/$k/files/backend/CONTRACT.md $card" >&2
+    else echo "!! $card is missing: this app declares backend=custom, and the card is how Oliva knows where its backend stands. Restore it (git log -- $card), or write it again: ./oliva init --adopt --backend=custom" >&2; fi
+    return 1; }
   awk -v card="$card" -v M="$OLIVA_CARD_MANDATORY" -v R="$OLIVA_CARD_RECOMMENDED" \
       -v D="$OLIVA_CARD_DECLARED" -v DE="$OLIVA_CARD_DECLARATIONS" '
     function err(msg) { printf "!! %s:%d: %s\n", card, NR, msg > "/dev/stderr"; bad = 1 }
@@ -135,7 +139,7 @@ backend_card_guard() {
   local rows pend_m pend_r pend_d decl services
   slot_tested_from_outside backend || return 0
   if ! rows="$(oliva_card_read)"; then
-    echo "!! backend=custom, and backend/CONTRACT.md cannot be read (above): Oliva cannot tell where this backend stands, nor which services it needs." >&2
+    echo "!! backend=$(oliva_state backend), and backend/CONTRACT.md cannot be read (above): Oliva cannot tell where this backend stands, nor which services it needs." >&2
     return 1
   fi
   pend_m="$(awk -F'\t' '$1 == "clause" && $2 == "mandatory" && $4 == "pending" { printf "%s%s", s, $3; s = ", " }' <<< "$rows")"
@@ -170,6 +174,51 @@ MSG
   esac
   return 0
 }
+
+# ── The backend's files against what the marker says (official kinds, C4) ─────────────────
+#   backend_files_guard  → 0 fine (an official backend's files this app edited or deleted: named, stderr);
+#                          1 backend/ holds another backend than the one .oliva-app names (stderr)
+# A wrong line would make every tool test, and every sync update, a backend that is not there. Only `custom` has
+# nothing to compare: its files are whatever the app put there. The compose files have their own guard
+# (compose-layout.sh), which is red on an edit.
+_bs_default_dockerfile() { grep -qs 'frankenphp_upstream' "$1"; }
+backend_files_guard() {
+  local kind k dir rows class p mode found="" total=0 gone=() edited=() df=backend/Dockerfile
+  kind="$(oliva_kind backend)" || return 1
+  if [[ -z "$kind" ]]; then
+    slot_is_oliva_default backend && [[ -f "$df" ]] || return 0
+    for k in $(_ss_kinds backend); do
+      if cmp -s -- "$(oliva_kind_dir_of "$k")/files/$df" "$df"; then found="$k"; fi
+    done
+    [[ -n "$found" ]] || return 0
+    echo "!! $OLIVA_SLOT_MARKER says the default backend (no backend= line), but $df is the $found backend's: Oliva's tools would run Symfony's checks on it, and a sync would bring Symfony's files → restore the marker's lines: git log -p -- $OLIVA_SLOT_MARKER" >&2
+    return 1
+  fi
+  _ss_kind_lib && rows="$(oliva_kind_read backend "$kind")" || { echo "!! the $kind kind cannot be read (above), so this app's copy cannot be checked." >&2; return 1; }
+  dir="$(oliva_kind_dir_of "$kind")/files"
+  if [[ -f "$df" ]] && ! cmp -s -- "$dir/$df" "$df"; then
+    if _bs_default_dockerfile "$df" && ! _bs_default_dockerfile "$dir/$df"; then found="Oliva's default backend"; fi
+    for k in $(_ss_kinds backend); do
+      if [[ "$k" != "$kind" ]] && cmp -s -- "$(oliva_kind_dir_of "$k")/files/$df" "$df"; then found="the $k backend"; fi
+    done
+  fi
+  while IFS=$'\t' read -r p class mode; do
+    [[ "$class" == owned && "$p" != compose/* ]] || continue
+    if [[ "$p" == docs/* && ! -d docs ]]; then continue; fi       # a deploy removes docs/ on its host
+    total=$((total + 1))
+    if [[ ! -e "$p" ]]; then gone+=("$p")
+    elif ! cmp -s -- "$dir/$p" "$p" || [[ "$mode" == 755 && ! -x "$p" ]]; then edited+=("$p"); fi
+  done <<< "$(awk -F'\t' '$1 == "file" { print $3 "\t" $2 "\t" $4 }' <<< "$rows")"
+  if [[ -z "$found" ]] && (( total > 0 && ${#gone[@]} == total )); then found="none of its files"; fi
+  if [[ -n "$found" ]]; then
+    echo "!! $OLIVA_SLOT_MARKER says backend=$kind, but backend/ holds $found: Oliva's tools would judge, and a sync update, a backend that is not there → put back the line or the files, whichever is wrong: git log -p -- $OLIVA_SLOT_MARKER $df" >&2
+    return 1
+  fi
+  if (( ${#edited[@]} )); then echo "!  backend=$kind: Oliva's files this app edited: ${edited[*]}. A sync that changes one leaves it for you to review; what each edit is: diff $dir/<file> <file>" >&2; fi
+  if (( ${#gone[@]} )); then echo "!  backend=$kind: Oliva's files this app deleted: ${gone[*]}" >&2; fi
+  return 0
+}
+oliva_kind_dir_of() { local d; d="$(_ss_data "$OLIVA_KINDS_DIR")/backend/$1"; echo "${d#./}"; }
 
 # ── The conformance verdict, for the image at hand (phase C, QC2/QC6) ─────────────────────
 #   oliva_conformance_status <image>  → one line on stdout; return 0 CONFORMANT for this very image,

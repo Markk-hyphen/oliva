@@ -141,9 +141,15 @@ case "$cmd" in
         done
         [[ "$(head -1 AGENTS.md 2>/dev/null)" == "@docs/oliva/agent-guide.md" ]] \
           || echo "   !! AGENTS.md does not import the framework guide: its first line must be @docs/oliva/agent-guide.md"
+        # Another backend than the marker names, and an official one's files this app edited (C4).
+        if [[ "$DOCTOR_BACKEND" != unreadable ]]; then
+          # shellcheck source=/dev/null
+          ( source scripts/lib/backend-slot.sh && backend_files_guard ) 2>&1 | sed 's/^/   /'
+        fi
         # A custom backend (phase C): said on every run, with what its card still has pending.
         if [[ "$DOCTOR_BACKEND" != unreadable ]] && slot_tested_from_outside backend; then
           slot_owned_by_app backend && echo "   backend=$DOCTOR_BACKEND: your own backend, outside Oliva's net; its contract card is backend/CONTRACT.md"
+          [[ -n "$(oliva_kind backend)" ]] && echo "   backend=$DOCTOR_BACKEND: an official backend, as Oliva $(oliva_marker_get backend_from) ships it; each sync updates it. What this app uses of it: the end of backend/CONTRACT.md"
           # shellcheck source=/dev/null
           ( source scripts/lib/backend-slot.sh && backend_card_guard "${DEV[@]}" ) 2>&1 | sed 's/^/   /'
           # The conformance verdict for the prod image, when it is built (verify builds it).
@@ -225,7 +231,7 @@ case "$cmd" in
     skip_custom() {
       if [[ "$DOCTOR_BACKEND" == unreadable ]]; then echo "   SKIP (.oliva-app cannot be read: see the identity line above)"
       elif [[ "$DOCTOR_BACKEND" == absent ]]; then echo "   SKIP (backend absent)"
-      else echo "   SKIP (backend=$DOCTOR_BACKEND: outside Oliva's net)"; fi
+      else echo "   SKIP ($(backend_skip_reason))"; fi
     }
     migrations_board() { if custom_backend; then skip_custom; else "${DEV[@]}" exec backend bin/console doctrine:migrations:status; fi; }
     step "migraciones" migrations_board
@@ -276,6 +282,10 @@ case "$cmd" in
       [[ -n "$pid" && "$pid" != 0 ]] || { echo "   (backend no está arriba; se omite)"; return 0; }
       cuid="$(stat -c %u "/proc/$pid" 2>/dev/null)" || { echo "   (not measurable on this host: /proc of the container's process is not visible)"; return 0; }
       huid="$(id -u)"
+      if [[ "$DOCTOR_BACKEND" != unreadable ]] && [[ -n "$(oliva_kind backend)" ]]; then
+        echo "   backend runs as UID $cuid (backend=$DOCTOR_BACKEND: its compose/backend/dev.yml decides; to run it as you: compose.override.yml)"
+        return 0
+      fi
       if [[ "$DOCTOR_BACKEND" != unreadable ]] && slot_owned_by_app backend; then
         # A custom backend's dev override sets no user on purpose (its comments say when to): report it.
         echo "   backend runs as UID $cuid (backend=custom: compose/backend/dev.yml decides; its comments say when to run as your user)"

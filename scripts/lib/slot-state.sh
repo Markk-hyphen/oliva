@@ -142,6 +142,12 @@ oliva_kind() {
   local st; st="$(oliva_state "$1")" || return 1
   case "$st" in default|custom|absent) ;; *) echo "$st" ;; esac
 }
+# backend_skip_reason → why a check that reads Oliva's default backend does not run here. A kind is not the app's own
+# backend: those checks read another one, and its own go through the contract.
+backend_skip_reason() {
+  local st k; st="$(oliva_state backend)" || return 1; k="$(oliva_kind backend)" || return 1
+  if [[ -n "$k" ]]; then echo "backend=$st: a check of the default backend's"; else echo "backend=$st: outside Oliva's net"; fi
+}
 # _ss_kind_lib: the kind's reader, loaded only by an app that has one.
 _ss_kind_lib() {
   declare -F oliva_kind_read >/dev/null && return 0

@@ -18,7 +18,7 @@ keeps honouring it on every sync.
 after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
 (the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
-with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). The deferred deps cycle shipped as **1.15.1** (2026-12-18). Next: phase C (1.16.0); its measurements are done (ledger, "Phase C, measurements"), OS21–OS24 are decided, and C1 to C3 are done on `feat/kinds`. **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). The deferred deps cycle shipped as **1.15.1** (2026-12-18). Next: phase C (1.16.0); its measurements are done (ledger, "Phase C, measurements"), OS21–OS24 are decided, and C1 to C4 are done on `feat/kinds`. **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -715,12 +715,24 @@ git's blobs, the commit only with nothing unmerged. Settled while writing it:
   behind keeps its edit on the last name, although the newest manifest no longer has the first line.
 - A record older than the files, or one false record plus a change ported by hand: OS21's known limits, unchanged.
 - The slot tables are read once per sync: read again for every file, they took 34 s of it in a kind app.
-**C4 — drift and fingerprint** (N6, R19): doctor, verify, deploys; "the marker says fastapi, the files are the
-default's" → red naming both. The compose guard by kind (OS23; M4's prototype told ten cases apart). What misleads
-today (M3): the compose guard advises restoring the default's files, the sync calls `backend/Dockerfile` "the
-framework's" and says to take Oliva's, the card's messages say `backend=custom`, `verify` and `doctor` say "your
-backend's own, outside Oliva's net". `./oliva slot` under a kind reads the card (OS22), writes the kind's dev files and
-never the default's. A deploy removes `docs/` and the root's `*.md` on its host: drift there is not drift.
+**C4 — drift and fingerprint** (N6, R19; done 2026-12-19): `backend_files_guard` in `scripts/lib/backend-slot.sh`, run by
+`doctor`, `verify` (step `app`) and both deploys, there before env check (which reads the variables of the backend the
+marker names). **Red:** `backend/` holds another backend than `.oliva-app` names (the default's, another kind's, none of
+its files), or the marker lost its `backend` lines and the files are a kind's. **Said, not red:** the kind's owned files
+the app edited (bytes or mode) or deleted. Shared files are the app's to edit: silent. `docs/` gone is a deploy's host,
+not drift. The compose files keep their own guard (C2), red on an edit. Settled while writing it:
+- The fingerprint is `backend/Dockerfile`, exact for a kind, the FrankenPHP stage for the default. Known limit: a marker
+  without its lines **and** an edited Dockerfile is not recognised as a kind; the compose layout guard is red there,
+  since the kind's `compose/backend/dev.yml` is not the default's.
+- **The messages:** under a kind no tool says "your own backend", "outside Oliva's net" nor advises `HOST_UID`; the
+  missing card names the kind's own as the way back. `deps.sh` says the kind's packages are not read: to solve before
+  the first official kind ships.
+- **`./oliva slot` under a kind** writes the kind's dev files from the tag, never the default's, and the card decides
+  whether a slot can go (OS22). M3's dead end is closed: the move says which answer the card needs, then runs.
+- **Found on the way, in 1.15.x too:** a custom app whose card answers `no` for two present slots could leave neither:
+  each move was refused for the other's red. A move is now refused only for what it turns red itself.
+- **A kind made the app's own** (`./oliva init --adopt --backend=custom`) drops `backend_from`, and names the slots its
+  card says it does not use as the next step; the kind's dev files do not count as the app's work in those moves.
 **C5 — `sync.sh locks` per kind** (the `lock` class: regenerated, never merged; OS24). After the run, the command
 compares the result with the kind's new lock itself: the tool's own check passes on a lock that merely lacks the
 kind's updates (M5).
