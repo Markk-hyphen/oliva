@@ -32,6 +32,8 @@ git clone -q "$SRC" "$UP" || stop "clone"
 ( cd "$SRC" && git ls-files --others --exclude-standard -z ) | ( cd "$SRC" && xargs -0 -r cp --parents -t "$UP" )
 ( cd "${UP:?}" && git checkout -q -B release && git add -A && git commit -qm "this checkout's working tree" --allow-empty \
   && git rm -rq --ignore-unmatch $(grep -vE '^[[:space:]]*(#|$)' scripts/oliva/project-paths.txt) && git commit -qm "cut like release" ) >/dev/null || stop "cut"
+# A version before the kind existed, made here: CI's checkout is shallow, the real ones are not in its history.
+( cd "${UP:?}" && echo 1.15.9 > OLIVA_VERSION && git commit -qam "release 1.15.9, no kind yet" ) || stop "1.15.9"
 testkind_write "$UP/$K" || stop "test kind"
 T="$UP/$K/files/backend/t"; mkdir -p "$T" "$UP/$K/hooks"
 printf '#!/bin/sh\ntrue\n' > "$UP/$K/hooks/locks"; chmod +x "$UP/$K/hooks/locks"
@@ -186,7 +188,7 @@ use older "$DONE"; setfrom 1.16.0; sync t1.18.0
 check "the record older than the files: conflicts at most, nothing lost" '(( rc == 0 )) && has main.py "main line 3 v2" && has main.py "main line 9 v3" && has config.txt "config line 6 v3"'
 use typo "$DONE"; setfrom 1.17.9; refused "a version that never was" "has no such version in its history"
 use nokey "$DONE"; sed -i '/^backend_from=/d' "$d/.oliva-app"; commit "no record"; refused "no record" "without backend_from"
-use early "$DONE"; setfrom 1.14.2; refused "a version with no such kind" "shipped no testkind backend"
+use early "$DONE"; setfrom 1.15.9; refused "a version with no such kind" "shipped no testkind backend"
 use hand "$BORN"; git -C "$d" reset -q --hard HEAD~1; git -C "$d" merge -q --no-ff -m "by hand" t1.17.0 >/dev/null 2>&1 || { git -C "$d" checkout -q HEAD -- .oliva-app backend README.md 2>/dev/null; git -C "$d" rm -rq --cached backend/src >/dev/null 2>&1; rm -rf -- "${d:?}/backend/src"; commit "by hand"; }
 sync t1.18.0; check "1.17.0 merged by hand, the rule never ran: 1.18.0 brings both" '(( rc == 0 )) && has main.py "main line 3 v2" && has main.py "main line 9 v3" && [[ "$(marker)" == 1.18.0 ]]'
 use editkinds "$DONE"; for f in "$d/$K/files/backend/t/once.txt" "$t/once.txt"; do sed -i 's/^once line 2$/once line 2 APP/' "$f"; done

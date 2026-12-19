@@ -20,6 +20,8 @@
 # shared  merged; a clash is a conflict
 # app     never written again (a new one is created once)
 # lock    left to `sync.sh locks`; a new one is created
+# shellcheck source=/dev/null
+declare -F _ss_data >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/slot-state.sh"
 KS_KIND="" KS_FROM="" KS_TO="" KS_REF="" KS_BASE="" KS_SRC="" KS_TMP=""
 declare -A KS_OLD=() KS_OLDC=() KS_NEW=() KS_NEWC=() KS_APP=() KS_REN=() KS_ADVICE=()   # blobs: "<mode> <sha>"; C: class
 KS_LACKS=()
