@@ -122,22 +122,33 @@ apply_identity_rule() {
 # globs, read as git pathspecs) go back to the pre-merge tree too, which for an absent slot is "not there". A file
 # Oliva adds or changes there never lands (a modify/delete conflict is resolved as deleted, said), so a sync never
 # turns the compose-layout guard red (R13). A pre-1.15.0 ref has no absent list: this checkout's is read.
+#
+# And since 1.16.0 for a slot filled by an official kind: Oliva's merge carries the DEFAULT's files there, which are
+# not this app's. They are left out the same way; what changed in the kind itself comes next (scripts/lib/kind-sync.sh).
 SLOT_REF=""
-slot_paths_custom() {   # <slot>\t<path>, for every slot this app replaced
+slot_paths_custom() {   # <slot>\t<path>, for every slot the default does not fill (replaced, or an official kind)
   local slot path
   while read -r slot path; do
     [[ -z "$slot" || "$slot" == \#* ]] && continue
-    slot_owned_by_app "$slot" && printf '%s\t%s\n' "$slot" "$path"
+    if slot_owned_by_app "$slot" || [[ -n "$(oliva_kind "$slot")" ]]; then printf '%s\t%s\n' "$slot" "$path"; fi
   done < <( { [[ -n "$SLOT_REF" ]] && git show "$SLOT_REF:$OLIVA_SLOT_PATHS" 2>/dev/null; } || cat "$(oliva_data_file "$OLIVA_SLOT_PATHS")" 2>/dev/null)
   # X33 (1.13.2): without this the loop's status is its last `[[ … ]]`, false in a default app, and
   # `rows="$(slot_paths_custom)"` killed the sync under `set -e` right after the merge, silently.
   return 0
 }
+# Both tables, read once per ref: asked again for every file of the drift list, they were most of a sync's time
+# (34 s in an app with a kind, 2026-12-19). cmd_start loads them before anything asks.
+CUSTOM_ROWS="" ABSENT_ROWS="" SLOT_ROWS_FOR="-"
+slot_rows() {
+  [[ "$SLOT_ROWS_FOR" != "$SLOT_REF" ]] || return 0
+  CUSTOM_ROWS="$(slot_paths_custom)"; ABSENT_ROWS="$(slot_paths_absent)"; SLOT_ROWS_FOR="$SLOT_REF"
+}
 in_custom_slot() {      # in_custom_slot <file> → 0 when a replaced slot owns it
   local slot path
+  slot_rows
   while IFS=$'\t' read -r slot path; do
-    [[ "$1" == "$path"* ]] && return 0
-  done < <(slot_paths_custom)
+    [[ -n "$path" && "$1" == "$path"* ]] && return 0
+  done <<< "$CUSTOM_ROWS"
   return 1
 }
 slot_paths_absent() {   # <slot>\t<pattern>, for every slot this app left out
@@ -153,19 +164,19 @@ slot_paths_absent() {   # <slot>\t<pattern>, for every slot this app left out
 }
 in_absent_slot() {      # in_absent_slot <file> → 0 when an absent slot's pattern covers it
   local slot pat
+  slot_rows
   while IFS=$'\t' read -r slot pat; do
     # shellcheck disable=SC2053  # the pattern is a glob on purpose
-    [[ "$1" == $pat || "$1" == $pat/* ]] && return 0
-  done < <(slot_paths_absent)
+    [[ -n "$pat" ]] && [[ "$1" == $pat || "$1" == $pat/* ]] && return 0
+  done <<< "$ABSENT_ROWS"
   return 1
 }
 in_kept_slot() { in_custom_slot "$1" || in_absent_slot "$1"; }   # a path the sync leaves as the app has it
 apply_slot_rule() {
   local pre="$1" ref="$2" base slot path f added changed shown=0 rows absent ashown=0
-  SLOT_REF="$ref"
+  SLOT_REF="$ref"; slot_rows
   oliva_marker_check || die "fix .oliva-app before syncing: the slot rule cannot tell what this app replaced."
-  rows="$(slot_paths_custom)"
-  absent="$(slot_paths_absent)"
+  rows="$CUSTOM_ROWS" absent="$ABSENT_ROWS"
   # An absent slot with no pattern would keep nothing, silently: the data must name each one.
   for slot in $(oliva_states | sed -n 's/=absent$//p'); do
     grep -q "^$slot"$'\t' <<< "$absent" || die "scripts/oliva/slot-absent-paths.txt names nothing for the absent $slot: the sync cannot keep it absent. Nothing was committed; git merge --abort undoes the merge."
@@ -184,7 +195,9 @@ apply_slot_rule() {
   while IFS=$'\t' read -r slot path; do
     changed="$(git diff --name-status "$base" "$ref" -- "$path")"
     keep_as_pre "$pre" "$path"
-    if [[ -n "$changed" ]]; then
+    if [[ -n "$changed" && -n "$(oliva_kind "$slot")" ]]; then
+      echo "   [$slot=$(oliva_kind "$slot")]  $path: the default $slot's changes left out ($(wc -l <<< "$changed") file(s); this app does not run it)"
+    elif [[ -n "$changed" ]]; then
       (( shown )) || { echo; echo "── Replaced slots: these paths are this app's; Oliva's changes there were NOT applied ──"; shown=1; }
       echo "   [$slot=custom]  $path  ($(wc -l <<< "$changed") file(s) changed upstream):"
       sed -n '1,15p' <<< "$changed" | sed 's/^/      /'
@@ -350,6 +363,13 @@ cmd_start() {
   git config rerere.autoupdate true
 
   branch="chore/oliva-sync-${theirs}"
+  # An official backend: where its files came from, and every reason not to touch them, before anything changes (C3).
+  local kind; kind="$(oliva_kind backend)" || die "fix .oliva-app before syncing."
+  SLOT_REF="$ref"; slot_rows
+  if [[ -n "$kind" ]]; then
+    source "$(dirname "$0")/../lib/kind-sync.sh"
+    kind_sync_prepare "$ref" "$theirs" || exit 1
+  fi
   git show-ref -q --verify "refs/heads/$branch" && branch="${branch}-$(date +%Y%m%d%H%M)"
   git switch -q -c "$branch"
   info "rama $branch — merge de $ref (Oliva $theirs) sobre Oliva $mine"
@@ -366,16 +386,22 @@ cmd_start() {
   pre="$(git rev-parse HEAD)"
   local merged=0 msg
   msg="merge: sync Oliva ${theirs} into $(basename "$PWD")"
-  git merge --no-ff --no-edit -m "$msg" "$ref" && merged=1
+  # Never committed by git: the rules below are part of the merge, and one of them may leave a conflict in a merge git
+  # found clean. Committed first and amended after, that conflict had no merge to belong to (M1).
+  git merge --no-ff --no-commit --no-edit -m "$msg" "$ref" && merged=1
+  [[ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] \
+    || die "git did not start the merge (above). Nothing was merged: fix what it says, then git switch - && git branch -D $branch, and run this again."
   apply_identity_rule "$pre" "$ref"
   apply_slot_rule "$pre" "$ref"
+  if [[ -n "$kind" ]]; then kind_sync_apply; fi
+  if [[ -z "$(git diff --name-only --diff-filter=U)" ]]; then
+    git commit -q --no-edit || die "git refused the merge commit (above; a hook of this app's?). The merge is staged: fix it, then git commit --no-edit, or git merge --abort."
+  fi
+  if [[ -n "$(git diff --name-only --diff-filter=U)" ]]; then merged=0; fi
   if (( merged )); then
-    # The rule may have changed files after a clean merge: they belong in the merge commit.
-    git diff --quiet HEAD && git diff --cached --quiet HEAD || git commit -q --amend --no-edit
     info "merge LIMPIO."
   elif [[ -z "$(git diff --name-only --diff-filter=U)" ]]; then
     # Only identity paths (or docs/oliva/) conflicted, and the rule settled them.
-    git commit -q --no-edit
     info "merge complete: the only conflicts were in identity paths or replaced slots, settled by rule."
   else
     echo
@@ -383,6 +409,7 @@ cmd_start() {
     local f
     OWNED_REF="$ref"
     while IFS= read -r f; do
+      if [[ -n "$kind" ]] && kind_sync_advice "$f" > /dev/null; then echo "   [BACKEND] $f  → $(kind_sync_advice "$f")"; continue; fi
       case "$f" in
         agent-commits.md|commits.md)
           echo "   [FORK]   $f  → es el log del proyecto, no se mezcla con el de Oliva: git checkout --ours -- $f";;

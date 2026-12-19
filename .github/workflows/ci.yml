@@ -285,6 +285,15 @@ jobs:
             exit 0
           fi
           tests/kind-birth.sh --live "$RUNNER_TEMP/kind-birth"
+      -
+        # Three versions of the test kind and the real sync: a loss here would be an app's code.
+        name: The kind rule across a sync, live (tests/kind-sync.sh)
+        run: |
+          if [ ! -f tests/kind-sync.sh ]; then
+            echo "::notice::not Oliva's own repository (no tests/kind-sync.sh): nothing to do"
+            exit 0
+          fi
+          tests/kind-sync.sh --live "$RUNNER_TEMP/kind-sync"
 
   absent-slots:
     # Scaffolding B4: three apps born from this checkout with slots left out (frontend only, API only, the

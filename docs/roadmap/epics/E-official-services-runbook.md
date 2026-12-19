@@ -18,7 +18,7 @@ keeps honouring it on every sync.
 after phase B; OM12 carried out of the epic with phase D, OS19), phases A–G **rewritten after a point-by-point re-analysis** (R1–R22
 below: four suspicions confirmed and folded into the steps, the rest dismissed with their evidence). **Scope cut (OS19, 2026-12-10): phases D and E
 (the FastAPI kind and its net) leave the epic** for the open official-kinds track; phase C proves the mechanism
-with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). The deferred deps cycle shipped as **1.15.1** (2026-12-18). Next: phase C (1.16.0); its measurements are done (ledger, "Phase C, measurements"), OS21–OS24 are decided, and C1 and C2 are done on `feat/kinds`. **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
+with an executable test kind. Phase B and OM11 done (ledger). **Release split (OS20): 1.15.0 = A + B + F + G, plus X48 and X49; the kind mechanism (C) goes to 1.16.0.** X48, X49, phases F and G done: **1.15.0 released** (tag `v1.15.0`, ledger). The deferred deps cycle shipped as **1.15.1** (2026-12-18). Next: phase C (1.16.0); its measurements are done (ledger, "Phase C, measurements"), OS21–OS24 are decided, and C1 to C3 are done on `feat/kinds`. **Size:** 1.14.2 one or two sessions; 1.15.0 six to ten.
 
 **Read before starting:** the epic (OS1–OS7 and "Phase 0 step 0"), `docs/oliva/backend-contract.md` (whole),
 `docs/oliva/agent-guide.md` ("The app's compose layer"), the gotchas #47, #55, #57 of the project memory
@@ -702,14 +702,19 @@ service of the app, and the app's layer cannot set them. **Brought forward from 
 without which no kind app could be green. **Left to C4, seen live:** `verify` and `doctor` say "your backend's own,
 outside Oliva's net" and advise `HOST_UID` on a backend whose dev file sets no user; `./oliva slot queue default` still
 writes the default's dev file (the guard now refuses the move instead of leaving it in place).
-**C3 — the kind rule in the sync**, after the identity and slot rules, from OM10's prototype with its three rules:
-EOL-aware merge, one-hop renames, owned-edited-unchanged left as drift; owned edited by the app always seeded;
-modes set explicitly; conflicts seeded in the index (rerere records the text ones only, R18). The base: OS21.
-Two things measured before starting (ledger): `cmd_start` must merge with `--no-commit` and commit after the rules
-(M1), and the slot rule must keep the default's files out of a kind's slot, as it does for `custom`. Open, to settle
-here: the way out of OS21's refusal for an app that rejected *everything* a version brought. The message must offer
-it, for that version only; re-dating the marker is not it (the rule would take the app's files for unedited ones and
-update them).
+**C3 — the kind rule in the sync** (done 2026-12-19): `scripts/lib/kind-sync.sh`, loaded by `sync.sh start` only in an
+app with an official kind. Before the merge: the base (OS21), the new kind read whole, the evidence, a file git does
+not track where the kind brings one; any refusal changes nothing. Then `git merge --no-commit` (for every app, M1),
+the identity and slot rules (a kind's slot leaves the default's files out, as `custom` does), the kind rule from
+git's blobs, the commit only with nothing unmerged. Settled while writing it:
+- **An app that turned down everything a version brought:** `OLIVA_KIND_REJECTED=<version>` in front of that sync. An
+  environment variable because it crosses the hand-off; it must name the recorded version, and is asked for again on
+  the next sync only while the record still points at a version whose changes are not there.
+- **rerere** brings a resolution back into the tree and the file stays unmerged, whatever `rerere.autoupdate` says.
+- **Renames are followed through every version skipped**, each version's lines for its own hop: an app two versions
+  behind keeps its edit on the last name, although the newest manifest no longer has the first line.
+- A record older than the files, or one false record plus a change ported by hand: OS21's known limits, unchanged.
+- The slot tables are read once per sync: read again for every file, they took 34 s of it in a kind app.
 **C4 — drift and fingerprint** (N6, R19): doctor, verify, deploys; "the marker says fastapi, the files are the
 default's" → red naming both. The compose guard by kind (OS23; M4's prototype told ten cases apart). What misleads
 today (M3): the compose guard advises restoring the default's files, the sync calls `backend/Dockerfile` "the
